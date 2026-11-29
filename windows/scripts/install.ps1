@@ -19,13 +19,14 @@ Get-Process ClaudePet -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -
 
 Write-Host "==> installing the hook to $pet"
 New-Item -ItemType Directory -Force -Path (Join-Path $pet 'sessions') | Out-Null
-Get-ChildItem (Join-Path $here 'pet-emit') -File | ForEach-Object {
-  $dest = Join-Path $pet $_.Name
-  try { Copy-Item $_.FullName $dest -Force }
+foreach ($f in Get-ChildItem (Join-Path $here 'pet-emit') -File) {
+  # $f, not $_: inside catch, $_ is the error, not the file.
+  $dest = Join-Path $pet $f.Name
+  try { Copy-Item $f.FullName $dest -Force }
   catch {
     # A hook running right now holds the file open: Windows lets it be renamed, not overwritten.
     Move-Item $dest ("$dest.old-" + (Get-Random)) -Force
-    Copy-Item $_.FullName $dest -Force
+    Copy-Item $f.FullName $dest -Force
   }
 }
 $emit = Join-Path $pet 'pet-emit.exe'
