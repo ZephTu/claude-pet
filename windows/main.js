@@ -212,7 +212,33 @@ function createWindow() {
     }
   });
   win.webContents.on("console-message", (_e, level, message) => { if (level >= 2) log("page:", message); });
+  // Closing the pet (Alt+F4 while it has focus) only hides it, as the quick note does: the tray's
+  // Show / hide brings it back. A real quit closes it.
+  win.on("close", (e) => { if (!quitting) { e.preventDefault(); hidePet(); } });
+  // Logging off or shutting down Windows sends no before-quit, and a window that won't close
+  // would hold it up.
+  win.on("session-end", () => { quitting = true; });
   win.on("closed", () => { win = null; ready = false; });
+}
+
+/** The tray's Show / hide. A pet window that is gone after all is made again; it shows once its
+ *  page is in (did-finish-load, as at start). */
+function togglePet() {
+  if (!win || win.isDestroyed()) {
+    win = null;
+    shownOnce = false;
+    createWindow();
+    return;
+  }
+  if (win.isVisible()) hidePet();
+  else win.showInactive();
+}
+
+/** A hover card up when the pet goes (the pointer was on it) is taken down, or --watch would
+ *  keep the cat quiet while it is hidden. */
+function hidePet() {
+  ipcHush();
+  win.hide();
 }
 
 let shownOnce = false;
@@ -1232,7 +1258,7 @@ function buildTray() {
     // As the Mac's menu: only while something is muted.
     ...(muted ? [{ label: zh ? `取消所有静音 (${muted})` : `Unmute All (${muted})`, click: () => { pending.muted.clear(); marks(["--unmute-all"]); } }] : []),
     { type: "separator" },
-    { label: zh ? "显示 / 隐藏桌宠" : "Show / hide the pet", click: () => win && (win.isVisible() ? win.hide() : win.showInactive()) },
+    { label: zh ? "显示 / 隐藏桌宠" : "Show / hide the pet", click: togglePet },
     { label: zh ? "放回右下角" : "Move back to the corner", click: () => {
       writePrefs({ ...readPrefs(), x: undefined, y: undefined });
       const p = startPosition(); if (win) win.setPosition(p.x, p.y);

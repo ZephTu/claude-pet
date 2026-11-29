@@ -75,7 +75,8 @@ task cards are kept.
 - The tray icon's menu is laid out as the Mac's: Task Board…; **Quick Note…**; **Take a Nap** / **Wake Up**
   (the cat sleeps with an empty list, no notices and no badge; what finished meanwhile is not
   announced when it wakes, a question that came up on the HQ board is); **Keep List Open**;
-  Unmute All while something is muted; show / hide and back to the corner. Under **Settings**:
+  Unmute All while something is muted; show / hide (closing the pet, say with Alt+F4, only hides
+  it: show / hide brings it back) and back to the corner. Under **Settings**:
   launch at login, the two shortcuts (below), clicking a session opens (its terminal or its task),
   **Bubble Duration** (10 / 30 / 60 seconds) and **Bubbles at Once** (1–3) for finish notices,
   **Character** (Cat or Cultivator), language, **Connection Status…** and the log. The settings
