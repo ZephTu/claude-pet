@@ -476,11 +476,21 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("copy", (ev) => {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount || !ev.clipboardData) return;
+  const isLocal = (a) => !/^(https?:|mailto:)/i.test(a.getAttribute("href") || "");
   const box = document.createElement("div");
-  for (let i = 0; i < sel.rangeCount; i++) box.appendChild(sel.getRangeAt(i).cloneContents());
-  const local = [...box.querySelectorAll("a")].filter((a) => !/^(https?:|mailto:)/i.test(a.getAttribute("href") || ""));
-  if (!local.length) return;   // nothing to fix: the browser's own copy, styles and all
+  let inside = false;   // a selection within one link's text: the browser would copy it as that link
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const r = sel.getRangeAt(i);
+    const at = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+    const a = at && at.closest("a");
+    if (a && isLocal(a)) inside = true;
+    box.appendChild(r.cloneContents());
+  }
+  const local = [...box.querySelectorAll("a")].filter(isLocal);
+  if (!local.length && !inside) return;   // nothing to fix: the browser's own copy, styles and all
   for (const a of local) a.replaceWith(...a.childNodes);
+  // What the page only hides with its own styles would show where it is pasted.
+  box.querySelectorAll("button, [hidden], [aria-hidden='true'], .feed-msgs:not(.open), svg").forEach((x) => x.remove());
   ev.clipboardData.setData("text/html", box.innerHTML);
   ev.clipboardData.setData("text/plain", sel.toString());
   ev.preventDefault();
