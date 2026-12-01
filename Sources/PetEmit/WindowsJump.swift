@@ -114,14 +114,18 @@ enum WindowsJump {
                 raise(console)
                 return 0
             }
-            // Up first: a minimized window, or one hidden to the notification area, shows UI
-            // Automation no tabs at all, so the mark could never be found in it.
-            raise(host)
+            // A hidden window (SW_HIDE) shows UI Automation no tabs, so the mark could never be
+            // found in it: that one comes up first. One that is only behind others (or minimized)
+            // still lists its tabs, and is raised after the switch, already on the right tab.
+            // A window cloaked on another virtual desktop is raised first too (untested whether
+            // it hides its tabs).
+            if !IsWindowVisible(host) || isCloaked(host) { raise(host) }
             if className(host) == windowsTerminalClass, !selectTab(in: host) {
                 // A profile that ignores titles set by programs never shows the mark: the window
-                // is up, on whichever tab it was on.
+                // still comes up, on whichever tab it was on.
                 FileHandle.standardError.write(Data("pet-emit: no tab showed the mark; raising the window only\n".utf8))
             }
+            raise(host)
             return 0
         }
         return outcome ?? fail("can't attach to the console of pid \(pid)")
@@ -365,6 +369,13 @@ enum WindowsJump {
         BringWindowToTop(window)
         _ = SetForegroundWindow(window)
         AttachThreadInput(me, front, false)
+    }
+
+    /// DWM's cloaking: a window on another virtual desktop is "visible" yet not shown.
+    private static func isCloaked(_ window: HWND) -> Bool {
+        var cloaked: DWORD = 0
+        let hr = DwmGetWindowAttribute(window, DWORD(DWMWA_CLOAKED.rawValue), &cloaked, DWORD(MemoryLayout<DWORD>.size))
+        return hr == S_OK && cloaked != 0
     }
 
     private static func className(_ window: HWND) -> String {
