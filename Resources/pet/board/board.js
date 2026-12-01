@@ -184,7 +184,7 @@ function startMode() {
 }
 const ui = {
   board: null, sessions: [], peekOpen: new Set(), peeks: {}, hlSession: null, hlTimer: 0,
-  drafts: {}, outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Set(), atts: {}, sending: new Set(), resuming: new Set(), resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
+  drafts: {}, outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
   mode: startMode(),
   // The task open in the side drawer ("@sessions": the list of live sessions), and whether the
   // boards show a column of recently finished tasks.
@@ -599,9 +599,13 @@ function pruneDrafts() {
   // The note under a task's asks (extraBox) goes once the task has none open to send it with.
   const asking = new Set(tasks().filter((t) => openAsks(t).length).map((t) => t.id));
   for (const id of [...ui.extraOpen]) if (!asking.has(id)) ui.extraOpen.delete(id);
-  for (const k of [...Object.keys(ui.drafts), ...Object.keys(ui.atts)]) {
+  // What was written in it moves to the box of the session that asked last (parkExtra).
+  for (const k of new Set([...Object.keys(ui.drafts), ...Object.keys(ui.atts)])) {
     const m = /^extra:(.+)$/.exec(k);
-    if (m && !asking.has(m[1])) { delete ui.drafts[k]; delete ui.atts[k]; }
+    if (!m || asking.has(m[1])) continue;
+    const t = taskById(m[1]);
+    const last = t && (t.asks || []).filter((a) => a.session).reduce((x, y) => (!x || String(y.ts) > String(x.ts) ? y : x), null);
+    parkExtra(takeExtra(k), last && last.session);
   }
 }
 window.addEventListener("pagehide", () => { clearTimeout(saveDrafts.t); saveDrafts.t = null; try {
@@ -1530,16 +1534,30 @@ function extraBox(t, target) {
       title="${T("Sent with the answers, as one message, now. ⌘Enter sends; Enter is a new line", "和回答合成一条消息，马上发出。⌘回车发送，回车换行")}">${esc(draft(k))}</textarea>
     ${attachStrip(k)}</div>`;
 }
-// The note's words with any pasted images (a path each), as answerNote.
-function extraNote(k) {
-  const text = (ui.drafts[k] || "").trim();
-  const imgs = (ui.atts[k] || []).map((x) => x.path);
-  return [text, ...imgs].filter(Boolean).join("\n");
-}
-const withExtra = (msg, extra) => (extra ? `${msg}\n\nAlso: ${extra}` : msg);
-function clearExtra(k) {
+// Send takes the note out of its box at once ({text, atts}, null when empty): what is written while
+// the answers go out stays for later, and a second Send can't send the same note again.
+function takeExtra(k) {
+  const x = { text: (ui.drafts[k] || "").trim(), atts: ui.atts[k] || [] };
   delete ui.drafts[k]; delete ui.atts[k];
   ui.extraOpen.delete(k.replace(/^extra:/, ""));
+  return x.text || x.atts.length ? x : null;
+}
+// Its words with any pasted images (a path each), as the message carries them.
+const extraText = (x) => (x ? [x.text, ...x.atts.map((a) => a.path)].filter(Boolean).join("\n") : "");
+const withExtra = (msg, x) => (x ? `${msg}\n\nAlso: ${extraText(x)}` : msg);
+// Not sent with answers that were (the message didn't get through, or the asks were answered
+// another way): the note moves to the session's own message box — the drawer's row, Peek — where
+// it goes as a message of its own. Asks that weren't answered take it back under them.
+function parkExtra(x, sid) {
+  if (!x || !sid) return;
+  const k = "msg:" + sid, cur = (ui.drafts[k] || "").trim();
+  ui.drafts[k] = [cur, x.text].filter(Boolean).join("\n\n");
+  if (x.atts.length) ui.atts[sid] = [...(ui.atts[sid] || []), ...x.atts];
+}
+function restoreExtra(x, k) {
+  if (!x) return;
+  ui.drafts[k] = [x.text, (ui.drafts[k] || "").trim()].filter(Boolean).join("\n\n");
+  if (x.atts.length) ui.atts[k] = [...x.atts, ...(ui.atts[k] || [])];
 }
 
 // The reply that raised a task's asks, above them, so you answer with what Claude said in front
@@ -2516,30 +2534,40 @@ function kcardSessions(t, opt) {
   return `<div class="kc-sess${s.sessionId === ui.hlSession ? " hl" : ""}"><span class="stack">${sorted.slice(0, 3).map(dot).join("")}</span>
     ${live.length > 1 ? `<span class="cnt">${live.length}</span>` : ""}
     <span class="line ${st === "busy" ? "" : "idle"}" title="${esc(s.title || "")}${last ? "\n" + esc(last) : ""}">${live.map((x) => outboxMark(x.sessionId)).join("")}${newTag(s.sessionId)}${line}</span>
-    ${kcReplyable(t, s) ? `<button class="go msgb ${kcReplyOn(t) ? "on" : ""}" data-action="kc-reply" data-session="${esc(s.sessionId)}" title="${kcReplyOn(t) ? T("Hide the reply box", "收起回复框") : T("Reply to it here, without opening its conversation", "在这里直接回复，不用打开对话")}">${ICON.message}</button>` : ""}
-    <button class="go peekb" data-action="peek" data-session="${esc(s.sessionId)}" title="${T("Peek its conversation", "Peek 它的对话")}">${ICON.peek}</button></div>${kcReplyBox(t, s)}`;
+    ${kcReplyable(t, s) || kcReplyOn(t) ? `<button class="go msgb ${kcReplyOn(t) ? "on" : ""}" data-action="kc-reply" data-task="${esc(t.id)}" data-session="${esc(s.sessionId)}" title="${kcReplyOn(t) ? T("Hide the reply box", "收起回复框") : T("Reply to it here, without opening its conversation", "在这里直接回复，不用打开对话")}">${ICON.message}</button>` : ""}
+    <button class="go peekb" data-action="peek" data-session="${esc(s.sessionId)}" title="${T("Peek its conversation", "Peek 它的对话")}">${ICON.peek}</button></div>${kcReplyBox(t)}`;
 }
-// A reply box on the card, under its sessions line, for the session that line shows: the same
-// message box as the drawer's row and Peek's (one draft). Opened by the line's message button,
-// closed by it again (the draft is kept) or once sent. Not for a session whose asks are open on the
-// card: those are answered (Yes / No, or … for a note under them). The card doesn't drag while
-// it is open, so a mouse can select text in the box.
+// A reply box on the card, under its sessions line: the same message box as the drawer's row and
+// Peek's (one draft). The line's message button opens it for the session the line shows, and it
+// stays with that session (ui.kcReply: task → session) when another one takes the line. It closes
+// on that button (the draft is kept), once a message from it went out, or when the session can't
+// take one any more. Not for a session whose asks are open on the card: those are answered (Yes /
+// No, or … for a note under them). The card doesn't drag while it is open, so a mouse can select
+// text in the box.
 const kcSession = (t) => {
   const order = { waiting: 0, busy: 1 };
   const rank = (s) => order[liveState(s)] ?? (bgRunning(s) ? 2 : 3);
   return liveFor(t.id).slice().sort((a, b) => rank(a) - rank(b) || String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
 };
+function kcReplyClose(sid) { for (const [k, v] of ui.kcReply) if (v === sid) ui.kcReply.delete(k); }
 const kcReplyable = (t, s) => Boolean(s) && canMessage(s) && !openAsks(t).some((a) => a.session === s.sessionId);
-function kcReplyOn(t) {
-  const s = kcSession(t);
-  return kcReplyable(t, s) && ui.kcReply.has(s.sessionId);
+function kcReplyTo(t) {
+  const sid = ui.kcReply.get(t.id);
+  if (!sid) return null;
+  const s = liveFor(t.id).find((x) => x.sessionId === sid);
+  if (kcReplyable(t, s)) return s;
+  ui.kcReply.delete(t.id);   // gone, or asking: not opened again by itself later
+  return null;
 }
-function kcReplyBox(t, s) {
-  if (!kcReplyOn(t)) return "";
+const kcReplyOn = (t) => Boolean(kcReplyTo(t));
+function kcReplyBox(t) {
+  const s = kcReplyTo(t);
+  if (!s) return "";
   const sid = s.sessionId, prompt = onPrompt(s);
+  const name = String(s.title || s.project || "").replace(new RegExp("^" + t.id + "\\s+"), "") || s.title || s.project;
   return `<div class="kc-reply"><div class="send" ${prompt ? `title="${esc(ON_PROMPT())}"` : ""}>
       <textarea class="grow" rows="1" data-key="msg:${esc(sid)}" data-session="${esc(sid)}"
-        placeholder="${esc(prompt ? ON_PROMPT() : s.state === "busy" ? T("Reply — busy, it will queue", "回复——正忙，会排队") : T("Reply · paste images too", "回复 · 可以粘贴图片"))}">${esc(draft("msg:" + sid))}</textarea>
+        placeholder="${esc(prompt ? ON_PROMPT() : s.state === "busy" ? T(`Reply to ${name} — busy, it will queue`, `回复 ${name}——正忙，会排队`) : T(`Reply to ${name} · paste images too`, `回复 ${name} · 可以粘贴图片`))}">${esc(draft("msg:" + sid))}</textarea>
       ${sendButton(sid, !prompt)}
     </div>${attachStrip(sid)}</div>`;
 }
@@ -5208,7 +5236,7 @@ async function resolveAll(taskId, ids) {
   if (!asks.length) return;
   // The note under the asks (extraBox) goes to the one session they all came from, ticked or not.
   const shared = groupTarget(asks);
-  const extraK = shared ? extraKey(t) : "", extra = extraK ? extraNote(extraK) : "";
+  const extraK = shared ? extraKey(t) : "", extra = extraK ? takeExtra(extraK) : null;
   const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id),
     draft: ui.drafts["note:" + a.id], imgs: ui.atts["ask:" + a.id],
     // Taken now: a refresh during the awaits below can drop the session from ui.sessions.
@@ -5225,7 +5253,7 @@ async function resolveAll(taskId, ids) {
         if (x.res !== "snooze") { delete ui.drafts["note:" + x.a.id]; delete ui.atts["ask:" + x.a.id]; }
       } catch (e) { toast(`${x.a.id}: ${e.message || e}`, true); }
     }
-    if (!done.length) return;
+    if (!done.length) { restoreExtra(extra, extraK); return; }
     let msg = T(`${done.length} answer${done.length === 1 ? "" : "s"} recorded`, `已记下 ${done.length} 个回答`);
     // One message per session (normally the one that asked them all).
     const bySession = new Map();
@@ -5234,21 +5262,23 @@ async function resolveAll(taskId, ids) {
       bySession.set(sid, (bySession.get(sid) || []).concat([x]));
     }
     const sent = [];
+    let noted = !extra;   // the note went out, or was put somewhere to send later
     for (const [sid, xs] of bySession) {
       const s = xs[0].target;
+      const also = shared && sid === shared.sessionId ? extra : null;
+      if (also) noted = true;
       try {
         for (const x of xs) if (x.res !== "snooze") await api("delivered", { id: x.a.id, session: sid });
-        const also = shared && sid === shared.sessionId ? extra : "";
         await api("send", { session: sid, text: withExtra(pushMessageAll(xs), also), queue: Boolean(s && s.state === "busy"), ...sendExtra(s) });
-        if (also) clearExtra(extraK);
         sent.push(...xs);
         msg += ` · ${s && s.state === "busy" ? T("queued for", "已排队给") : T("sent to", "已发给")} ${s ? s.title || s.project : sid}`;
       } catch (e) {
         for (const x of xs) { try { await api("delivered", { id: x.a.id, session: sid, undo: true }); } catch (e2) { /* best effort */ } }
         msg += T(` · couldn't reach the session (${e.message || e}); it gets the answers with your next message there`, ` · 联系不上 session（${e.message || e}）；你下次给它发消息时会一起带上这些回答`);
-        if (extra && shared && sid === shared.sessionId) msg += T(" · your note stays in its box", " · 补充的内容还留在框里");
+        if (also) { parkExtra(also, sid); msg += T(" · your note is in its message box", " · 补充的内容挪到了它的消息框里"); }
       }
     }
+    if (!noted) { parkExtra(extra, shared.sessionId); msg += T(" · your note is in its message box", " · 补充的内容挪到了它的消息框里"); }
     toast(msg, false, async () => {
       // Reopen everything first, then put the notes back — a refresh in between would prune
       // drafts of asks that are still closed.
@@ -5341,7 +5371,8 @@ document.addEventListener("click", async (ev) => {
       const a = tasks().flatMap((t) => t.asks || []).find((x) => x.id === d.id);
       const target = a && pushTarget(a);
       // The note under a lone ask (extraBox): sent with the answer, ticked or not.
-      const extra = d.extra && target && !d.quick ? extraNote(d.extra) : "";
+      const extra = d.extra && target && !d.quick ? takeExtra(d.extra) : null;
+      if (extra) render();
       const push = Boolean(target) && (wantPush(a) || Boolean(extra));
       delete ui.drafts["push:" + d.id];
       try {
@@ -5355,12 +5386,11 @@ document.addEventListener("click", async (ev) => {
             // (Later is not an answer: nothing to keep the hook from repeating.)
             if (d.res !== "snooze") await api("delivered", { id: d.id, session: target.sessionId });
             await api("send", { session: target.sessionId, text: withExtra(pushMessage(a, d.res, note), extra), queue: target.state === "busy", ...sendExtra(target) });
-            if (extra) clearExtra(d.extra);
             msg += ` · ${target.state === "busy" ? T("queued for", "已排队给") : T("sent to", "已发给")} ${target.title || target.project}`;
           } catch (e) {
             try { await api("delivered", { id: d.id, session: target.sessionId, undo: true }); } catch (e2) { /* best effort */ }
             msg += T(` · couldn't reach the session (${e.message || e}); it gets the answer with your next message there`, ` · 联系不上 session（${e.message || e}）；你下次给它发消息时会一起带上这个回答`);
-            if (extra) msg += T(" · your note stays in its box", " · 补充的内容还留在框里");
+            if (extra) { parkExtra(extra, target.sessionId); msg += T(" · your note is in its message box", " · 补充的内容挪到了它的消息框里"); }
           }
         }
         // Undo reopens the ask; an answer already typed into a session cannot be taken back.
@@ -5380,6 +5410,7 @@ document.addEventListener("click", async (ev) => {
         // Not answered: the note and images go back where they were.
         if (draftNote) ui.drafts["note:" + d.id] = draftNote;
         if (imgs) ui.atts["ask:" + d.id] = imgs;
+        restoreExtra(extra, d.extra);
         toast(String(e.message || e), true);
       }
       try { await refresh(); } finally { ui.resolving.delete(d.id); }
@@ -5551,7 +5582,13 @@ document.addEventListener("click", async (ev) => {
     case "unbind": return act("unbind", { session: d.session }, T("Unbound", "已解绑"));
     // Markdown and text files open in the reading area (reader.js); its "Open in editor" edits them.
     case "open": return rdIsDoc(d.path) ? openDoc(d.path, "") : act("open", { path: d.path });
-    case "send": ui.kcReply.delete(d.session); return send(d.session);
+    case "send": {
+      const had = (ui.drafts["msg:" + d.session] || "").trim() || (ui.atts[d.session] || []).length;
+      send(d.session);   // takes the draft before its first await, unless it refused
+      const took = had && !(ui.drafts["msg:" + d.session] || "").trim() && !(ui.atts[d.session] || []).length;
+      if (took && el.closest(".kc-reply")) { kcReplyClose(d.session); render(); }
+      return;
+    }
     case "ob-retry": case "ob-edit": case "ob-drop": case "ob-ok": return outboxAct(d.action, d.session, d.id);
     case "peek":
       // A session line or its last words: selecting text there to copy it is not a click.
@@ -5564,18 +5601,20 @@ document.addEventListener("click", async (ev) => {
       return;
     case "ask-extra": {
       const k = "extra:" + d.task;
-      if (extraShown({ id: d.task })) { clearExtra(k); return render(); }
+      if (extraShown({ id: d.task })) { takeExtra(k); return render(); }
+      // Needs you and the drawer can both show the task's asks: focus the box where you clicked.
+      const region = el.closest("#drawer, #modal");
       ui.extraOpen.add(d.task);
       render();
-      const ta = document.querySelector(`textarea[data-key="${CSS.escape(k)}"]`);
+      const ta = [...document.querySelectorAll(`textarea[data-key="${CSS.escape(k)}"]`)].find((x) => x.closest("#drawer, #modal") === region);
       if (ta) ta.focus();
       return;
     }
     case "kc-reply": {
       const sid = d.session;
       // Closing it keeps what was written: the same draft is in the drawer's and Peek's box.
-      if (ui.kcReply.has(sid)) { ui.kcReply.delete(sid); return render(); }
-      ui.kcReply.add(sid);
+      if (kcReplyOn({ id: d.task })) { ui.kcReply.delete(d.task); return render(); }
+      ui.kcReply.set(d.task, sid);
       render();
       const ta = document.querySelector(`.kc-reply textarea[data-key="msg:${CSS.escape(sid)}"]`);
       if (ta) ta.focus();
@@ -6413,7 +6452,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.settings) { ev.preventDefault(); return closeSettings(); }
   if (ev.key === "Escape" && ui.drawer && !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) { ev.preventDefault(); ui.drawer = null; return render(); }
   if (ev.key === "Escape" && el.tagName === "TEXTAREA" && el.dataset.session && !(ui.drafts[el.dataset.key] || "").trim()) {
-    ui.msgOpen.delete(el.dataset.session); ui.kcReply.delete(el.dataset.session); el.blur(); return render();
+    ui.msgOpen.delete(el.dataset.session); kcReplyClose(el.dataset.session); el.blur(); return render();
   }
   if ((ev.key === "Enter" || ev.key === " ") && el.classList && el.classList.contains("ss-h")) { ev.preventDefault(); return el.click(); }   // a fold in the secretary's side column
   if (el.id === "capture" && ev.key === "Escape") { el.blur(); return; }
