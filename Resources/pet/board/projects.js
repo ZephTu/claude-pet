@@ -269,7 +269,7 @@ function metaHTML(pr) {
         <button class="btn small primary" data-action="p-meta-save" data-p="${esc(name)}">${T("Save", "保存")}</button></div></div>`;
   }
   const refs = (vals) => vals.map((v) => { const r = resolveRef(v); return r.url
-    ? `<a href="#" class="ref chip" data-action="link" data-url="${esc(r.url)}" title="${esc(r.url)}">${esc(v)}</a>` : `<span class="chip">${esc(v)}</span>`; }).join(" ");
+    ? `<a href="${webHref(r.url)}" class="ref chip" data-action="link" data-url="${esc(r.url)}" title="${esc(r.url)}">${esc(v)}</a>` : `<span class="chip">${esc(v)}</span>`; }).join(" ");
   // A line of what is set, each a label and its value; nothing for what isn't — ✎ adds it.
   const items = [];
   if (pr.kind === "goal") {
