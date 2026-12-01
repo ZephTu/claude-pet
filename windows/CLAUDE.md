@@ -125,7 +125,10 @@ The repo-root `CLAUDE.md` still applies; this file adds what is specific to Wind
   (`Sources/PetUIA`, a C target that `Package.swift` declares on Windows only, because Swift's
   WinSDK module lacks UIAutomationClient.h), and putting the title back (only if the mark still
   shows; the mark is set again on every UIA try, since Claude Code animates its title while it
-  works). conhost: the console window itself is raised. `wt` / `console` rows are clickable only
+  works). A hidden WT window (SW_HIDE) shows UI Automation no tabs, so it is raised *before* the
+  tab is looked for (so is one cloaked on another virtual desktop - untested whether that hides
+  its tabs); one only behind others or minimized still lists them and is raised after the
+  switch, already on the right tab. conhost: the console window itself is raised. `wt` / `console` rows are clickable only
   when the session has a `pid` (Claude Code run by `node.exe` has none).
 - HQ (`hq/`, Python, shared with the Mac) runs on Windows: `hq/install.sh` from Git Bash (Claude
   Code runs hooks and the slash commands' `~/.claude/hq/bin/hq` there too). On Windows the
