@@ -706,14 +706,46 @@ function approveBar(s) {
 // "allow" is ignored for it). Shown only while the pet is holding the prompt (`promptAsk`).
 function promptBar(s, p) {
   const plan = p.askKind === "plan";
+  // A question's own words and choices, so it can be read here before opening the dialog.
+  const qs = plan ? null : promptPreview(s.sessionId, p.promptAsk);
+  const what = qs && qs.length
+    ? qs.map((q) => {
+        const opts = (Array.isArray(q.options) ? q.options : []).map((o) => (o && o.label) || "").filter(Boolean);
+        return `<div class="ap-q">${esc(q.question || "")}</div>${opts.length ? `<div class="ap-opts">${opts.map(esc).join(" · ")}</div>` : ""}`;
+      }).join("")
+    : esc(s.waitingOn || (plan ? T("A plan is ready for your approval", "计划写好了，等你批准") : T("It asked you a question", "它问了你一个问题")));
   return `<div class="approve prompt"><div class="ap-head"><span class="ap-k">${plan ? T("Plan", "计划") : T("Question", "提问")}</span>
       <button class="btn small primary" data-action="open-prompt" data-session="${esc(s.sessionId)}">${plan ? T("Review plan…", "看计划…") : T("Answer…", "回答…")}</button></div>
-    <div class="ap-what">${esc(s.waitingOn || (plan ? T("A plan is ready for your approval", "计划写好了，等你批准") : T("It asked you a question", "它问了你一个问题")))}</div></div>`;
+    <div class="ap-what">${what}</div></div>`;
+}
+// The questions of a held prompt, read once per prompt (the session's dot carries only its id):
+// null until they arrive. The redraw then waits like any timed one (holdTimed): a rebuild
+// between mousedown and mouseup would lose a click on Answer…. A read that fails (a phone
+// waking up, a slow pet-emit) is tried again on a redraw a few seconds later.
+function promptPreview(sid, ask) {
+  const seen = ui.promptPreview || (ui.promptPreview = new Map());
+  if (!ask) return null;
+  if (seen.has(ask)) return seen.get(ask);
+  seen.set(ask, null);
+  if (seen.size > 40) seen.delete(seen.keys().next().value);
+  const retry = () => setTimeout(() => {
+    if (seen.get(ask) !== null) return;
+    seen.delete(ask);
+    ui.pendingRender = true;
+    flushPending();
+  }, 5000);
+  apiObj("prompt", { session: sid }).then((d) => {
+    if (!d || d.ask !== ask || !Array.isArray(d.questions)) return retry();
+    seen.set(ask, d.questions.filter((q) => q && typeof q === "object"));
+    ui.pendingRender = true;
+    flushPending();
+  }, retry);
+  return null;
 }
 
 async function openPrompt(sid) {
   let d;
-  try { d = await apiJSON("prompt", { session: sid }); }
+  try { d = await apiObj("prompt", { session: sid }); }
   catch (e) { return toast(String(e.message || e), true); }
   const s = ui.sessions.find((x) => x.sessionId === sid);
   ui.modal = { type: "prompt", sid, title: (s && (s.title || s.project)) || sid.slice(0, 8), kind: d.kind, ask: d.ask,
