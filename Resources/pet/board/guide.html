@@ -225,7 +225,8 @@
 <li><b>多个文档，一个一个标签</b>：每个文件一个标签，点标签切换；同一个文件只开一次，再点它的链接就切到那个标签。标签一直留着，要你自己关：标签上的 ✕，或者鼠标中键点标签。看板重新加载、下次打开，开着的标签都还在。</li>
 <li><b>看板让出位置</b>：阅读区占右边一栏，看板、任务详情侧栏、对话窗口和秘书窗口都挪到它左边，所以可以一边聊一边看文档。秘书窗口变窄时右栏收起，"替你盯着"挪到对话上面一行。拖阅读区的左边缘调宽度（记住）；右上角的 › 把阅读区收成窗口右边的一个小标签（📄 和开着的文档数），文档不关，点它再展开。在阅读区里点过之后按 Esc 不会关掉左边的窗口。</li>
 <li><b>文档里的链接</b>：指向别的 <code>.md</code> / <code>.txt</code> 的相对链接在当前标签里打开，用 ‹ › 前进后退；按住 ⌘ 点开在新标签里。网页链接用浏览器打开，<code>#标题</code> 跳到文档里的那一节，其他文件用默认程序打开。图片显示成一个链接，点开用默认程序看。</li>
-<li><b>修改</b>：阅读区只读。<b>用编辑器打开</b> 用默认程序打开这个文件去改；阅读区每 3 秒看一次文件，改过就重新显示，滚动位置不变（选着文字时不刷新）。<b>复制路径</b> 复制完整路径。</li>
+<li><b>修改</b>：阅读区只读。<b>用编辑器打开</b> 用默认程序打开这个文件去改；阅读区每 3 秒看一次文件，改过就重新显示，滚动位置不变（选着文字时不刷新）。<b>复制路径</b> 复制完整路径，<b>复制原文</b> 复制整个文件的 Markdown 原文。</li>
+<li><b>复制文字</b>：在看板任何地方（阅读区、对话、任务卡）选中文字复制，网页链接带着真实地址，粘贴到 Zulip、邮件里还能点；指向本地文件或文档内标题的链接只复制成文字。</li>
 <li><b>怎么显示</b>：Markdown 用 markdown-it（开源，MIT） 解析（标题、列表、勾选框、表格、引用、代码块），文件开头的 YAML 头（比如任务卡的 frontmatter）显示成一张小表，HTML 注释显示成一块灰字说明，其他 HTML 当文字显示，不会执行。代码块里的 <code>```diff</code>、<code>```draft</code> 按<a href="#zh-templates">回复模板</a>画。<code>.txt</code> 原样显示，网址可以点。超过 4 MB 的文件不显示。</li>
 </ul>
 
@@ -717,7 +718,8 @@ After the status word comes how much context the session carries (e.g. <code>210
 <li><b>Several documents, a tab each</b>: one tab per file, a click on a tab switches to it; a file opens once, and its link again switches to its tab. Tabs stay until you close them: the ✕ on a tab, or a middle click on it. They are still there after the board reloads or the next time you open it.</li>
 <li><b>The board makes room</b>: the reading area takes a column on the right, and the board, the task drawer, conversation windows and the secretary's window move to its left, so you can read beside a chat. When the secretary's window gets narrow its side column folds away and "Keeping an eye on" moves to a line above the conversation. Drag the reading area's left edge to resize it (remembered); › at its top right tucks it into a small tab at the window's edge (📄 and how many are open) without closing anything — click it to bring it back. After a click in the reading area, Esc leaves the window beside it open.</li>
 <li><b>Links in a document</b>: a relative link to another <code>.md</code> / <code>.txt</code> opens in the same tab, ‹ › go back and forth; ⌘-click opens it in a new tab. Web links open in your browser, <code>#heading</code> scrolls to that section, other files open in their default app. Images show as a link that opens the picture.</li>
-<li><b>Changing it</b>: the reading area only reads. <b>Open in editor</b> opens the file in its default app to change it; the reading area checks the file every 3 seconds and shows it again when it changed, keeping your place (not while you have text selected in it). <b>Copy path</b> copies its full path.</li>
+<li><b>Changing it</b>: the reading area only reads. <b>Open in editor</b> opens the file in its default app to change it; the reading area checks the file every 3 seconds and shows it again when it changed, keeping your place (not while you have text selected in it). <b>Copy path</b> copies its full path; <b>Copy Markdown</b> copies the whole file's Markdown source.</li>
+<li><b>Copying text</b>: text selected and copied anywhere on the board (the reading area, a conversation, a task card) keeps each web link's real address, so it still works pasted into Zulip or an email; a link to a local file or a heading in the document is copied as its text.</li>
 <li><b>How it is drawn</b>: Markdown is parsed by markdown-it (open source, MIT) (headings, lists, checkboxes, tables, quotes, code); a YAML head (a task card's front matter) shows as a small table, an HTML comment as a grey note, and any other HTML as text, never run. <code>```diff</code> and <code>```draft</code> blocks are drawn as <a href="#en-templates">reply templates</a>. A <code>.txt</code> shows as it is, with clickable URLs. Files over 4 MB aren't shown.</li>
 </ul>
 

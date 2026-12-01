@@ -63,7 +63,7 @@ function rdMarkdown() {
   };
   md.renderer.rules.link_open = (tokens, i, opts, env) => {
     const href = tokens[i].attrGet("href") || "";
-    if (/^(https?:|mailto:)/i.test(href)) return `<a href="#" data-action="link" data-url="${esc(href)}" title="${esc(href)}">`;
+    if (/^(https?:|mailto:)/i.test(href)) return `<a href="${webHref(href)}" data-action="link" data-url="${esc(href)}" title="${esc(href)}">`;
     if (href.startsWith("#")) {
       let id = href.slice(1);
       try { id = decodeURIComponent(id); } catch (e) { /* a broken escape: as written */ }
@@ -76,7 +76,7 @@ function rdMarkdown() {
   md.renderer.rules.image = (tokens, i, opts, env) => {
     const t = tokens[i], src = t.attrGet("src") || "", alt = t.content || rdName(src);
     return /^https?:/i.test(src)
-      ? `<a href="#" class="rd-img" data-action="link" data-url="${esc(src)}">🖼 ${esc(alt)}</a>`
+      ? `<a href="${webHref(src)}" class="rd-img" data-action="link" data-url="${esc(src)}">🖼 ${esc(alt)}</a>`
       : `<a href="#" class="rd-img path" data-action="link" data-path="${esc(rdJoin(env.dir, src))}">🖼 ${esc(alt)}</a>`;
   };
   // Code blocks through the board's own renderer: templates (```diff, ```draft) and clickable URLs.
@@ -250,6 +250,7 @@ function drawReader(opt = {}) {
       <button class="ibtn" data-action="rd-fwd" ${t.fwd.length ? "" : "disabled"} title="${T("Forward", "前进")}" aria-label="${T("Forward", "前进")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
       <span class="rd-path" title="${esc(t.path)}">\u200e${esc(tildePath(t.path))}\u200e</span>
       <button class="btn small ghost" data-action="rd-copy-path" title="${T("Copy the path", "复制路径")}">${T("Copy path", "复制路径")}</button>
+      <button class="btn small ghost" data-action="rd-copy-md" ${t.doc ? "" : "disabled"} title="${T("Copy the file's Markdown source, links and all", "复制文件的 Markdown 原文，链接原样保留")}">${T("Copy Markdown", "复制原文")}</button>
       <button class="btn small" data-action="rd-edit" title="${T("Open in its editor to change it — the reading area shows your edits", "用编辑器打开来修改——改完这里会跟着更新")}">${T("Open in editor", "用编辑器打开")}</button>
     </div>
     <div class="rd-body"><article class="rd-doc md">${rdRender(t)}</article></div>`;
@@ -279,6 +280,7 @@ async function readerAction(action, d, ev) {
     case "rd-fwd": return rdGo(1), true;
     case "rd-edit": { const t = rdCur(); if (t) act2("openPath", { path: t.path }); return true; }
     case "rd-copy-path": { const t = rdCur(); if (t) copyText(t.path, T("Path copied", "已复制路径")); return true; }
+    case "rd-copy-md": { const t = rdCur(); if (t && t.doc) copyText(t.doc.text, T("Markdown copied", "已复制 Markdown 原文")); return true; }
     case "rd-anchor": {
       const h = document.getElementById(`rd-h-${d.id}`);
       if (h) h.scrollIntoView({ block: "start", behavior: "smooth" });

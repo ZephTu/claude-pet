@@ -460,6 +460,31 @@ async function act(op, args, ok) {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
   { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// A web link's href, escaped: the real address, so text copied from the board pastes with it
+// (not the page's own pet://…/board.html#). Clicks still go through data-url — see the guard
+// below. Anything but the web or mail gets "#": an href is never a script.
+const webHref = (url) => (/^\s*(https?:|mailto:)/i.test(String(url ?? "")) ? esc(String(url).trim()) : "#");
+// A link the board opens itself never follows its href: not in this window (the Mac opens web
+// links in the browser through data-url; a phone would leave the board), whatever handler
+// runs later and however long it takes.
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest && ev.target.closest("a[data-action]")) ev.preventDefault();
+}, true);
+// Copying a selection: a link that only stands for something the board does (a file, a heading,
+// href="#") would paste as a link to pet://…/board.html#. It goes out as its text; a web link
+// keeps its real address.
+document.addEventListener("copy", (ev) => {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !ev.clipboardData) return;
+  const box = document.createElement("div");
+  for (let i = 0; i < sel.rangeCount; i++) box.appendChild(sel.getRangeAt(i).cloneContents());
+  const local = [...box.querySelectorAll("a")].filter((a) => !/^(https?:|mailto:)/i.test(a.getAttribute("href") || ""));
+  if (!local.length) return;   // nothing to fix: the browser's own copy, styles and all
+  for (const a of local) a.replaceWith(...a.childNodes);
+  ev.clipboardData.setData("text/html", box.innerHTML);
+  ev.clipboardData.setData("text/plain", sel.toString());
+  ev.preventDefault();
+});
 // The static labels in board.html are English; in Chinese they are set here once (the page
 // reloads when the language changes).
 if (LANG === "zh") {
@@ -2081,7 +2106,7 @@ function renderNotes() {
     const parts = head.split(" · ");
     const url = parts.length >= 3 ? parts.pop() : "";
     const [src, ...title] = parts;
-    return `<span class="t"><span class="chip">${esc(src)}</span> ${url ? `<a href="#" data-action="link" data-url="${esc(url)}" title="${esc(url)}">${esc(title.join(" · "))}</a>` : esc(title.join(" · "))}</span>
+    return `<span class="t"><span class="chip">${esc(src)}</span> ${url ? `<a href="${webHref(url)}" data-action="link" data-url="${esc(url)}" title="${esc(url)}">${esc(title.join(" · "))}</a>` : esc(title.join(" · "))}</span>
       <div class="feed-msgs ${isOpen ? "open" : ""}">${esc(body.join("\n"))}</div>`;
   };
   const imgs = (x) => (x.images || []).map((p, i) => `<span class="chip link" data-action="open" data-path="${esc(p)}" title="${esc(p)}">${T("image", "图")} ${i + 1}</span>`).join(" ");
@@ -2681,7 +2706,7 @@ const REF_GROUP_SHOWN = 5;
 function refGroups(t, refs, editing) {
   const by = {}, fresh = shownChanges(t).refs;
   for (const r of refs.slice().reverse()) (by[refSource(r.url)] = by[refSource(r.url)] || []).push(r);
-  const item = (r) => `<div class="ref-i${fresh.includes(fnv(r.ref)) ? " chg" : ""}">${r.url ? `<a href="#" class="ref" data-action="link" data-url="${esc(r.url)}" title="${esc(r.label + "\n" + r.url)}">${esc(shortLabel(r.label))}</a>` : `<span class="ref none" title="${esc(r.label)}">${esc(shortLabel(r.label))}</span>`}
+  const item = (r) => `<div class="ref-i${fresh.includes(fnv(r.ref)) ? " chg" : ""}">${r.url ? `<a href="${webHref(r.url)}" class="ref" data-action="link" data-url="${esc(r.url)}" title="${esc(r.label + "\n" + r.url)}">${esc(shortLabel(r.label))}</a>` : `<span class="ref none" title="${esc(r.label)}">${esc(shortLabel(r.label))}</span>`}
       ${editing ? `<button class="icon x" title="${T("Remove", "移除")}" data-confirm="${T("Remove?", "移除？")}" data-action="ref-remove" data-task="${esc(t.id)}" data-ref="${esc(r.ref)}">✕</button>` : ""}</div>`;
   return REF_GROUPS.filter(([g]) => by[g]).map(([g, name]) => {
     const rs = by[g], key = `${t.id}:${g}`, all = ui.refMore.has(key);
@@ -2697,7 +2722,7 @@ function processGroup(t, editing) {
   const rs = list(t.history && t.history.links).map(resolveRef).reverse();
   if (!rs.length) return "";
   const key = `${t.id}:process`, open = ui.refMore.has(key);
-  const item = (r) => `<div class="ref-i">${r.url ? `<a href="#" class="ref" data-action="link" data-url="${esc(r.url)}" title="${esc(r.label + "\n" + r.url)}">${esc(shortLabel(r.label))}</a>` : `<span class="ref none" title="${esc(r.label)}">${esc(shortLabel(r.label))}</span>`}
+  const item = (r) => `<div class="ref-i">${r.url ? `<a href="${webHref(r.url)}" class="ref" data-action="link" data-url="${esc(r.url)}" title="${esc(r.label + "\n" + r.url)}">${esc(shortLabel(r.label))}</a>` : `<span class="ref none" title="${esc(r.label)}">${esc(shortLabel(r.label))}</span>`}
       ${editing ? `<button class="icon" title="${T("Keep on the card — a key link sessions see", "留在卡上——作为 session 会看到的关键链接")}" data-action="ref-pin" data-task="${esc(t.id)}" data-ref="${esc(r.ref)}">↑</button>
         <button class="icon x" title="${T("Remove", "移除")}" data-confirm="${T("Remove?", "移除？")}" data-action="ref-remove" data-task="${esc(t.id)}" data-ref="${esc(r.ref)}">✕</button>` : ""}</div>`;
   return `<div class="ref-g proc"><button class="lnk ref-gh" data-action="ref-more" data-group="${esc(key)}"
@@ -4425,12 +4450,12 @@ function inline(text) {
     ? `<code><a href="#" data-action="link" data-path="${esc(c.trim())}">${esc(c)}</a></code>`
     : `<code>${esc(c)}</code>`));
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, t, u) =>
-    hold(`<a href="#" data-action="link" data-url="${esc(u)}">${esc(t)}</a>`));
+    hold(`<a href="${webHref(u)}" data-action="link" data-url="${esc(u)}">${esc(t)}</a>`));
   s = s.replace(URL_RE, (u) => {
     // quotes, brackets and sentence punctuation right after a link belong to the sentence
     const trail = (u.match(/[.,;:!?'"<>)\]]+$/) || [""])[0];
     const url = trail ? u.slice(0, -trail.length) : u;
-    return hold(`<a href="#" data-action="link" data-url="${esc(url)}">${esc(url)}</a>`) + esc(trail);
+    return hold(`<a href="${webHref(url)}" data-action="link" data-url="${esc(url)}">${esc(url)}</a>`) + esc(trail);
   });
   s = s.replace(PATH_RE, (all, pre, p) => {
     const trail = (p.match(/[.,;:!?]+$/) || [""])[0];
@@ -4449,7 +4474,7 @@ function linkifyCode(code) {
   for (const m of code.matchAll(URL_CHARS)) {
     const trail = (m[0].match(/[.,;:!?)\]]+$/) || [""])[0];
     const url = trail ? m[0].slice(0, -trail.length) : m[0];
-    out += esc(code.slice(last, m.index)) + `<a href="#" data-action="link" data-url="${esc(url)}">${esc(url)}</a>`;
+    out += esc(code.slice(last, m.index)) + `<a href="${webHref(url)}" data-action="link" data-url="${esc(url)}">${esc(url)}</a>`;
     last = m.index + url.length;
   }
   return out + esc(code.slice(last));
