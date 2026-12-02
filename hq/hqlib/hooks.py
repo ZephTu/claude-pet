@@ -179,7 +179,7 @@ def _hook_main():
     from .projects import brief_hash, prefs_text, project_brief_text
     from .asks import (
         add_ask, answered_as, append_event, await_answer, close_ready, CLOSED_STATUSES, current_ask, read_asks, release_close,
-        resolve_ask, settle_status, snooze_until,
+        resolve_ask, settle_status, snooze_until, WITHDRAWN_VIA,
     )
     from .protocol import answer_text, claude_todos_text, me_todos_text, open_asks_text, owned_elsewhere, protocol
     from .update import apply_update
@@ -361,10 +361,22 @@ def _hook_main():
                 else:
                     shown = aid
                 if ask["state"] not in ("open", "moved"):
-                    # Already answered — on the board (whose answer the session was sent: it often
-                    # writes it back anyway) or earlier. That answer stands and there is nothing for
-                    # the session to correct, so the line is left out quietly: sending the turn back
-                    # for it only cost a whole extra turn (every such send-back, in every session).
+                    if ask.get("via") == WITHDRAWN_VIA:
+                        # Withdrawn when its task was closed: no answer, and one given now would be
+                        # lost — said, so the session can tell the user.
+                        unresolved.append(f"`{first}` — {shown} was withdrawn when its task was closed: "
+                                          "nothing is recorded (reopening the task brings the question back)")
+                        continue
+                    if res == "later" or res == ask["state"] or (ask.get("via") == "board" and (ask.get("note") or "").strip()):
+                        # A session sent a board answer often writes it down again: the same
+                        # answer, or — for one the user typed, which the board records as `do` —
+                        # its own reading of the user's words (`drop: not removing it` for "don't
+                        # remove it"). Or it puts it off. Nothing to correct, so left out quietly:
+                        # the turn is not sent back for it.
+                        continue
+                    unresolved.append(f"`{first}` — {shown} is already answered ({answered_as(ask)}), "
+                                      "on the board or earlier: that answer stands. If the user changed their "
+                                      "mind, say so — they can change it on the board")
                     continue
                 try:
                     with contextlib.redirect_stderr(io.StringIO()) as err:

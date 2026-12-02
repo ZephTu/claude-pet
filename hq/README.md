@@ -340,13 +340,15 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    a reply whose only `hq-update` block has text after it — taken for an example, it would
    otherwise be skipped without a word.
 
-   Only the board changes an answer in place (`--via board`): a second answer from a session —
-   almost always its retelling of a board answer it was just sent — would replace the user's own
-   words, so a line answering (or putting off) an ask that is already answered is left out
-   quietly: the answer stands, and there is nothing for the session to correct (sending the turn
-   back for it cost a whole extra turn, and it was every send-back these lines ever caused).
-   `hq ask resolve` on an answered ask fails and says to `hq ask reopen` it first (as the board's
-   Undo does). An ask continued to another card, once or several times, is answered (and
+   Only the board changes an answer in place (`--via board`): a second answer from a session
+   would replace the user's own words. A session sent a board answer often writes it down again,
+   so a line on an ask that is already answered is left out quietly — nothing to correct, the
+   turn is not sent back — when it has the same resolution, puts it off (`later`), or the answer is
+   one the user typed on the board (recorded as `do`: the session's line is its reading of those
+   words, `drop: not removing it` for "don't remove it"). A different answer to a quick Yes / No
+   or to one a session recorded goes back (the answer stands; the user can change it on the
+   board), and so does one on an ask withdrawn when its task was closed (it would be lost). `hq ask resolve` on an answered ask fails and says to `hq ask reopen` it first (as the
+   board's Undo does). An ask continued to another card, once or several times, is answered (and
    checked) where it is now.
 
    Answer in chat (Claude records it with an `hq-resolved` block) or on the board. A board
