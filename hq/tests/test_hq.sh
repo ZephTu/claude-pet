@@ -245,7 +245,8 @@ grep -q "^project: projx" "$T"/root/tasks/$Q-*/TASK.md && ok "binding a session 
 # A project's icon: a short text in PROJECT.md, or a picture beside it; one replaces the other.
 picon() { "$HQ" board --json | python3 -c 'import json,sys; print(json.dumps([p for p in json.load(sys.stdin)["projects"] if p["name"]==sys.argv[1]][0]["icon"]))' "$1"; }
 [ "$(picon projx)" = "null" ] && ok "a project has no icon until one is set (the board draws one)" || fail "default icon: $(picon projx)"
-"$HQ" project icon projx 🐉 >/dev/null && grep -q "^icon: 🐉" "$T/root/projects/projx/PROJECT.md" \
+# (LC_ALL=C: Git Bash's grep misses a 4-byte character like this one in a UTF-8 locale.)
+"$HQ" project icon projx 🐉 >/dev/null && LC_ALL=C grep -q "^icon: 🐉" "$T/root/projects/projx/PROJECT.md" \
   && picon projx | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"text":"🐉"}' && ok "project icon: an emoji goes in PROJECT.md" || fail "icon text: $(picon projx)"
 python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))' "$T/pic.png"
 "$HQ" project icon projx "$T/pic.png" >/dev/null && [ -f "$T/root/projects/projx/icon.png" ] && ! grep -q "^icon:" "$T/root/projects/projx/PROJECT.md" \
@@ -2941,13 +2942,25 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q "already answered" && "$HQ" asks "$AID" --all --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$AQ"'"][0]; assert a["state"]=="do" and not a.get("snoozed_until"), a' \
-  && ok "later on an answered ask is sent back" || fail "later on answered ask: $out"
+# Left out quietly: the hook ran (its echo is there) and neither sent the turn back nor reported a line.
+quiet() { echo "$1" | python3 -c 'import json,sys; o=json.loads(sys.stdin.read().strip().splitlines()[-1]); assert "decision" not in o and o.get("systemMessage") and "NOT recorded" not in o["systemMessage"], o'; }
+quiet "$out" && "$HQ" asks "$AID" --all --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$AQ"'"][0]; assert a["state"]=="do" and not a.get("snoozed_until"), a' \
+  && ok "later on an answered ask is left out quietly, the answer kept" || fail "later on answered ask: $out"
 { "$HQ" ask resolve "$AQ" later 2>&1 || true; } | grep -q "already answered" && ok "hq ask resolve … later on an answered ask is refused" || fail "cli later on answered ask"
 { "$HQ" ask resolve "$LQ" later until 2>&1 || true; } | grep -q "usage" && ok "later until with no date is refused" || fail "cli later until no date"
-# A second answer to an answered ask: the session's and the CLI's go back, the board's replaces it.
+# A second answer to an answered ask: the session's telling back a board answer the user typed (in
+# whatever resolution it reads it as) is left out quietly; the CLI's goes back; the board's replaces it.
 "$HQ" ask resolve "$AQ" do --via board --note "the user's own words" >/dev/null
 note_is() { "$HQ" asks "$AID" --all --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$1"'"][0]; assert (a["state"], a["note"])==("'"$2"'", "'"$3"'"), a'; }
+out="$(stop sess-ask "$(printf 'ok
+```hq-resolved
+- %s do: my summary
+```
+```hq-update
+touch
+```' "$AQ")")"
+quiet "$out" && note_is "$AQ" do "the user's own words" \
+  && ok "an hq-resolved line telling back the board's answer is left out quietly (no turn sent back), the answer kept" || fail "session retells: $out"
 out="$(stop sess-ask "$(printf 'ok
 ```hq-resolved
 - %s drop: my summary
@@ -2955,8 +2968,19 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q "already answered (do: the user's own words)" && echo "$out" | grep -q "leave this line out" && note_is "$AQ" do "the user's own words" \
-  && ok "an hq-resolved line on an answered ask is sent back, the answer kept" || fail "session re-answer: $out"
+quiet "$out" && note_is "$AQ" do "the user's own words" \
+  && ok "the session's own reading of a typed board answer (another resolution) is left out quietly, the answer kept" || fail "session re-reads: $out"
+# Mixed: the line telling the answer back is left out quietly, the unreadable one goes back alone.
+out="$(stop sess-ask "$(printf 'ok
+```hq-resolved
+- %s do: again
+- nonsense line
+```
+```hq-update
+touch
+```' "$AQ")")"
+echo "$out" | grep -q '"decision"' && echo "$out" | grep -q "nonsense line" && ! echo "$out" | grep -q "$AQ" \
+  && ok "with a bad line beside it, only the bad line goes back" || fail "mixed resolved: $out"
 { "$HQ" ask resolve "$AQ" drop 2>&1 || true; } | grep -q "already answered.*ask reopen $AQ" && note_is "$AQ" do "the user's own words" \
   && ok "hq ask resolve on an answered ask is refused" || fail "cli re-answer"
 "$HQ" ask resolve "$AQ" drop --via board --note "changed my mind" && note_is "$AQ" drop "changed my mind" \
@@ -2970,6 +2994,27 @@ out="$(stop sess-ask "$(printf 'ok
 touch
 ```' "$AQ")")"
 note_is "$AQ" do "go" && ! echo "$out" | grep -q "already answered" && ok "an ask reopened (Undo) is answered again" || fail "answer after reopen: $out"
+# A different answer goes back when there are no typed words it could be a reading of: an answer the
+# session recorded itself, or the board's quick Yes / No.
+out="$(stop sess-ask "$(printf 'ok
+```hq-resolved
+- %s drop: no after all
+```
+```hq-update
+touch
+```' "$AQ")")"
+echo "$out" | grep -q "already answered (do: go)" && echo "$out" | grep -q "change it on the board" && note_is "$AQ" do "go" \
+  && ok "a different answer to one the session recorded is sent back, the answer kept" || fail "session re-answer: $out"
+"$HQ" ask reopen "$AQ" --via board; "$HQ" ask resolve "$AQ" do --via board >/dev/null
+out="$(stop sess-ask "$(printf 'ok
+```hq-resolved
+- %s drop: no
+```
+```hq-update
+touch
+```' "$AQ")")"
+echo "$out" | grep -q '"decision"' && echo "$out" | grep -q "is already answered (do)" && note_is "$AQ" do "" \
+  && ok "a different answer to the board's quick Yes is sent back" || fail "quick yes re-answer: $out"
 # An ask continued twice: its first id still answers the copy on the card it is on now.
 MV="$("$HQ" new "Moving asks" | head -1 | grep -o 'T-[0-9]*' | head -1)"
 "$HQ" ask add "$MV" "Keep going?" >/dev/null; "$HQ" ask add "$MV" "Ship it?" >/dev/null
@@ -2987,8 +3032,31 @@ out="$(stop sess-mv "$(printf 'ok
 ```hq-update
 touch
 ```' "$MV.2")")"
-echo "$out" | grep -q "$MV.2 (now $MV3.2) is already answered (do: the user's words)" && echo "$out" | grep -q "leave this line out" && [ "$(mstate "$MV3.2")" = "do the user's words" ] \
-  && ok "an hq-resolved line under a moved ask's old id, answered where it is now, is sent back" || fail "moved re-answer: $out"
+quiet "$out" && [ "$(mstate "$MV3.2")" = "do the user's words" ] \
+  && ok "a reading of a typed answer under a moved ask's old id, answered where it is now, is left out quietly" || fail "moved re-answer: $out"
+out="$(stop sess-mv "$(printf 'ok
+```hq-resolved
+- %s do: retold
+```
+```hq-update
+touch
+```' "$MV.2")")"
+quiet "$out" && [ "$(mstate "$MV3.2")" = "do the user's words" ] \
+  && ok "the same answer told back under a moved ask's old id is left out quietly" || fail "moved retell: $out"
+# Withdrawn when its task was closed: an answer to it goes back (it would be lost), saying so.
+WD="$("$HQ" new "Closing with a question" | head -1 | grep -o 'T-[0-9]*' | head -1)"
+"$HQ" ask add "$WD" "Which way?" >/dev/null
+"$HQ" bind "$WD" --session sess-wd >/dev/null
+"$HQ" set "$WD" status=done >/dev/null
+out="$(stop sess-wd "$(printf 'ok
+```hq-resolved
+- %s.1 do: this way
+```
+```hq-update
+touch
+```' "$WD")")"
+echo "$out" | grep -q "withdrawn when its task was closed" && "$HQ" asks "$WD" --all --json | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["state"]=="drop" and a["via"]=="task-closed", a' \
+  && ok "an answer to an ask withdrawn when its task closed goes back, saying so" || fail "withdrawn answer: $out"
 out="$(stop sess-ask "$(printf 'Two examples:
 ```hq-update
 next: ex one
