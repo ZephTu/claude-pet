@@ -46,14 +46,29 @@ def last_assistant_text(payload):
     return ""
 
 
-def update_problems_text(meta, problems):
-    return (f"HQ: your hq-update block was NOT applied to {meta['id']} — nothing in it was written:\n"
-            + "\n".join(f"- {p}" for p in problems)
-            + "\nReply with just the whole hq-update block again, corrected.")
+NOT_AT_END = "the hq-update block is not at the end"
+
+
+def update_problems_text(meta, problems, now=True):
+    """The problems of an hq-update block, for the session: sent back now (`now`), or told at its
+    next prompt. A block not at the end of the reply wrote nothing; any other wrote its good lines."""
+    if any(p.startswith(NOT_AT_END) for p in problems):
+        return (f"HQ: your hq-update block was NOT applied to {meta['id']} — nothing in it was written:\n"
+                + "\n".join(f"- {p}" for p in problems)
+                + "\nReply with just the whole hq-update block again, corrected.")
+    return (f"HQ: these lines of your {'' if now else 'last '}hq-update block were NOT applied to {meta['id']} "
+            "(the rest were):\n" + "\n".join(f"- {p}" for p in problems)
+            + ("\nReply with an hq-update block holding just these, corrected." if now else
+               "\nPut them, corrected, in this reply's hq-update block — leave out any that no longer apply."))
+
+
+def stale_text(meta):
+    return (f"HQ: your last turn did work on {meta['id']} but did not update the task card. Bring it up to "
+            "date in this reply's hq-update block.")
 
 
 def resolved_problems_text(problems):
-    return ("HQ: these lines of your hq-resolved block were NOT recorded (the others were):\n"
+    return ("HQ: these lines of your last hq-resolved block were NOT recorded (the others were):\n"
             + "\n".join(f"- {p}" for p in problems)
             + "\nReply with an hq-resolved block holding just those, corrected — each line "
               "`<ask id> <do|drop|later|archive>: <short note>` (`later until YYYY-MM-DD: …` for another day). "
@@ -69,18 +84,19 @@ ECHO_WORDS = {
            "drop": "{n} 条 todo 不做", "change": "{n} 条 todo 改写", "log": "+{n} log", "ref": "+{n} ref",
            "ref_updated": "{n} 条 ref 更新", "workdir": "+{n} workdir", "project": "换了项目", "sep": "，", "status": "状态 {a} → {b}",
            "asked": "ask {ids}", "answered": "记下回答 {ids}", "touch": "卡片没有新内容",
-           "held": "{s} 暂缓：等 {n} 个问题答完", "refused": "hq-update 没写进卡片：{why}", "more": "（共 {n} 处）",
+           "held": "{s} 暂缓：等 {n} 个问题答完", "refused": "hq-update 没写进卡片：{why}",
+           "refused_lines": "hq-update 有 {n} 行没写进卡片：{why}",
            "unresolved": "{n} 条回答没记上：{why}", "stale": "这轮做了事但卡片没更新",
-           "back": "（已让 session 重写）", "later": "（下一轮告诉 session）", "nudged": "（已提醒 session）",
+           "back": "（已让 session 重写）", "later": "（下一轮告诉 session）",
            "not_end": "hq-update 块不在回复末尾，当成了示例", "lead": "HQ {id}："},
     "en": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} todo done",
            "drop": "{n} todo dropped", "change": "{n} todo reworded", "log": "+{n} log", "ref": "+{n} ref",
            "ref_updated": "{n} ref updated", "workdir": "+{n} workdir", "project": "moved project", "sep": ", ", "status": "status {a} → {b}",
            "asked": "ask {ids}", "answered": "answer {ids} recorded", "touch": "nothing new on the card",
-           "held": "{s} held: waiting on {n} question(s)", "refused": "hq-update NOT applied: {why}", "more": " ({n} problems)",
+           "held": "{s} held: waiting on {n} question(s)", "refused": "hq-update NOT applied: {why}",
+           "refused_lines": "{n} hq-update line(s) NOT applied: {why}",
            "unresolved": "{n} answer(s) NOT recorded: {why}", "stale": "this turn did work but the card wasn't updated",
            "back": " (sent back to the session)", "later": " (the session hears at its next prompt)",
-           "nudged": " (the session was nudged)",
            "not_end": "the hq-update block isn't at the end of the reply, so it was taken for an example",
            "lead": "HQ {id}: "},
 }
@@ -107,7 +123,7 @@ def safe_echo(meta, **kw):
 
 def echo_problem(p, w, n=100):
     """A problem as the user reads it: the not-at-the-end one in their words, any other cut short."""
-    if p.startswith("the hq-update block is not at the end"):
+    if p.startswith(NOT_AT_END):
         return w["not_end"]
     p = " ".join(p.split())
     return p if len(p) <= n else p[:n - 1] + "…"
@@ -118,7 +134,6 @@ def turn_echo(meta, lang, *, had_blocks, status=None, wrote=None, held=None, ask
     """The echo line, or "" when the turn wrote nothing and nothing went wrong."""
     from .asks import open_ask_count
     w = ECHO_WORDS.get(lang) or ECHO_WORDS["en"]
-    fail = w["later"] if not sent_back else w["back"]
     parts = []
     if status and status[0] != status[1]:
         parts.append(w["status"].format(a=status[0] or "-", b=status[1] or "-"))
@@ -133,12 +148,13 @@ def turn_echo(meta, lang, *, had_blocks, status=None, wrote=None, held=None, ask
         parts.append(w["answered"].format(ids=" ".join(answered)))
     bad = []
     if problems:
-        bad.append(w["refused"].format(why=echo_problem(problems[0], w))
-                   + (w["more"].format(n=len(problems)) if len(problems) > 1 else "") + fail)
+        whole = any(p.startswith(NOT_AT_END) for p in problems)
+        bad.append((w["refused"] if whole else w["refused_lines"]).format(n=len(problems), why=echo_problem(problems[0], w))
+                   + (w["back"] if sent_back else w["later"]))
     if unresolved:
-        bad.append(w["unresolved"].format(n=len(unresolved), why=echo_problem(unresolved[0], w)) + fail)
+        bad.append(w["unresolved"].format(n=len(unresolved), why=echo_problem(unresolved[0], w)) + w["later"])
     if stale:
-        bad.append(w["stale"] + w["nudged"])
+        bad.append(w["stale"] + w["later"])
     if not parts and not bad:
         if not had_blocks:
             return ""
@@ -181,7 +197,7 @@ def _hook_main():
         add_ask, answered_as, append_event, await_answer, close_ready, CLOSED_STATUSES, current_ask, read_asks, release_close,
         resolve_ask, settle_status, snooze_until,
     )
-    from .protocol import answer_text, claude_todos_text, me_todos_text, open_asks_text, owned_elsewhere, protocol
+    from .protocol import answer_text, ask_key, open_asks_text, owned_elsewhere, start_context
     from .update import apply_update
     try:
         card = find_card(s["task"])
@@ -193,36 +209,31 @@ def _hook_main():
         # Every source — startup, resume, clear, compact — gets the open @claude todos: after a
         # compaction or /clear the session no longer remembers them.
         brief, prefs = project_brief_text(meta), prefs_text(meta)
+        seen = [ask_key(a) for a in read_asks(meta["dir"]) if a["state"] == "open"]
 
         def note_start(e):
-            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs))
+            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen)
             for k in ("grants", "grants_task"):     # what retired standing grants kept
                 e.pop(k, None)
         update_session(sid, note_start)
-        parts = [protocol(meta), brief, prefs, history_text(meta), open_asks_text(meta, sid=sid, state=state),
-                 me_todos_text(meta), claude_todos_text(meta, payload.get("source") or "")]
-        emit(event, "\n\n".join(p for p in parts if p))
+        emit(event, start_context(meta, "", [brief, prefs, history_text(meta)],
+                                  [open_asks_text(meta, sid=sid, state=state)], payload.get("source") or ""))
 
     elif event == "UserPromptSubmit":
         turn_start = time.time()
         lines = []
         brief, prefs = project_brief_text(meta), prefs_text(meta)
-        if not s.get("announced", True):
+        announced = s.get("announced", True)
+        if not announced:
             # Once, in place of the SessionStart this session had before it was bound.
             moved = s.get("continued_from")
-            lines.append((f"The task this session was on, {moved}, was continued in {meta['id']}: this session is now "
+            lines.append(start_context(meta, (f"The task this session was on, {moved}, was continued in {meta['id']}: this session is now "
                           f"bound to {meta['id']}. Its card carries {moved}'s open todos, state and key links"
                           + (lambda m: f"; its open asks moved too ({m})." if m else ".")(", ".join(
                               f"{a['moved_from']} is now {a['id']}" for a in read_asks(meta["dir"])
                               if a.get("moved_from") and a["state"] == "open"))
-                          if moved else "The user bound this session to an HQ task from the board.") + "\n" + protocol(meta))
-            lines += [t for t in (brief, prefs) if t]
-            h = history_text(meta)
-            if h:
-                lines.append(h)
-            for todos in (me_todos_text(meta), claude_todos_text(meta)):
-                if todos:
-                    lines.append(todos)
+                          if moved else "The user bound this session to an HQ task from the board.") + "\n",
+                                       [brief, prefs, history_text(meta)], []))
         else:
             if brief_hash(brief) != (s.get("brief") or "") and (brief or s.get("brief")):
                 # The project's brief changed, or the task moved to another project (or none): once.
@@ -233,9 +244,11 @@ def _hook_main():
                 lines.append(f"New or changed since you last saw them — {prefs}" if prefs else
                              "The user's standing preferences were removed: what they said no longer applies.")
         if s.get("update_problems"):
-            lines.append(update_problems_text(meta, s["update_problems"]))
+            lines.append(update_problems_text(meta, s["update_problems"], now=False))
         if s.get("resolved_problems"):
             lines.append(resolved_problems_text(s["resolved_problems"]))
+        if s.get("stale_card"):
+            lines.append(stale_text(meta))
         # An answer goes to the session that asked, once. Another session on the same task
         # doesn't get it — it would act on it too. Only when the asker has left the task (or
         # ended) does the next session on it take the answer over.
@@ -251,16 +264,21 @@ def _hook_main():
             for a in fresh:
                 lines.append(f"- {a['id']} \"{gist(a['text'])}\" → {answer_text(a['state'], a.get('note'))}")
         told = {a["id"] for a in fresh}
+        # Open asks: only those this session hasn't been told of. Every prompt used to repeat them
+        # all, each copy staying in the conversation; a session not yet told any (just bound, or
+        # from before asks_seen) gets them all.
+        t = open_asks_text(meta, sid=sid, state=state, seen=s.get("asks_seen") if announced else None)
+        seen = [ask_key(a) for a in read_asks(meta["dir"]) if a["state"] == "open"]
 
         def note_turn(entry):
-            entry.update(turn_start=turn_start, announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs))
-            for k in ("update_problems", "resolved_problems", "grants", "grants_task"):  # the last two: retired standing grants
+            entry.update(turn_start=turn_start, announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs),
+                         asks_seen=seen)
+            for k in ("update_problems", "resolved_problems", "stale_card", "grants", "grants_task"):  # the last two: retired standing grants
                 entry.pop(k, None)
             entry.pop("continued_from", None)
             entry.pop("finished", None)   # talked to again after finishing its task: not to be stopped
             entry["delivered"] = sorted(set(entry.get("delivered", [])) | told)
         update_session(sid, note_turn)
-        t = open_asks_text(meta, sid=sid, state=state)
         if t:
             lines.append(t)
         emit(event, "\n".join(lines))
@@ -277,12 +295,13 @@ def _hook_main():
         if len(updates) == 1 and not updates[0]["trailing"]:
             # A block with text after it reads as an example — but the reply's only one was more
             # likely its bookkeeping put in the wrong place. Say so rather than drop it.
-            problems.append("the hq-update block is not at the end of the reply (text follows it), so it was "
+            problems.append(NOT_AT_END + " of the reply (text follows it), so it was "
                             "taken for an example; bookkeeping goes last, after everything else. If it was only "
                             "an example, reply with an hq-update block holding just `touch`")
         # A status the reply wrote itself (and that was applied) wins over the automatic moves,
         # which are made once, after all its blocks.
         status_said = me_ticked = False
+        refused = set()      # the keys of hq-update lines not applied
         asked_before = {a["id"] for a in read_asks(meta["dir"])}
         asked, resolved = False, set()   # resolved: the cards whose asks this reply answered
         new_asks, answered, wrote, held_now = [], [], {}, None   # for the echo
@@ -301,8 +320,9 @@ def _hook_main():
                 # Only at the end of the reply: one quoted or shown mid-reply is an example.
                 if b["trailing"]:
                     change = {}
-                    bad = apply_update(card, b["body"], change=change, settle=False, hold=True)
+                    bad = apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True)
                     problems += bad
+                    refused.update(change.get("refused") or ())
                     for k, n in (change.get("wrote") or {}).items():
                         wrote[k] = wrote.get(k, 0) + n
                     status_said |= bool(change.get("status"))
@@ -397,36 +417,36 @@ def _hook_main():
             settle_status(c, "session")
         echo = dict(had_blocks=any(b["kind"] != "hq-update" or b["trailing"] for b in blocks), status=(status_before, parse_card(card).get("status")), wrote=wrote,
                     held=held_now, asked=new_asks, answered=answered, problems=problems, unresolved=unresolved)
-        if payload.get("stop_hook_active"):
-            # One nudge per turn, never a loop. Another Stop hook may have sent the turn back
-            # before this one could: tell the session at its next prompt instead of never.
-            if problems:
-                update_session(sid, lambda e: e.update(update_problems=problems))
-            if unresolved:
-                update_session(sid, lambda e: e.update(resolved_problems=unresolved))
-            line = safe_echo(meta, **echo)
-            if line:
-                print(json.dumps({"systemMessage": line}, ensure_ascii=False))
-            return
-        reasons = []
-        if problems:
-            reasons.append(update_problems_text(meta, problems))
-        if unresolved:
-            reasons.append(resolved_problems_text(unresolved))
-        # Write-back guard: a long turn that never touched the card gets one nudge.
+        if new_asks:
+            # The session wrote these itself: its next prompt needn't repeat them.
+            keys = [ask_key(a) for a in read_asks(meta["dir"]) if a["id"] in new_asks and a["state"] == "open"]
+            update_session(sid, lambda e: e.update(asks_seen=sorted(set(e["asks_seen"]) | set(keys)))
+                           if isinstance(e.get("asks_seen"), list) else None)
+        # Sending the turn back makes the session re-read the whole conversation for a few words.
+        # Only a block that wrote nothing, or whose status or next was refused, is worth that; the
+        # rest — other refused lines, answers not recorded, a card left stale — waits for the next
+        # prompt, which carries it for a few tokens. Never twice in a turn: when another Stop hook
+        # already sent it back (stop_hook_active), everything waits.
         start = s.get("turn_start")
-        stale = (not problems and start and time.time() - start > WRITEBACK_MIN_TURN_SECONDS
-                 and os.path.getmtime(card) < start)
+        stale = bool(not problems and start and time.time() - start > WRITEBACK_MIN_TURN_SECONDS
+                     and os.path.getmtime(card) < start)
+        urgent = bool(problems) and not payload.get("stop_hook_active") and (
+            any(p.startswith(NOT_AT_END) for p in problems) or bool(refused & {"status", "next"}))
+        later = {}
+        if problems and not urgent:
+            later["update_problems"] = problems
+        if unresolved:
+            later["resolved_problems"] = unresolved
         if stale:
-            reasons.append(f"HQ: this turn did work on {meta['id']} but the task card was not updated. "
-                           "Reply with just an hq-update block (status / next / state / todo / done / log …; "
-                           "a block holding only `touch` if nothing changed), then finish.")
+            later["stale_card"] = True
+        if later:
+            update_session(sid, lambda e: e.update(later))
         out = {}
-        line = safe_echo(meta, stale=bool(stale), sent_back=True, **echo)
+        line = safe_echo(meta, stale=stale, sent_back=urgent, **echo)
         if line:
             out["systemMessage"] = line
-        if reasons:
-            out.update(decision="block", reason="\n\n".join(reasons))
+        if urgent:
+            out.update(decision="block", reason=update_problems_text(meta, problems))
         if out:
             print(json.dumps(out, ensure_ascii=False))
 

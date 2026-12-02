@@ -136,15 +136,16 @@ def plan_change(todos, settled, v, picked, changes):
     return None
 
 
-def repeated_todos(todos, picked, changes, adds):
+def repeated_todos(todos, picked, changes, adds, bad=None):
     """The problems of `todo: @me …` lines that repeat an open @me todo (todo_repeats): the open
-    ones this block leaves open, as changed, and the ones added before it in the block."""
+    ones this block leaves open, as changed, and the ones added before it in the block. `adds` holds
+    (text, forced, line index); `bad` gets the index of each line refused."""
     changed = {c[0][0]: c[1] for c in changes}
     live = [todo_plain(changed.get(x[0], x[2].group(3))) for x in todos
             if x[2].group(2) == " " and x[0] not in picked
             and todo_owner(changed.get(x[0], x[2].group(3))) == "me"]
     problems = []
-    for v, force in adds:
+    for v, force, idx in adds:
         if todo_owner(v) != "me":
             continue
         new = todo_plain(v)
@@ -156,27 +157,31 @@ def repeated_todos(todos, picked, changes, adds):
                 problems.append(f"`todo: {v}` repeats the open todo \"{hit[0]}\" ({hit[1]}). Rewrite that one "
                                 f"with `change: {hit[0]} => <new text>`, or close it with `done:` / `drop:` in "
                                 f"this block; if it really is a separate step, write `todo!: {v}`")
+                if bad is not None:
+                    bad.add(idx)
                 continue
         live.append(new)
     return problems
 
 
-def apply_update(card, block, via="session", change=None, settle=True, hold=False):
+def apply_update(card, block, via="session", change=None, settle=True, hold=False, partial=False):
     """Apply an hq-update block — the card changes a session writes in its reply instead of running
     `hq log/set/ref/addtodo/todo` one tool call at a time. Every such call is another model round trip
     that re-reads the whole conversation; the block costs a few output tokens.
 
-    All or nothing: the whole block is checked first, and if any line can't be applied nothing
-    is written and the problems are returned, for the Stop hook to send back. Applying the good
-    lines anyway made the natural retry — the whole block again, corrected — add every todo and
-    log line twice. Adding is idempotent too (an open todo with the same text or a log line already
-    there is skipped), so a block that does arrive twice changes nothing. A `ref:` line whose URL
+    The whole block is checked first. By default it is all or nothing: if any line can't be
+    applied nothing is written and the problems are returned. `partial` (the Stop hook's case)
+    writes the lines that can be applied and returns the problems of the others: refusing the
+    whole block over one stale `change:` sent the whole turn back for the session to resend it.
+    Adding is idempotent (an open todo with the same text or a log line already there is skipped),
+    so a block that does arrive twice — the good lines resent with the corrected ones — changes
+    nothing. A `ref:` line whose URL
     is already on the card replaces that entry's title in place — on purpose, so a title can move
     on (PR #9 open → merged) — and repeating it changes nothing.
     A block made only of template placeholders is the protocol's example echoed back: ignored.
     `change`, a dict, gets the card's status before and after ("from", "to"), both read under the
     same lock as the write, so a status set elsewhere at the same moment is never taken for this one;
-    "status" when the block was applied with a status line, "me_ticked" when it ticked off or
+    "status" when the block's status line was applied, "refused" the keys of the lines that were not, "me_ticked" when it ticked off or
     dropped an @me todo, "wrote" what it changed on the card (_apply_update's `wrote`). `settle`: let such a tick take the task out of waiting-on-me (the Stop
     hook passes False and decides once for the whole reply)."""
     entries = update_lines(block)
@@ -188,26 +193,39 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if hold:     # `hold`: a close over open asks is held (hold_close) — the Stop hook's case
             block, held = hold_close(card, block)
             entries = update_lines(block)
-        wrote = {}
-        problems = _apply_update(card, entries, via, closing=held, wrote=wrote)
-        if held and not problems:
+        wrote, bad = {}, set()
+        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad)
+        applied = [] if problems else entries
+        refused = sorted({entries[i][0] or "?" for i in bad}) if problems else []
+        if problems and partial:
+            # Every problem is pinned to its line (bad); the rest is applied without them.
+            rest = [e for i, e in enumerate(entries) if i not in bad]
+            more = _apply_update(card, rest, via, closing=held, wrote=wrote) if rest else []
+            if more:      # a line that only fails beside others' absence: nothing written, say so
+                problems += [p for p in more if p not in problems]
+                refused = sorted({k or "?" for k, _ in entries})
+            else:
+                applied = rest
+        said = any(k == "status" for k, _ in applied)
+        if held and said:
             append_log(card, f"status {held} held (auto, {via}): {open_ask_count(card)} open question(s) on the task — it closes once they are answered", touch=False)
-        said = not problems and any(k == "status" for k, _ in entries)
-        me_ticked = not problems and open_me_todos(card) < me_before
+        me_ticked = bool(applied) and open_me_todos(card) < me_before
         if settle and me_ticked and not said:
             settle_status(card, via)
         if change is not None:
             change.update({"from": before, "to": parse_card(card).get("status"),
-                           "status": said, "me_ticked": me_ticked, "held": None if problems else held,
-                           "wrote": {} if problems else wrote})
+                           "status": said, "me_ticked": me_ticked, "held": held if said else None,
+                           "wrote": wrote if applied else {}, "refused": refused})
         return problems
 
 
-def _apply_update(card, entries, via, closing=None, wrote=None):
+def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
     """`wrote`, a dict, gets a count for each kind of change actually made — next, state, todo,
     done, drop, change, log, ref, workdir, project — for the Stop hook's echo to the user. What
-    was already there (a todo or log line repeated, the same next) is not counted."""
+    was already there (a todo or log line repeated, the same next) is not counted. `bad`, a set,
+    gets the index in `entries` of each line a problem is about."""
     wrote = {} if wrote is None else wrote
+    bad = set() if bad is None else bad
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
@@ -219,48 +237,51 @@ def _apply_update(card, entries, via, closing=None, wrote=None):
     settled = [(todo_owner(t.group(3)), todo_plain(t.group(3)).casefold())
                for t in (TODO_RE.match(i.split("\n", 1)[0]) for i in hist["Todos"]) if t]
     picked = set()
-    for k, v in entries:
+    for idx, (k, v) in enumerate(entries):
+        def flag(p, idx=idx):
+            problems.append(p)
+            bad.add(idx)
         if k not in UPDATE_KEYS:
-            problems.append(f"not an hq-update line: {v if k is None else k + ': ' + v}")
+            flag(f"not an hq-update line: {v if k is None else k + ': ' + v}")
         elif k == "touch":
             continue
         elif not v:
-            problems.append(f"`{k}:` with nothing after it")
+            flag(f"`{k}:` with nothing after it")
         elif is_placeholder(v):
-            problems.append(f"`{k}: {v}` is the template's placeholder, not a value")
+            flag(f"`{k}: {v}` is the template's placeholder, not a value")
         elif k == "status":
             if v.lower() in CLOSED_STATUSES and via == "session" and intake_manual(card):
-                problems.append(f"`status: {v}` — {INTAKE_MANUAL_DONE[intake_lang(card)]}")
+                flag(f"`status: {v}` — {INTAKE_MANUAL_DONE[intake_lang(card)]}")
             elif v.lower() in STATUSES:
                 fields["status"] = v.lower()
                 if parse_card(card).get("intake"):
                     # Who closed it, for the duty's "came in by itself" list.
                     fields["intake_closed_by"] = via if v.lower() in CLOSED_STATUSES else None
             else:
-                problems.append(f"status must be one of {', '.join(STATUSES)} (got {v!r})")
+                flag(f"status must be one of {', '.join(STATUSES)} (got {v!r})")
         elif k == "next":
             fields["next"] = v
         elif k == "state" and v.lstrip().startswith("#"):
             # A heading here would start a section of its own (a forged `## Log`, say).
-            problems.append(f"`state: {v}` — a state line can't be a heading; write it as plain text")
+            flag(f"`state: {v}` — a state line can't be a heading; write it as plain text")
         elif k == "state":
             # A checkbox here would turn into a real todo in the Status section.
             state.append(re.sub(r"^-\s*\[[ xX\-]\]\s*", "", v))
         elif k in ("todo", "todo!"):
-            adds.append((v, k == "todo!"))
+            adds.append((v, k == "todo!", idx))
         elif k in ("done", "drop"):
             pick, problem = match_todo(todos, k, v, settled)
             if problem:
-                problems.append(problem)
+                flag(problem)
             elif pick and pick[0] in {c[0][0] for c in changes}:
-                problems.append(f"`{k}: {v}` — that todo is also changed in this block; do one or the other")
+                flag(f"`{k}: {v}` — that todo is also changed in this block; do one or the other")
             elif pick and pick[0] not in picked:
                 picked.add(pick[0])
                 marks.append((k, pick))
         elif k == "change":
             change_problem = plan_change(todos, settled, v, picked, changes)
             if change_problem:
-                problems.append(change_problem)
+                flag(change_problem)
         elif k == "log":
             logs.append(v)
         elif k == "ref":
@@ -273,7 +294,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None):
             # Moves the task to another project — an existing one only: projects are the user's to make.
             known = {x["name"] for x in load_projects()}
             if v not in known:
-                problems.append(f"`project: {v}` is not a project (there are: {', '.join(sorted(known)) or 'none'}); "
+                flag(f"`project: {v}` is not a project (there are: {', '.join(sorted(known)) or 'none'}); "
                                 "only the user makes new ones")
             elif v != (parse_card(card).get("project") or ""):
                 fields["project"] = v
@@ -284,15 +305,16 @@ def _apply_update(card, entries, via, closing=None, wrote=None):
         elif k == "workdir":
             d = os.path.normpath(os.path.expanduser(v))
             if not os.path.isabs(d) or not os.path.isdir(d):
-                problems.append(f"`workdir: {v}` is not an existing absolute path")
+                flag(f"`workdir: {v}` is not an existing absolute path")
             elif not ok_workdir(d):
-                problems.append(f"`workdir: {v}` — /, the home folder and the HQ root are never a workdir")
+                flag(f"`workdir: {v}` — /, the home folder and the HQ root are never a workdir")
             else:
                 dirs.append(d)
     if state and not STATUS_HEADING_RE.search(text):
         problems.append("`state:` — the card has no `## Status` / `## 当前状态` section")
+        bad.update(i for i, (k, _) in enumerate(entries) if k == "state")
     if via == "session":
-        problems += repeated_todos(todos, picked, changes, adds)
+        problems += repeated_todos(todos, picked, changes, adds, bad)
     if problems:
         return problems
 
@@ -312,7 +334,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None):
             log_tick(card, f"todo #{num} → {k} ({via}): {TODO_TIME_RE.sub('', t.group(3))}")
         for (i, num, t, _), new in changes:
             log_tick(card, f"todo #{num} → changed ({via}): {TODO_TIME_RE.sub('', t.group(3))} ⇒ {new}")
-    for item, _ in adds:
+    for item, *_ in adds:
         have = {(todo_owner(x[2].group(3)), x[3].casefold())
                 for x in card_todos(open(card, encoding="utf-8").read().split("\n")) if x[2].group(2) == " "}
         if (todo_owner(item), " ".join(todo_plain(item).split()).casefold()) not in have:
