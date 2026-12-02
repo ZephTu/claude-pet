@@ -245,7 +245,8 @@ grep -q "^project: projx" "$T"/root/tasks/$Q-*/TASK.md && ok "binding a session 
 # A project's icon: a short text in PROJECT.md, or a picture beside it; one replaces the other.
 picon() { "$HQ" board --json | python3 -c 'import json,sys; print(json.dumps([p for p in json.load(sys.stdin)["projects"] if p["name"]==sys.argv[1]][0]["icon"]))' "$1"; }
 [ "$(picon projx)" = "null" ] && ok "a project has no icon until one is set (the board draws one)" || fail "default icon: $(picon projx)"
-"$HQ" project icon projx 🐉 >/dev/null && grep -q "^icon: 🐉" "$T/root/projects/projx/PROJECT.md" \
+# (LC_ALL=C: Git Bash's grep misses a 4-byte character like this one in a UTF-8 locale.)
+"$HQ" project icon projx 🐉 >/dev/null && LC_ALL=C grep -q "^icon: 🐉" "$T/root/projects/projx/PROJECT.md" \
   && picon projx | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"text":"🐉"}' && ok "project icon: an emoji goes in PROJECT.md" || fail "icon text: $(picon projx)"
 python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))' "$T/pic.png"
 "$HQ" project icon projx "$T/pic.png" >/dev/null && [ -f "$T/root/projects/projx/icon.png" ] && ! grep -q "^icon:" "$T/root/projects/projx/PROJECT.md" \
@@ -2941,8 +2942,8 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q "already answered" && "$HQ" asks "$AID" --all --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$AQ"'"][0]; assert a["state"]=="do" and not a.get("snoozed_until"), a' \
-  && ok "later on an answered ask is sent back" || fail "later on answered ask: $out"
+! echo "$out" | grep -q '"decision"' && "$HQ" asks "$AID" --all --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$AQ"'"][0]; assert a["state"]=="do" and not a.get("snoozed_until"), a' \
+  && ok "later on an answered ask is left out quietly, the answer kept" || fail "later on answered ask: $out"
 { "$HQ" ask resolve "$AQ" later 2>&1 || true; } | grep -q "already answered" && ok "hq ask resolve … later on an answered ask is refused" || fail "cli later on answered ask"
 { "$HQ" ask resolve "$LQ" later until 2>&1 || true; } | grep -q "usage" && ok "later until with no date is refused" || fail "cli later until no date"
 # A second answer to an answered ask: the session's and the CLI's go back, the board's replaces it.
@@ -2955,8 +2956,8 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q "already answered (do: the user's own words)" && echo "$out" | grep -q "leave this line out" && note_is "$AQ" do "the user's own words" \
-  && ok "an hq-resolved line on an answered ask is sent back, the answer kept" || fail "session re-answer: $out"
+! echo "$out" | grep -q '"decision"' && note_is "$AQ" do "the user's own words" \
+  && ok "an hq-resolved line on an ask answered on the board is left out quietly (no turn sent back), the answer kept" || fail "session re-answer: $out"
 { "$HQ" ask resolve "$AQ" drop 2>&1 || true; } | grep -q "already answered.*ask reopen $AQ" && note_is "$AQ" do "the user's own words" \
   && ok "hq ask resolve on an answered ask is refused" || fail "cli re-answer"
 "$HQ" ask resolve "$AQ" drop --via board --note "changed my mind" && note_is "$AQ" drop "changed my mind" \
@@ -2987,8 +2988,8 @@ out="$(stop sess-mv "$(printf 'ok
 ```hq-update
 touch
 ```' "$MV.2")")"
-echo "$out" | grep -q "$MV.2 (now $MV3.2) is already answered (do: the user's words)" && echo "$out" | grep -q "leave this line out" && [ "$(mstate "$MV3.2")" = "do the user's words" ] \
-  && ok "an hq-resolved line under a moved ask's old id, answered where it is now, is sent back" || fail "moved re-answer: $out"
+! echo "$out" | grep -q '"decision"' && [ "$(mstate "$MV3.2")" = "do the user's words" ] \
+  && ok "an hq-resolved line under a moved ask's old id, answered where it is now, is left out quietly" || fail "moved re-answer: $out"
 out="$(stop sess-ask "$(printf 'Two examples:
 ```hq-update
 next: ex one

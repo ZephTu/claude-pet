@@ -360,12 +360,11 @@ def _hook_main():
                     shown = f"{aid} (now {ask['id']})" if ask["id"] != aid else aid
                 else:
                     shown = aid
-                if res == "later" and ask["state"] not in ("open", "moved"):
-                    unresolved.append(f"`{first}` — {shown} is already answered ({ask['state']}); nothing to put off")
-                    continue
                 if ask["state"] not in ("open", "moved"):
-                    unresolved.append(f"`{first}` — {shown} is already answered ({answered_as(ask)}), "
-                                      "on the board or earlier: that answer stands, leave this line out")
+                    # Already answered — on the board (whose answer the session was sent: it often
+                    # writes it back anyway) or earlier. That answer stands and there is nothing for
+                    # the session to correct, so the line is left out quietly: sending the turn back
+                    # for it only cost a whole extra turn (every such send-back, in every session).
                     continue
                 try:
                     with contextlib.redirect_stderr(io.StringIO()) as err:
