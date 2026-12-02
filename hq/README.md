@@ -206,7 +206,7 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    made (the old text no longer open, the new one on the card — open or closed since — or in
    HISTORY.md), or one that changes nothing, is a no-op; a change into another open todo's text,
    to the template's placeholder, or of a todo also ticked in the block is refused.
-   A `todo: @me …` from a session that repeats an open `@me` todo refuses the block, naming the
+   A `todo: @me …` from a session that repeats an open `@me` todo is refused (that line), naming the
    open one: both about installing from main (`install`/`安装`/`重装` with `main` or `install.sh`),
    both about reviewing or merging (the autoclose PR verbs) a `#N` / PR link they share, or the
    same `#N` / `ABC-12` names and text at least 80% alike (character-pair Dice). Different PRs
@@ -214,17 +214,21 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    as before; todos closed or changed in the same block don't count; `@claude` and other owners,
    the board and `hq addtodo` are not checked. A `ref:` to one build, run or comment (a process link) goes to
    the task's HISTORY.md, not the card; `ref!:` keeps it on the card. `project: NAME` moves the task to an existing project — a
-   name not in `hq.json` refuses the whole block, since only the user makes projects. A block holding just `touch` stamps the card when nothing
+   name not in `hq.json` is refused, since only the user makes projects. A block holding just `touch` stamps the card when nothing
    changed. Only a block at the end of the reply counts, at the start of a line and outside any
    other fence; one shown mid-reply, or made of template placeholders (`<…>`), is an example.
    Keys take a full-width colon too, and one pair of quotes round a value is dropped.
 
-   All or nothing: if any line cannot be applied, nothing in the block is written and the
-   problems (with candidate todos) are sent back once; a todo, log line or ref already on the
-   card is never added twice, so resending the whole block is safe. If another Stop hook ends
-   the turn first, the problems are told at the next prompt instead. Card writes from hooks,
-   the board and the CLI hold a per-card lock (`~/.claude/hq/state/locks/`). A turn that runs longer than two minutes without
-   touching the card is sent back once to update it.
+   Line by line: the lines that can be applied are written, the others are not, and their
+   problems (with candidate todos) reach the session. Sending a turn back makes the session
+   re-read the whole conversation, so that happens once, and only when the block wrote nothing
+   (not at the end of the reply) or its `status:` or `next:` line was refused; any other refused
+   line, and an `hq-resolved` line not recorded, is told at the session's next prompt instead.
+   A todo, log line or ref already on the card is never added twice, so resending lines is safe.
+   If another Stop hook ends the turn
+   first, everything waits for the next prompt. Card writes from hooks, the board and the CLI
+   hold a per-card lock (`~/.claude/hq/state/locks/`). A turn that runs longer than two minutes
+   without touching the card is reminded at the next prompt to bring the card up to date.
 
    **The turn's echo.** The Stop hook also shows the user one line (a `systemMessage`, which
    the session does not see) of what the turn's blocks did: the status change (including the
@@ -238,8 +242,10 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    words follow the project's language (`lang` from PROJECT.md headings); a task with no project
    uses its card's headings. The echo never raises: it can't cost the turn its `decision`. E.g.
    `HQ T-012: status active → waiting-on-me, next, +1 todo, ask T-012.5`.
-2. **Questions to you are tracked.** When Claude needs a decision, a confirmation or an
-   action from you, it ends its reply with a block:
+2. **Questions to you are tracked.** When Claude is blocked on an answer only you can give — a
+   choice with no sensible default, a requirement it doesn't have, a go-ahead for something
+   outward-facing or hard to undo (merge, push, publish, an install that restarts what you use) —
+   it ends its reply with a block:
 
    ````markdown
    ```hq-asks
@@ -253,9 +259,17 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    line (options `a)` `b)` under a question, an indented second line) joins the one above. A
    block with no list items is one ask a line. Reading the ledger, picking the next id and
    appending hold the card's lock, so Stop hooks of several sessions asking at once never share
-   an id. Unanswered asks are
-   re-injected every turn and shown on the board until you respond — an ask you skipped is
-   never treated as "no".
+   an id. Unanswered asks are shown on the board until you respond — an ask you skipped is
+   never treated as "no". A session is told the open asks when it starts; after that a prompt
+   carries only the ones it hasn't been told of (another session's, or one you put off with
+   Later), never the same list again (`asks_seen` on its entry in `sessions.json`).
+
+   What is *not* an ask, as the protocol tells the session: something for you to do or try —
+   play-test, try out, look over, verify, review, install, send — is an `@me` todo saying what to
+   look at, and the session carries on without waiting (you tell it in chat if something is off);
+   so is "does it feel right?" once something is built. A go-ahead for the next step of work you
+   already asked for, when it is local and easy to undo, isn't asked: it is done. A choice with a
+   sensible default is taken, said in the reply and logged.
 
    **Status follows the asks, between `active` and `waiting-on-me`.** A reply that opens a
    new ask without a `status:` line puts an `active` task at `waiting-on-me` (so does taking back
@@ -293,6 +307,12 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    no longer on the pet's badge or in Needs you — and the card logs `withdrew open ask …`. Moving
    the task back to an open status reopens exactly those asks (`reopened ask … withdrawn when the
    task closed`); one answered by hand stays answered.
+
+   **The card itself comes along at session start**, so the session needn't spend a round trip
+   reading it: the protocol says it is shown, and the card follows it, when the card is at most
+   5000 characters and all of the start's context fits in 9500 (Claude Code keeps hook context
+   up to 10,000 characters inline). Then the todo lists below shrink to their instructions, the
+   todos being on the card above. Otherwise the protocol says to Read the card, as before.
 
    **The card's open todos come along at session start.** SessionStart — for every source:
    `startup`, `resume`, `clear` and `compact` — appends the card's open `@me` todos (to tick one
@@ -336,9 +356,10 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
 
    An `hq-resolved` block is one answer a line (an indented line without an ask id continues the
    note above). A line that can't be read, names no ask, or writes `later until` with no date is
-   not dropped: the Stop hook sends those lines back to the session (the rest are recorded). So is
-   a reply whose only `hq-update` block has text after it — taken for an example, it would
-   otherwise be skipped without a word.
+   not dropped: the session is told those lines at its next prompt (the rest are recorded) —
+   not sent back, which would cost a turn over the whole conversation. A reply whose only
+   `hq-update` block has text after it is sent back — taken for an example, it would otherwise
+   be skipped without a word.
 
    Only the board changes an answer in place (`--via board`): a second answer from a session
    would replace the user's own words. A session sent a board answer often writes it down again,
@@ -346,8 +367,9 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    turn is not sent back — when it has the same resolution, puts it off (`later`), or the answer is
    one the user typed on the board (recorded as `do`: the session's line is its reading of those
    words, `drop: not removing it` for "don't remove it"). A different answer to a quick Yes / No
-   or to one a session recorded goes back (the answer stands; the user can change it on the
-   board), and so does one on an ask withdrawn when its task was closed (it would be lost). `hq ask resolve` on an answered ask fails and says to `hq ask reopen` it first (as the
+   or to one a session recorded is told back at the next prompt (the answer stands; the user can
+   change it on the board), and so is one on an ask withdrawn when its task was closed (it would
+   be lost). `hq ask resolve` on an answered ask fails and says to `hq ask reopen` it first (as the
    board's Undo does). An ask continued to another card, once or several times, is answered (and
    checked) where it is now.
 

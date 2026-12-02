@@ -1,26 +1,29 @@
 """The text a bound session is given: the task protocol, its open asks and todos."""
 import os
 
-from .core import HQ_BIN, snoozed
+from .core import HQ_BIN, read_text, snoozed
 from .sessions import PET_SESSIONS, session_alive
 from .projects import INTAKE_MANUAL_DONE, load_project
 from .asks import read_asks
 
 
 # ---------------------------------------------------------------- protocol text
-def protocol(meta):
-    text = _protocol(meta)
+def protocol(meta, card_shown=False):
+    text = _protocol(meta, card_shown)
     if meta.get("intake") and str(meta.get("intake_done") or "manual") != "auto":
         p = load_project(meta.get("project") or "")
         text += "\n" + INTAKE_MANUAL_DONE[(p or {}).get("lang") or "en"]
     return text
 
 
-def _protocol(meta):
+def _protocol(meta, card_shown=False):
+    read = ("The card as it stands now is shown below: no need to Read it before acting. Read it again "
+            "only when you need its latest (the user may change it on the board)."
+            if card_shown else "Read the card before acting.")
     return f"""This Claude Code session is bound to HQ task {meta['id']}: {meta.get('title','')}.
 Task card: {meta['path']}
 The card, not this conversation, is the source of truth. Rules:
-1. Read the card before acting. Keep it current by ending your reply with an hq-update block;
+1. {read} Keep it current by ending your reply with an hq-update block;
    the Stop hook writes it to the card. Don't run `hq log/set/ref/addtodo/todo` or edit the card
    for this: each tool call is one more round trip over the whole conversation. Write only the
    lines that changed; todo / done / drop / log / ref / workdir may repeat:
@@ -50,13 +53,24 @@ project: <an existing project's name — only to move the task to it>
    When nothing left can move until someone else acts (a review, a merge, another team) — @me
    todos for afterwards included — write `status: blocked` and say in `next:` who or what it
    waits on; the todos stay @me todos.
-2. When you need the user to decide, confirm or answer something before you can go on, end
-   your reply with one self-contained question per line in this block (tracked until answered).
-   Something the user has to DO — now, or after something else ("once the PRs merge, send the
-   draft to Ping") — is not a question: add it as an `@me` todo on the card instead.
+2. An ask is only for an answer you are blocked on and only the user can give: a choice with no
+   sensible default, a requirement you don't have, or a go-ahead for something outward-facing or
+   hard to undo (merge, push, publish, an install that restarts what the user is using, money).
+   End your reply with one self-contained question per line in this block (tracked until
+   answered; the task then shows as waiting on the user, and the user has to answer each one):
 ```hq-asks
-- <question or request>
+- <question>
 ```
+   Not asks — the user would only have to click them away:
+   - Something for the user to DO or try, now or after something else: play-test, try out, look
+     over, verify, review, install, send ("once the PRs merge, send the draft to Ping"). Make it
+     an `@me` todo saying what to look at, and don't wait on it: if something is off, the user
+     tells you in chat.
+   - "Does it feel right? Any feedback?" once something is built: the same — an `@me` todo.
+   - A go-ahead for the next step of work the user already asked for, when it is local and easy
+     to undo (a build, a test or simulation run, the next part of the agreed plan): do it.
+   - A choice you can make a sensible default for: take it, say so in your reply and a `log:`
+     line; the user changes it if they disagree.
 3. When the user answers tracked asks in chat, record each one (an answer given on the board,
    "[HQ board] …", is already recorded: don't write it again):
 ```hq-resolved
@@ -96,11 +110,25 @@ def owned_elsewhere(a, sid, meta, state):
     return alive
 
 
-def open_asks_text(meta, limit=10, sid=None, state=None):
-    asks = [a for a in read_asks(meta["dir"]) if a["state"] == "open"]
+def ask_key(a):
+    """What a session has seen of an open ask: its id, and whether the user put it off. A board
+    "Later" changes the key, so the session hears to carry on without it."""
+    return a["id"] + ("~" if snoozed(a) else "")
+
+
+def open_asks_text(meta, limit=10, sid=None, state=None, seen=None, shown=None):
+    """The open asks, for the session to know what waits on the user. `seen` (keys from ask_key):
+    only the ones not in it — a prompt repeats none the session already has; "" when none is new.
+    `shown`, a list, gets the keys of the asks listed — only those, from this one read of the
+    ledger, count as told: one asked a moment later, or past the limit, is told next time."""
+    every = [a for a in read_asks(meta["dir"]) if a["state"] == "open"]
+    asks = every if seen is None else [a for a in every if ask_key(a) not in set(seen)]
+    if shown is not None:
+        shown += [ask_key(a) for a in asks[:limit]]
     if not asks:
         return ""
-    lines = [f"Open asks on {meta['id']} still waiting for the user ({len(asks)}):"]
+    lines = ([f"Open asks on {meta['id']} still waiting for the user ({len(asks)}):"] if seen is None else
+             [f"Open asks on {meta['id']} new to you or changed since your last turn ({len(asks)} of {len(every)} open):"])
     for a in asks[:limit]:
         theirs = sid is not None and owned_elsewhere(a, sid, meta, state or {})
         why = f": {a['later_note']}" if a.get("later_note") else ""
@@ -115,7 +143,7 @@ CLAUDE_TODOS_MAX = 20          # items, and characters of todo text, a SessionSt
 CLAUDE_TODOS_CHARS = 2000
 
 
-def claude_todos_text(meta, source=""):
+def claude_todos_text(meta, source="", card_shown=False):
     """The card's open @claude todos, for a session starting on it (fresh, resumed, cleared or just
     compacted): a session reads the card once, and after a compaction it forgets the list — so
     stale todos ("comment on PR X" after X merged) were never ticked. Each shows its text exactly
@@ -134,6 +162,10 @@ def claude_todos_text(meta, source=""):
         used += len(t["text"])
     shown.reverse()
     why = " The conversation was just compacted: this list is the card's, not your memory of it." if source == "compact" else ""
+    if card_shown:
+        return (f"The card above has {len(items)} open @claude todo(s).{why} Check each against how things stand now "
+                "(PR merged? cluster deleted? run finished?). In your next hq-update, tick finished ones with "
+                "`done: <text>` and drop obsolete ones with `drop: <text>`, the text copied exactly from the card.")
     lines = [f"Open @claude todos on {meta['id']} ({len(items)}).{why} Check each against how things stand now "
              "(PR merged? cluster deleted? run finished?). In your next hq-update, tick finished ones with "
              "`done: <text>` and drop obsolete ones with `drop: <text>`, the text copied exactly as below:"]
@@ -143,13 +175,17 @@ def claude_todos_text(meta, source=""):
     return "\n".join(lines)
 
 
-def me_todos_text(meta):
+def me_todos_text(meta, card_shown=False):
     """The card's open @me todos, for a session starting on it — so it updates one (`change:`)
     rather than writing a near-copy after a compaction, and ticks one it sees done. Same cap and
     order as the @claude list."""
     items = [t for t in meta.get("todos", []) if t["state"] == "open" and (t.get("owner") or "").casefold() == "me"]
     if not items:
         return ""
+    if card_shown:
+        return (f"The card above has {len(items)} open @me todo(s) — the user's. When one moves on, rewrite it with "
+                "`change: <text> => <new text>` instead of adding another; tick one you see done with `done: <text>`, "
+                "the text copied exactly from the card.")
     shown, used = [], 0
     for t in reversed(items):
         if len(shown) >= CLAUDE_TODOS_MAX or (shown and used + len(t["text"]) > CLAUDE_TODOS_CHARS):
@@ -164,3 +200,37 @@ def me_todos_text(meta):
     if len(shown) < len(items):
         lines.append(f"- … {len(items) - len(shown)} older ones not shown — see the card's todo section")
     return "\n".join(lines)
+
+
+CARD_SHOWN_CHARS = 5000        # a card longer than this is not put in a session's start: Read it
+START_CONTEXT_CHARS = 9500     # Claude Code keeps hook context up to 10,000 characters inline
+
+
+def card_text(meta):
+    """The card's text for a session's start, or "" when it is too long to show."""
+    try:
+        text = read_text(meta["path"]).strip()
+    except OSError:
+        return ""
+    if not text or len(text) > CARD_SHOWN_CHARS:
+        return ""
+    return f"The task card ({meta['path']}) as it stands now:\n<task-card>\n{text}\n</task-card>"
+
+
+def start_context(meta, lead, middle, tail, source="", reserve=0):
+    """What a session starting on the task is told: `lead` (text before the protocol, or ""), the
+    protocol with the card itself, `middle` (brief, preferences, history), the todos, `tail` (open
+    asks). The card saves the session its first Read — one more round trip — but only when all of it,
+    and `reserve` characters more that come with it, fits in what Claude Code shows inline; else the
+    protocol says to Read the card, as before."""
+    def build(shown):
+        parts = [lead + protocol(meta, card_shown=shown) if lead else protocol(meta, card_shown=shown)]
+        parts += [card_text(meta)] if shown else []
+        parts += list(middle) + [me_todos_text(meta, card_shown=shown),
+                                 claude_todos_text(meta, source, card_shown=shown)] + list(tail)
+        return "\n\n".join(p for p in parts if p)
+    if card_text(meta):
+        text = build(True)
+        if len(text) + reserve <= START_CONTEXT_CHARS:
+            return text
+    return build(False)

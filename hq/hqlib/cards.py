@@ -7,7 +7,7 @@ import sys
 
 from .core import (
     atomic_write, card_lock, CATEGORY_RE, DEFAULT_CATEGORIES, die, hq_root, is_placeholder, load_json,
-    now_iso, tasks_dir, today, TODO_RE, TODO_TIME_RE,
+    now_iso, read_text, tasks_dir, today, TODO_RE, TODO_TIME_RE,
 )
 
 
@@ -55,7 +55,7 @@ def todo_fields(t):
 
 
 def parse_card(path):
-    meta, body = parse_frontmatter(open(path, encoding="utf-8").read())
+    meta, body = parse_frontmatter(read_text(path))
     todos = []
     n = 0                       # every todo line counts, as `hq todo <index>` counts them
     for line in body.splitlines():

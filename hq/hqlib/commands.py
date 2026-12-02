@@ -159,9 +159,12 @@ def cmd_bind(args):
         prev = old.get("task")
         state[sid] = {"task": meta["id"], "bound_at": now_iso(), "announced": from_inside,
                       "delivered": old.get("delivered", [])}
+        shown = []
+        asks = open_asks_text(meta, shown=shown)
         if from_inside:
             state[sid]["brief"] = brief_hash(brief)
             state[sid]["prefs"] = brief_hash(prefs)
+            state[sid]["asks_seen"] = shown        # printed below: its first prompt needn't repeat them
         save_state(state)
     if prev and prev != meta["id"]:
         print(f"(re-bound from {prev})")
@@ -170,9 +173,8 @@ def cmd_bind(args):
         for t in (brief, prefs):
             if t:
                 print("\n" + t)
-    t = open_asks_text(meta)
-    if t:
-        print("\n" + t)
+    if asks:
+        print("\n" + asks)
 
 
 def cmd_unbind(args):

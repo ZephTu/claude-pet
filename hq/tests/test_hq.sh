@@ -162,10 +162,29 @@ hook "{\"session_id\":\"sess-1\",\"hook_event_name\":\"Stop\",\"last_assistant_m
 "$HQ" ask resolve T-001.1 do "go with v2" --via board
 ctx="$(hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
 echo "$ctx" | python3 -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; assert "- T-001.1 \"Approve plan v2?\" → answer: go with v2" in c, c' && ok "board answer injected on next prompt"
-echo "$ctx" | grep -q "T-001.2: Ask Chengjie" && ok "still-open asks re-injected"
+echo "$ctx" | grep -q "T-001.2: Ask Chengjie" && fail "an ask the session wrote itself repeated at its next prompt" || ok "an ask the session wrote itself is not repeated at its next prompt"
+# Open asks on a prompt: only the ones the session hasn't been told of (a task of its own: the ids above are fixed).
+ADT="$("$HQ" new "Ask diff" --no-focus | head -1)"; "$HQ" bind "$ADT" --session sess-ad >/dev/null
+adp() { hook '{"session_id":"sess-ad","hook_event_name":"UserPromptSubmit","prompt":"hi"}'; }
+hook '{"session_id":"sess-ad","hook_event_name":"SessionStart","source":"startup"}' >/dev/null
+python3 -c 'import json,sys; print(json.dumps({"session_id":"sess-ad","hook_event_name":"Stop","last_assistant_message":"ok\n```hq-asks\n- Own question?\n```"}))' | "$HQ" hook >/dev/null
+adp | grep -q "Own question" && fail "an ask the session wrote itself repeated at its next prompt" || ok "an ask the session wrote itself is not repeated at its next prompt"
+"$HQ" ask add "$ADT" "Pick a colour?" >/dev/null
+NEWA="$("$HQ" asks "$ADT" --json | python3 -c 'import json,sys; print([a["id"] for a in json.load(sys.stdin) if a["text"]=="Pick a colour?"][0])')"
+ctx="$(adp)"
+echo "$ctx" | grep -q "$NEWA: Pick a colour?" && ! echo "$ctx" | grep -q "Own question" && echo "$ctx" | grep -q "new to you or changed since your last turn (1 of 2 open)" \
+  && ok "a prompt carries only the open asks the session hasn't been told of" || fail "new ask on prompt: $ctx"
+adp | grep -q "Pick a colour" && fail "the same open asks told twice" || ok "and tells each once"
+(cd "$T/repo-a" && CLAUDE_CODE_SESSION_ID=sess-ad2 "$HQ" bind "$ADT" | grep -q "Pick a colour") && ok "hq bind from inside a session prints the open asks" || fail "bind from inside: no asks"
+hook '{"session_id":"sess-ad2","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "Pick a colour" && fail "asks printed by bind repeated at the first prompt" || ok "...and its first prompt doesn't repeat them"
+"$HQ" unbind --session sess-ad2 >/dev/null
+"$HQ" ask snooze "$NEWA" >/dev/null
+adp | grep -q "$NEWA (the user will answer this later" && ok "an ask put off with Later is told again, as put off" || fail "snoozed ask not told"
+hook '{"session_id":"sess-ad","hook_event_name":"SessionStart","source":"compact"}' | grep -q "Own question" && ok "SessionStart still lists every open ask" || fail "SessionStart lost the open asks"
+"$HQ" unbind --session sess-ad >/dev/null
 hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | python3 -c 'import json,sys; t=sys.stdin.read(); c=json.loads(t)["hookSpecificOutput"]["additionalContext"] if t.strip() else ""; assert not any(x.startswith("- T-001.1 ") for x in c.splitlines()), c' && ok "board answer delivered once" || fail "board answer delivered twice"
 "$HQ" ask add T-001 "Deploy now?" >/dev/null; "$HQ" ask resolve T-001.3 do --via board --note "yes"; "$HQ" ask delivered T-001.3 --session sess-1
-hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; assert not any(x.startswith("- T-001.3 ") for x in c.splitlines()), c' && ok "an answer already sent to the session is not injected again" || fail "pushed answer injected again"
+hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | python3 -c 'import json,sys; t=sys.stdin.read(); c=json.loads(t)["hookSpecificOutput"]["additionalContext"] if t.strip() else ""; assert not any(x.startswith("- T-001.3 ") for x in c.splitlines()), c' && ok "an answer already sent to the session is not injected again" || fail "pushed answer injected again"
 "$HQ" ask add T-001 "$(printf 'x%.0s' {1..80}) long question" >/dev/null
 "$HQ" ask resolve T-001.4 drop --via board >/dev/null
 hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; l=[x for x in c.splitlines() if x.startswith("- T-001.4 ")][0]; assert l == "- T-001.4 \"" + "x"*30 + "…\" → no", l' && ok "an injected answer quotes only the question's opening words"
@@ -264,7 +283,7 @@ echo "not a picture" > "$T/pic.txt"
 { "$HQ" project icon projx "file:$T/nothing.png" 2>&1 || true; } | grep -q "no file" && grep -q "^icon: pic.png" "$T/root/projects/projx/PROJECT.md" \
   && ok "project icon file:…: a missing file is refused, the old icon kept" || fail "icon file: prefix"
 # Written into PROJECT.md by hand (or a session): the board gets only a text hq itself would take.
-sed -i 's/^icon: .*/icon: <img src=x onerror=alert(1)>/' "$T/root/projects/projx/PROJECT.md"
+sed -i.bak 's/^icon: .*/icon: <img src=x onerror=alert(1)>/' "$T/root/projects/projx/PROJECT.md" && rm -f "$T/root/projects/projx/PROJECT.md.bak"
 [ "$(picon projx)" = "null" ] && ok "an icon text in PROJECT.md that hq wouldn't take is not shown" || fail "icon read check: $(picon projx)"
 "$HQ" project list --json | python3 -c 'import json,sys; assert all(p["icon"] is None for p in json.load(sys.stdin))' && ok "only the board's read carries icons" || fail "icon in project list"
 cp "$T/root/hq.json" "$T/hq.before"
@@ -558,8 +577,17 @@ import json, sys, time
 p = sys.argv[1]; s = json.load(open(p)); s["sess-1"]["turn_start"] = time.time() - 600; json.dump(s, open(p, "w"))
 PY
 touch -t 200001010000 "$T"/root/tasks/T-001-*/TASK.md
-hook '{"session_id":"sess-1","hook_event_name":"Stop","last_assistant_message":"x"}' | grep -q '"decision": "block"' && ok "write-back guard blocks stale card"
-hook '{"session_id":"sess-1","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":"x"}' | grep -q '"decision"' && fail "guard looped" || ok "guard does not loop"
+hook '{"session_id":"sess-1","hook_event_name":"Stop","last_assistant_message":"x"}' | grep -q '"decision"' && fail "write-back guard sent the turn back" || ok "write-back guard does not send the turn back"
+hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "did not update the task card" && ok "...it reminds the session at its next prompt" || fail "stale reminder missing"
+hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "did not update the task card" && fail "stale reminder told twice" || ok "...once"
+python3 - "$HOME/.claude/hq/state/sessions.json" <<'PY'
+import json, sys, time
+p = sys.argv[1]; s = json.load(open(p)); s["sess-1"]["turn_start"] = time.time() - 600; json.dump(s, open(p, "w"))
+PY
+touch -t 200001010000 "$T"/root/tasks/T-001-*/TASK.md
+hook '{"session_id":"sess-1","hook_event_name":"Stop","last_assistant_message":"x"}' >/dev/null
+python3 -c 'import json; print(json.dumps({"session_id":"sess-1","hook_event_name":"Stop","stop_hook_active":True,"last_assistant_message":"ok\n```hq-update\ntouch\n```"}))' | "$HQ" hook >/dev/null
+hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "did not update the task card" && fail "a reminder kept after the card was brought up to date" || ok "...and not when the turn brought the card up to date after all"
 
 # hq-update: card bookkeeping written in the reply, applied by the Stop hook (no tool calls)
 stop() { python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"hook_event_name":"Stop","last_assistant_message":sys.argv[2]}))' "$1" "$2" | "$HQ" hook; }
@@ -596,8 +624,8 @@ out="$(stop sess-1 "$(printf 'nothing new\n```hq-update\ntouch\n```')")"
 # A session that finishes its own task says so on its entry, for the board's "Finishing a task" setting.
 fin() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("sess-1",{}).get("finished")))' "$HOME/.claude/hq/state/sessions.json"; }
 [ "$(fin)" = null ] && ok "an open task leaves no finished mark" || fail "finished mark too early: $(fin)"
-stop sess-1 "$(printf 'ok\n```hq-update\nstatus: nope\n```')" >/dev/null; stop sess-1 "$(printf 'ok\n```hq-update\nstatus: done\ndone: no such todo\n```')" >/dev/null
-[ "$(fin)" = null ] && ok "a block that was not applied finishes nothing" || fail "finished by a rejected block: $(fin)"
+stop sess-1 "$(printf 'ok\n```hq-update\nstatus: nope\n```')" >/dev/null; stop sess-1 "$(printf 'ok\n```hq-update\nstatus: finished\nlog: not done yet\n```')" >/dev/null
+[ "$(fin)" = null ] && ok "a status line that was refused finishes nothing" || fail "finished by a rejected status: $(fin)"
 stop sess-1 "$(printf 'All merged.\n```hq-update\nstatus: done\n```')" >/dev/null
 fin | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["task"]=="T-001" and d["status"]=="done" and d["at"], d' && ok "status done in a session's own block marks the session as having finished its task" || fail "no finished mark: $(fin)"
 first="$(fin)"; sleep 1
@@ -662,8 +690,12 @@ fin | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="
 hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"one more thing"}' >/dev/null
 [ "$(fin)" = null ] && ok "a prompt after finishing takes the mark away (still being talked to)" || fail "mark kept after a prompt: $(fin)"
 stop sess-1 "$(printf 'back\n```hq-update\nstatus: active\n```')" >/dev/null
-stop sess-1 "$(printf 'ok\n```hq-update\nstatus: done\nnonsense line\n```')" >/dev/null
-[ "$(fin)" = null ] && grep -q "^status: active" "$C1" && ok "a status change in a block with a bad line neither applies nor marks" || fail "mixed block: $(fin)"
+stop sess-1 "$(printf 'ok\n```hq-update\nstatus: finished\nlog: mixed block log\n```')" >/dev/null
+[ "$(fin)" = null ] && grep -q "^status: active" "$C1" && grep -q ": mixed block log$" "$C1" && ok "a refused status neither applies nor marks; the block's other lines are written" || fail "mixed block: $(fin)"
+stop sess-1 "$(printf 'ok\n```hq-update\nstatus: done\ndone: no such todo here\n```')" >/dev/null
+fin | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="done", d' && grep -q "^status: done" "$C1" && ok "a status applied beside a refused todo line closes and marks" || fail "status beside a bad line: $(fin)"
+stop sess-1 "$(printf 'back\n```hq-update\nstatus: active\n```')" >/dev/null
+hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' >/dev/null
 python3 -c 'import json; print(json.dumps({"session_id":"sess-1","hook_event_name":"Stop","stop_hook_active":True,"last_assistant_message":"fixed\n```hq-update\nstatus: done\n```"}))' | "$HQ" hook >/dev/null
 fin | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="done", d' && ok "the corrected block sent while another Stop hook held the turn still marks" || fail "stop_hook_active mark: $(fin)"
 stop sess-1 "$(printf 'back\n```hq-update\nstatus: blocked\n```')" >/dev/null
@@ -761,7 +793,13 @@ stop sess-1 "$(printf 'ok\n```hq-update\nlog: switched to ```bash``` wrapper\nto
 grep -q "switched to \`\`\`bash\`\`\` wrapper" "$C1" && grep -q "@claude after the backticks" "$C1" && ok "a value holding \`\`\` does not cut the block short" || fail "a value holding \`\`\` does not cut the block short"
 grep -c "after the backticks" "$C1" | grep -qx 1 || fail "block applied more than once"
 BAD='ok\n```hq-update\nstatus: finished\ntodo: @me only once\nlog: only once too\n```'
-stop sess-1 "$(printf "$BAD")" | grep -q "NOT applied" && ! grep -q "only once" "$C1" && ok "a block with a bad line writes nothing" || fail "a block with a bad line writes nothing"
+out="$(stop sess-1 "$(printf "$BAD")")"
+echo "$out" | grep -q '"decision": "block"' && echo "$out" | grep -q "these lines of your hq-update block were NOT applied" && grep -q "@me only once" "$C1" && grep -q ": only once too$" "$C1" \
+  && ok "a bad status line is sent back; the block's other lines are written" || fail "partial block: $out"
+out="$(stop sess-1 "$(printf 'ok\n```hq-update\ndone: no such todo at all\nlog: written beside a bad line\n```')")"
+! echo "$out" | grep -q '"decision"' && grep -q ": written beside a bad line$" "$C1" && echo "$out" | grep -q "the session hears at its next prompt" \
+  && ok "a bad todo line costs no turn: the rest is written, the session hears next prompt" || fail "bad todo line: $out"
+hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "these lines of your last hq-update block were NOT applied.*no such todo at all\|no such todo at all" && ok "...and is told at its next prompt" || fail "deferred bad line not told"
 stop sess-1 "$(printf 'ok\n```hq-update\nstatus: blocked\ntodo: @me only once\nlog: only once too\n```')" >/dev/null
 stop sess-1 "$(printf 'ok\n```hq-update\nstatus: blocked\ntodo: @me only once\nlog: only once too\n```')" >/dev/null
 [ "$(grep -c "@me only once" "$C1")" = 1 ] && [ "$(grep -c ": only once too$" "$C1")" = 1 ] && ok "the same block twice adds its todo and log once" || fail "the same block twice adds its todo and log once"
@@ -783,7 +821,7 @@ import os, sys, re, json
 t = open(sys.argv[1]).read(); w = json.loads(re.search(r"^workdirs: (.*)$", t, re.M).group(1))
 assert w.count(sys.argv[2]) == 1 and sys.argv[2] + "/" not in w and sys.argv[2] + os.sep not in w, w
 PY
-stop sess-1 "$(printf 'ok\n```hq-update\nworkdir: %s\n```' "$HOME")" | grep -q "never a workdir" && ok "home is refused as a workdir, as bind refuses it" || fail "home is refused as a workdir, as bind refuses it"
+stop sess-1 "$(printf 'ok\n```hq-update\nworkdir: %s\n```' "$HOME")" >/dev/null; hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "never a workdir" && ok "home is refused as a workdir, as bind refuses it" || fail "home is refused as a workdir, as bind refuses it"
 python3 -c 'import json; print(json.dumps({"session_id":"sess-1","hook_event_name":"Stop","stop_hook_active":True,"last_assistant_message":"ok\n```hq-update\nstatus: nope\n```"}))' | "$HQ" hook >/dev/null
 hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "status must be one of" && ok "a block refused while another Stop hook held the turn is reported next prompt" || fail "a block refused while another Stop hook held the turn is reported next prompt"
 hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "status must be one of" && fail "refusal reported twice" || ok "and only once"
@@ -1196,6 +1234,19 @@ CT="$("$HQ" new "todo memory" | head -1)"; CC="$(ls "$T"/root/tasks/$CT-*/TASK.m
 printf '\n## 待办\n- [ ] @me review the PR <!--t:2026-11-22T08:00:00+08:00-->\n- [x] @claude finished thing\n- [ ] @claude comment the #34019 result on PR #3262, then "ask" `x` <!--t:2026-11-22T09:00:00+08:00-->\n- [ ] @Claude delete the cluster  of #3260\n- [-] @claude dropped thing\n- [ ] @wenbing send the dataset\n' >> "$CC"
 "$HQ" bind "$CT" --session sess-todo >/dev/null
 startctx() { hook "{\"session_id\":\"sess-todo\",\"hook_event_name\":\"SessionStart\",\"source\":\"$1\"}" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["additionalContext"] if t.strip() else "")'; }
+# A short card comes whole with the protocol: no Read needed, the todo lists shrink to their instructions.
+startctx startup | python3 -c '
+import sys; c = sys.stdin.read()
+assert "no need to Read it" in c and "Read the card before acting" not in c, c
+assert "<task-card>" in c and "- [ ] @Claude delete the cluster  of #3260" in c, c
+assert "The card above has 2 open @claude todo(s)" in c and "The card above has 1 open @me todo(s)" in c, c
+assert "Open @claude todos on" not in c and len(c) <= 9500, c' && ok "SessionStart shows a short card whole, with the todo instructions only" || fail "card in SessionStart: $(startctx startup)"
+startctx compact | grep -q "just compacted" && ok "...and still says when it was compacted" || fail "compact note with the card shown"
+# Past CARD_SHOWN_CHARS the card isn't shown: the lists, and Read the card, as before.
+printf '\n<!-- %s -->\n' "$(printf 'pad %.0s' {1..1300})" >> "$CC"
+startctx startup | python3 -c '
+import sys; c = sys.stdin.read()
+assert "Read the card before acting" in c and "<task-card>" not in c, c' && ok "a long card is not shown: the session reads it" || fail "long card shown"
 c="$(startctx startup)"
 echo "$c" | python3 -c '
 import sys; c = sys.stdin.read()
@@ -1244,11 +1295,17 @@ assert f"- … {10 - len(l)} older ones not shown" in c, c' && ok "and stays wit
 MT="$("$HQ" new "me todos" | head -1)"; MC="$(ls "$T"/root/tasks/$MT-*/TASK.md)"
 printf '\n## 待办\n- [ ] @me review 并合并 #127、#129 <!--t:2026-11-22T08:00:00+08:00-->\n- [ ] @me 合并后从 main 运行 scripts/install.sh\n- [ ] @me review 并合并 PR #110\n' >> "$MC"
 "$HQ" bind "$MT" --session sess-me >/dev/null
-# What the turn was sent back with, if anything (the echo to the user aside).
-upd() { stop sess-me "$(printf 'ok\n```hq-update\n%s\n```' "$1")" | python3 -c '
+# What the session is told of the block's refused lines, if anything: the turn sent back with it,
+# or the next prompt carrying it (the echo to the user aside).
+upd() { local d; d="$(stop sess-me "$(printf 'ok\n```hq-update\n%s\n```' "$1")" | python3 -c '
 import json, sys
 t = sys.stdin.read().strip(); d = json.loads(t) if t else {}; d.pop("systemMessage", None)
-print(json.dumps(d, ensure_ascii=False) if d else "")'; }
+print(json.dumps(d, ensure_ascii=False) if d else "")')"
+  [ -n "$d" ] || d="$(hook '{"session_id":"sess-me","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | python3 -c '
+import json, sys
+t = sys.stdin.read().strip(); c = json.loads(t)["hookSpecificOutput"]["additionalContext"] if t else ""
+print(json.dumps({"told": c}, ensure_ascii=False) if "NOT applied" in c else "")')"
+  echo "$d"; }
 o="$(upd 'todo: @me review 并合并 #126、#127、#129')"
 echo "$o" | grep -q 'repeats the open todo \\"review 并合并 #127、#129\\"' && echo "$o" | grep -q "change: review 并合并 #127、#129 => " && echo "$o" | grep -q 'todo!: @me' \
   && ! grep -q "#126" "$MC" && ok "an @me todo about a PR an open one merges is refused, naming the open one" || fail "PR repeat not refused: $o"
@@ -2879,9 +2936,9 @@ grep -q "the real next" "$AC" && ! grep -q "just an example" "$AC" && ! echo "$o
 "$HQ" ask add "$AID" "Real question?" >/dev/null
 RQ="$("$HQ" asks "$AID" --json | python3 -c 'import json,sys; print([a["id"] for a in json.load(sys.stdin) if a["text"]=="Real question?"][0])')"
 out="$(stop sess-ask "$(printf 'ok\n```hq-resolved\n- %s maybe: unclear\n- T-999.1 do: yes\n- %s do: fine\n```\n```hq-update\ntouch\n```' "$RQ" "$RQ")")"
-echo "$out" | grep -q '"decision": "block"' && echo "$out" | grep -q "$RQ maybe" && echo "$out" | grep -q "T-999.1" \
+! echo "$out" | grep -q '"decision"' && ctxof sess-ask | grep -q "$RQ maybe" \
   && "$HQ" asks "$AID" --all --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$RQ"'"][0]; assert a["state"]=="do", a' \
-  && ok "bad hq-resolved lines are sent back; the good ones are recorded" || fail "bad hq-resolved lines dropped silently: $out"
+  && ok "bad hq-resolved lines are told at the next prompt; the good ones are recorded" || fail "bad hq-resolved lines dropped silently: $out"
 python3 -c 'import json; print(json.dumps({"session_id":"sess-ask","hook_event_name":"Stop","stop_hook_active":True,"last_assistant_message":"ok\n```hq-resolved\n- T-999.2 do: yes\n```"}))' | "$HQ" hook >/dev/null
 ctxof sess-ask | grep -q "T-999.2" && ok "a bad hq-resolved line while another Stop hook held the turn is reported next prompt" || fail "deferred hq-resolved problem lost"
 # Later from the chat is Later on the board: the ask stays open, out of sight until tomorrow or a date.
@@ -2895,7 +2952,7 @@ stop sess-ask "$(printf 'ok\n```hq-resolved\n- %s later until 2030-01-02: after 
 "$HQ" asks "$AID" --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$LQ"'"][0]; assert a["state"]=="open" and a["snoozed_until"]=="2030-01-02T00:00:00" and a["later_note"]=="after the offsite", a' \
   && ok "later until a date puts it off till then" || fail "later until"
 out="$(stop sess-ask "$(printf 'ok\n```hq-resolved\n- %s later until someday: hmm\n```\n```hq-update\ntouch\n```' "$LQ")")"
-echo "$out" | grep -q "someday" && ok "later until something that isn't a date is sent back" || fail "bad later date dropped: $out"
+ctxof sess-ask | grep -q "someday" && ok "later until something that isn't a date is told back" || fail "bad later date dropped: $out"
 "$HQ" ask resolve "$LQ" later until 2031-03-04 "need Ping" >/dev/null
 "$HQ" asks "$AID" --json | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin) if x["id"]=="'"$LQ"'"][0]; assert a["state"]=="open" and a["snoozed_until"]=="2031-03-04T00:00:00" and a["later_note"]=="need Ping", a' \
   && ok "hq ask resolve … later until DATE: the same" || fail "cli later until"
@@ -2979,8 +3036,8 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q '"decision"' && echo "$out" | grep -q "nonsense line" && ! echo "$out" | grep -q "$AQ" \
-  && ok "with a bad line beside it, only the bad line goes back" || fail "mixed resolved: $out"
+c="$(ctxof sess-ask)"; ! echo "$out" | grep -q '"decision"' && echo "$c" | grep -q "nonsense line" && ! echo "$c" | grep -q "$AQ do: again" \
+  && ok "with a bad line beside it, only the bad line is told back" || fail "mixed resolved: $out / $c"
 { "$HQ" ask resolve "$AQ" drop 2>&1 || true; } | grep -q "already answered.*ask reopen $AQ" && note_is "$AQ" do "the user's own words" \
   && ok "hq ask resolve on an answered ask is refused" || fail "cli re-answer"
 "$HQ" ask resolve "$AQ" drop --via board --note "changed my mind" && note_is "$AQ" drop "changed my mind" \
@@ -3003,8 +3060,8 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q "already answered (do: go)" && echo "$out" | grep -q "change it on the board" && note_is "$AQ" do "go" \
-  && ok "a different answer to one the session recorded is sent back, the answer kept" || fail "session re-answer: $out"
+c="$(ctxof sess-ask)"; ! echo "$out" | grep -q '"decision"' && echo "$c" | grep -q "already answered (do: go)" && echo "$c" | grep -q "change it on the board" && note_is "$AQ" do "go" \
+  && ok "a different answer to one the session recorded is told at the next prompt, the answer kept" || fail "session re-answer: $out / $c"
 "$HQ" ask reopen "$AQ" --via board; "$HQ" ask resolve "$AQ" do --via board >/dev/null
 out="$(stop sess-ask "$(printf 'ok
 ```hq-resolved
@@ -3013,8 +3070,8 @@ out="$(stop sess-ask "$(printf 'ok
 ```hq-update
 touch
 ```' "$AQ")")"
-echo "$out" | grep -q '"decision"' && echo "$out" | grep -q "is already answered (do)" && note_is "$AQ" do "" \
-  && ok "a different answer to the board's quick Yes is sent back" || fail "quick yes re-answer: $out"
+! echo "$out" | grep -q '"decision"' && ctxof sess-ask | grep -q "is already answered (do)" && note_is "$AQ" do "" \
+  && ok "a different answer to the board's quick Yes is told at the next prompt" || fail "quick yes re-answer: $out"
 # An ask continued twice: its first id still answers the copy on the card it is on now.
 MV="$("$HQ" new "Moving asks" | head -1 | grep -o 'T-[0-9]*' | head -1)"
 "$HQ" ask add "$MV" "Keep going?" >/dev/null; "$HQ" ask add "$MV" "Ship it?" >/dev/null
@@ -3055,8 +3112,8 @@ out="$(stop sess-wd "$(printf 'ok
 ```hq-update
 touch
 ```' "$WD")")"
-echo "$out" | grep -q "withdrawn when its task was closed" && "$HQ" asks "$WD" --all --json | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["state"]=="drop" and a["via"]=="task-closed", a' \
-  && ok "an answer to an ask withdrawn when its task closed goes back, saying so" || fail "withdrawn answer: $out"
+ctxof sess-wd | grep -q "withdrawn when its task was closed" && "$HQ" asks "$WD" --all --json | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["state"]=="drop" and a["via"]=="task-closed", a' \
+  && ok "an answer to an ask withdrawn when its task closed is told back, saying so" || fail "withdrawn answer: $out"
 out="$(stop sess-ask "$(printf 'Two examples:
 ```hq-update
 next: ex one
@@ -3084,20 +3141,20 @@ stop sess-echo "$(printf 'ok\n```hq-update\ntodo: @claude echo one\nlog: echo lo
 out="$(stop sess-echo "$(printf 'again\n```hq-update\ntodo: @claude echo one\nlog: echo log\n```')")"
 [ "$(echo "$out" | echomsg)" = "HQ $EID: nothing new on the card" ] && ok "echo: a block sent twice counts nothing the second time" || fail "echo repeat: $out"
 out="$(stop sess-echo "$(printf 'ok\n```hq-update\ndone: echo one\ntodo: @me look at it\nchange: @me look at it => @me look at it twice\n```')")"
-[ "$(echo "$out" | sent)" = True ] && echo "$out" | echomsg | grep -q "^HQ $EID: hq-update NOT applied: .*(sent back to the session)$" \
-  && ok "echo: a refused block is shown as not written, and sent back" || fail "echo refused: $out"
+[ "$(echo "$out" | sent)" = False ] && echo "$out" | echomsg | grep -q "^HQ $EID: +1 todo, 1 todo done, 1 hq-update line(s) NOT applied: .*(the session hears at its next prompt)$" \
+  && ok "echo: a refused line is shown as not written, the rest as written" || fail "echo refused: $out"
 out="$(stop sess-echo "$(printf 'ok\n```hq-update\nstatus: nope\nnext: x\n```\nmore text after')")"
 echo "$out" | echomsg | grep -q "hq-update NOT applied: the hq-update block isn't at the end of the reply, so it was taken for an example (sent back" \
   && ok "echo: a block not at the end is named in the user's words" || fail "echo not at end: $out"
 out="$(python3 -c 'import json; print(json.dumps({"session_id":"sess-echo","hook_event_name":"Stop","stop_hook_active":True,"last_assistant_message":"ok\n```hq-update\nstatus: nope\n```"}))' | "$HQ" hook)"
-[ "$(echo "$out" | sent)" = False ] && echo "$out" | echomsg | grep -q "hq-update NOT applied: status must be one of .*(the session hears at its next prompt)$" \
+[ "$(echo "$out" | sent)" = False ] && echo "$out" | echomsg | grep -q "1 hq-update line(s) NOT applied: status must be one of .*(the session hears at its next prompt)$" \
   && ok "echo: refused while another hook held the turn, and when the session will hear" || fail "echo stop_hook_active: $out"
 hook '{"session_id":"sess-echo","hook_event_name":"UserPromptSubmit","prompt":"hi"}' >/dev/null
 out="$(stop sess-echo "$(printf 'Question.\n```hq-asks\n- Ship the echo?\n```\n```hq-update\nstatus: done\n```')")"
 EQ="$("$HQ" asks "$EID" --json | python3 -c 'import json,sys; print([a["id"] for a in json.load(sys.stdin) if a["text"]=="Ship the echo?"][0])')"
 [ "$(echo "$out" | echomsg)" = "HQ $EID: status active → waiting-on-me, done held: waiting on 1 question(s), ask $EQ" ] && ok "echo: a new ask and a held close" || fail "echo ask/held: $out"
 out="$(stop sess-echo "$(printf 'Noted.\n```hq-resolved\n- %s do: yes\n- T-999.1 do: nope\n```\n```hq-update\nref: Echo PR https://example.com/pr/echo\n```' "$EQ")")"
-echo "$out" | echomsg | grep -q "^HQ $EID: status waiting-on-me → done, +1 ref, answer $EQ (do) recorded, 1 answer(s) NOT recorded: .*T-999.1.*(sent back to the session)$" \
+echo "$out" | echomsg | grep -q "^HQ $EID: status waiting-on-me → done, +1 ref, answer $EQ (do) recorded, 1 answer(s) NOT recorded: .*T-999.1.*(the session hears at its next prompt)$" \
   && ok "echo: answers recorded and not, a released close, a ref" || fail "echo resolved: $out"
 python3 - "$HOME/.claude/hq/state/sessions.json" <<'PY'
 import json, sys, time
@@ -3105,7 +3162,7 @@ p = sys.argv[1]; s = json.load(open(p)); s["sess-echo"]["turn_start"] = time.tim
 PY
 touch -t 200001010000 "$EC"
 out="$(stop sess-echo "Did a lot, forgot the card.")"
-[ "$(echo "$out" | sent)" = True ] && [ "$(echo "$out" | echomsg)" = "HQ $EID: this turn did work but the card wasn't updated (the session was nudged)" ] \
+[ "$(echo "$out" | sent)" = False ] && [ "$(echo "$out" | echomsg)" = "HQ $EID: this turn did work but the card wasn't updated (the session hears at its next prompt)" ] \
   && ok "echo: the write-back guard is shown too" || fail "echo stale: $out"
 out="$(stop sess-echo "$(printf 'ok\n```hq-update\nref: Echo PR (merged) https://example.com/pr/echo\nref: Echo doc https://example.com/doc/echo\n```')")"
 [ "$(echo "$out" | echomsg)" = "HQ $EID: +1 ref, 1 ref updated" ] && ok "echo: a renamed ref is not counted as a new one" || fail "echo ref rename: $out"
@@ -3126,7 +3183,7 @@ out="$(stop sess-nop "$(printf 'ok\n```hq-update\nnext: 下一步\n```')")"
 printf -- '---\nname: zhecho\nkind: duty\n---\n\n## 目标\n回显。\n' > "$T/root/projects/zhecho/PROJECT.md"
 ZID="$("$HQ" new "中文回显" --project zhecho --no-focus | head -1)"; "$HQ" bind "$ZID" --session sess-zh >/dev/null
 out="$(stop sess-zh "$(printf '好\n```hq-update\nnext: 写测试\ntodo: @claude 跑测试\n```\n\n```hq-update\nstatus: 不对\n```\n')")"
-[ "$(echo "$out" | echomsg)" = "HQ ${ZID}：next，+1 todo，hq-update 没写进卡片：status must be one of waiting-on-me, blocked, active, done, abandoned (got '不对')（已让 session 重写）" ] \
+[ "$(echo "$out" | echomsg)" = "HQ ${ZID}：next，+1 todo，hq-update 有 1 行没写进卡片：status must be one of waiting-on-me, blocked, active, done, abandoned (got '不对')（已让 session 重写）" ] \
   && ok "echo: two blocks, one applied and one not, in the project's language" || fail "echo zh: $out"
 out="$(stop sess-zh "$(printf '好\n```hq-update\nnext: 改文档\ndone: 跑测试\n```')")"
 [ "$(echo "$out" | echomsg)" = "HQ ${ZID}：next，1 条 todo 完成" ] && ok "echo: what was written, in Chinese" || fail "echo zh written: $out"
