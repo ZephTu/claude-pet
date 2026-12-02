@@ -80,7 +80,7 @@ enum WindowsJump {
             // A pid reused by something else (another Claude Code session, even) must not be
             // attached to and retitled: the process must be older than the session's last hook.
             guard ProcessProbe.isClaude(pid: pid),
-                  (ProcessProbe.startTime(pid: pid) ?? .distantFuture) <= state.updatedAt
+                  state.mayBeRunBy(processStartedAt: ProcessProbe.startTime(pid: pid))
             else { return fail("Claude Code (pid \(pid)) is gone") }
             return jumpConsole(pid: pid)
         default:

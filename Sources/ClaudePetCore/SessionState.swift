@@ -252,4 +252,14 @@ public struct SessionState: Sendable, Equatable, Decodable {
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(SessionState.self, from: data)
     }
+
+    /// Can a process that started at `start` be this session's `pid`? A pid reused since by some
+    /// other process started after the session's last hook. `updatedAt` is written in whole
+    /// seconds (cut, not rounded), so the process that wrote it can have started up to a second
+    /// past it: a `claude --resume` left idle has written only its SessionStart hook, in the
+    /// second it started. Nil (no start time to read) is never this session's.
+    public func mayBeRunBy(processStartedAt start: Date?) -> Bool {
+        guard let start else { return false }
+        return start < updatedAt.addingTimeInterval(1)
+    }
 }

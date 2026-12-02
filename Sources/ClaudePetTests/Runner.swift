@@ -27,6 +27,20 @@ struct Runner {
         t.check("garbage returns nil", SessionState.decode(from: Data("{ not json".utf8)) == nil)
         t.check("missing field returns nil", SessionState.decode(from: Data(#"{"sessionId":"a"}"#.utf8)) == nil)
 
+        // ---- Is the recorded pid still this session's? ----
+        // updatedAt is 10:23:45Z, written in whole seconds.
+        let lastHook = Date(timeIntervalSince1970: 1_789_467_825)
+        t.check("updatedAt is the whole second of the last hook", s?.updatedAt == lastHook)
+        t.check("a process started before the last hook is the session's",
+                s?.mayBeRunBy(processStartedAt: lastHook.addingTimeInterval(-3600)) == true)
+        // The resumed session the pet called gone: started 0.06 s into the second its only hook
+        // (SessionStart) was written in.
+        t.check("a process started within the second of the last hook is the session's",
+                s?.mayBeRunBy(processStartedAt: lastHook.addingTimeInterval(0.06)) == true)
+        t.check("a process started a second or more after the last hook is a reused pid",
+                s?.mayBeRunBy(processStartedAt: lastHook.addingTimeInterval(1)) == false)
+        t.check("no start time is never the session's", s?.mayBeRunBy(processStartedAt: nil) == false)
+
         // ---- StateAggregator ----
         let t0 = Date(timeIntervalSince1970: 1_789_467_600)  // Reference "now" = 2026-09-15T10:20:00Z, the same instant as the decode test above
         func mk(_ id: String, _ st: SessionActivity, sinceAgo: TimeInterval = 0,
