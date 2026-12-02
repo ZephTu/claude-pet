@@ -52,7 +52,7 @@ enum PetControl {
     /// session by Claude Code's own file for the pid (which follows /clear).
     private static func sessionRunning(_ session: String) -> Int32? {
         guard let state = record(session)?.state, let pid = state.pid, pid > 1, ProcessProbe.isClaude(pid: pid),
-              (ProcessProbe.startTime(pid: pid) ?? .distantFuture) <= state.updatedAt,
+              state.mayBeRunBy(processStartedAt: ProcessProbe.startTime(pid: pid)),
               SessionControl.processIsSession(session, sessionsFile: claudeSessionFile(pid), arguments: nil)
         else { return nil }
         return pid
