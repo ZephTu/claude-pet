@@ -15,6 +15,23 @@ public enum BoardSend {
         }))
     }
 
+    /// The message as typed inside a bracketed paste, its lines kept: there a line break is part
+    /// of the pasted text, not the Return that submits — as when the user pastes several lines.
+    /// Each line is `typeable` with tabs made spaces (typed as a key, a tab asks Claude Code to
+    /// complete) and trailing spaces gone; runs of blank lines become one, and blank lines at
+    /// either end go. Line breaks are CR, what a terminal sends for a pasted line break.
+    public static func pasteable(_ text: String) -> String {
+        var lines: [String] = []
+        for raw in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines) {
+            var line = typeable(raw).replacingOccurrences(of: "\t", with: " ")
+            while line.hasSuffix(" ") { line.removeLast() }
+            if line.isEmpty && (lines.last?.isEmpty ?? true) { continue }
+            lines.append(line)
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\r")
+    }
+
     /// The shell line the board types into a terminal tab to run `command` in `dir` (with
     /// `HQ_ROOT` passed on when the board has one). Every word is single-quoted and stripped of
     /// what a terminal or the shell's line editor would act on while it is typed: newlines, tabs

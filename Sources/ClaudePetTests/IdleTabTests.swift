@@ -100,6 +100,13 @@ enum IdleTabTests {
         t.check("typeable: ESC, ^C, ^D, NUL, BEL and DEL are removed",
                 BoardSend.typeable("a\u{1B}[201~b\u{03}\u{04}\u{00}\u{07}c\u{7F}d") == "a[201~bcd")
         t.check("typeable: a tab is kept", BoardSend.typeable("a\tb") == "a\tb")
+        // What Windows types inside its bracketed paste: the lines kept, as CR.
+        t.check("pasteable: lines kept as CR, CRLF is one break",
+                BoardSend.pasteable("[HQ board] Answers:\n- a\r\n- b") == "[HQ board] Answers:\r- a\r- b")
+        t.check("pasteable: runs of blank lines are one; blank ends and trailing spaces go",
+                BoardSend.pasteable("\n\na  \n\n\n\nAlso:\nb\n\n") == "a\r\rAlso:\rb")
+        t.check("pasteable: ESC and ^C removed, a tab made a space",
+                BoardSend.pasteable("x\u{1B}[201~\u{03}\ty") == "x[201~ y")
         // What launch and Resume type into a tab: no key a terminal or the shell's editor acts on.
         let shellTyped = BoardSend.shellLine(dir: "/tmp/a b", command: ["/bin/claude", "--name", "T-1 x\u{15}rm -rf ~\u{03}",
                                                                   "fix it\nnow\tplease\u{1B}[201~\u{7F}'q'"])

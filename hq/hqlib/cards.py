@@ -109,10 +109,10 @@ def _set_fields(path, fields):
     m = re.match(r"^---\n(.*?)\n---\n?", text, re.S)
     fm, body = (m.group(1), text[m.end():]) if m else ("", text)
     fields = dict(fields)
+    was = (re.search(r"^status:[ \t]*(\S*)", fm, re.M) or [None, ""])[1]
     if fields.get("status") in ("done", "abandoned") and "closed" not in fields:
         # When it was closed — `updated` moves with every later log line or edit.
-        old = re.search(r"^status:[ \t]*(\S*)", fm, re.M)
-        if not old or old.group(1) != fields["status"]:
+        if was != fields["status"]:
             fields["closed"] = today()
             # The moment too, for ordering finished tasks (last_active); `closed` stays a date
             # for everything that reads it as one.
@@ -135,6 +135,16 @@ def _set_fields(path, fields):
     if "updated" not in fields:
         fm = re.sub(r"^updated:.*$", f"updated: {today()}", fm, count=1, flags=re.M)
     atomic_write(path, f"---\n{fm}\n---\n" + body)
+    st = fields.get("status")
+    if os.path.basename(path) == "TASK.md" and st and st != was:
+        # A task closed with questions still open takes them off the user (the pet's badge, the
+        # board's Asks); reopening it puts them back (asks.withdraw_asks).
+        from .asks import restore_asks, withdraw_asks
+        closed = ("done", "abandoned")
+        if st in closed and was not in closed:
+            withdraw_asks(path, st)
+        elif was in closed and st not in closed:
+            restore_asks(path)
 
 
 def append_log(path, msg, touch=True):

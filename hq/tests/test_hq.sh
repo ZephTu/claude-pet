@@ -682,6 +682,24 @@ out="$(stop sess-1 "$(printf 'Done.\n```hq-update\nstatus: done\nstatus: finishe
 echo "$out" | grep -q "status must be one of" && [ "$(field status)" != done ] && ok "a bad status line is still reported while a close would be held" || fail "bad line hidden: $out"
 "$HQ" ask resolve "$(openask)" drop >/dev/null; clearfin
 
+# Closed outright (the board's Abandoned, `hq set`) with a question still open: the question goes
+# with it (it kept the pet's badge lit), as a No never delivered to a session; reopening brings it back.
+"$HQ" set T-001 status=active >/dev/null
+stop sess-1 "$(printf 'Hm.\n```hq-asks\n- which platform is it on?\n```')" >/dev/null
+Q="$(openask)"; "$HQ" set T-001 status=abandoned >/dev/null
+[ -n "$Q" ] && [ -z "$(openask)" ] && "$HQ" asks T-001 --all --json | python3 -c 'import json,sys; a=[a for a in json.load(sys.stdin) if a["id"]==sys.argv[1]][0]; assert a["state"]=="drop" and a["via"]=="task-closed" and "abandoned" in a["note"], a' "$Q" \
+  && grep -q "withdrew open ask $Q: task abandoned" "$C1" && [ "$(field status)" = abandoned ] \
+  && ok "closing a task outright withdraws its open asks, with a log line" || fail "withdraw: $(openask) / $(field status)"
+"$HQ" set T-001 status=active >/dev/null
+[ "$(openask)" = "$Q" ] && grep -q "reopened ask $Q withdrawn" "$C1" && ok "reopening the task brings its withdrawn asks back" || fail "restore: $(openask)"
+"$HQ" ask snooze "$Q" --until 2099-01-01T09:00 --note "after the trip" >/dev/null
+"$HQ" set T-001 status=abandoned >/dev/null; "$HQ" set T-001 status=active >/dev/null
+"$HQ" asks T-001 --json | python3 -c 'import json,sys; a=[a for a in json.load(sys.stdin) if a["id"]==sys.argv[1]][0]; assert a["snoozed_until"].startswith("2099-01-01T09:00") and a["later_note"]=="after the trip", a' "$Q" \
+  && ok "a withdrawn ask put off till later comes back still put off" || fail "restore lost the snooze"
+"$HQ" ask resolve "$Q" drop >/dev/null; "$HQ" set T-001 status=done >/dev/null; "$HQ" set T-001 status=active >/dev/null
+[ -z "$(openask)" ] && ok "an ask answered by hand stays answered when the task closes and reopens" || fail "reopened a real answer: $(openask)"
+clearfin
+
 # hq-update review fixes (PR #51): what is a block, all-or-nothing, matching, leniency, locking
 cardof() { cat "$C1"; }
 before="$(cardof)"
@@ -920,6 +938,17 @@ assert h["hook"]=="Stop" and h["text"].startswith("HQ: block NOT applied"), h
 assert c["trigger"]=="auto" and c["pre"]==200000 and c["post"]==15000, c
 assert [m["text"] for m in d["messages"]]==["go","done","fixed block","carrying on"], d["messages"]
 ' && ok "peek --meta: a compaction and a hook's send-back are events between the messages" || fail "peek --meta compact / hook events"
+
+# A long paste (a board message, typed in as one) is kept between <pasted_content> markers: Peek
+# shows what was pasted, lines and all, without them.
+PASTESID=feedface-4444-2222-3333-444455558888
+printf '%s\n' \
+  '{"type":"user","message":{"content":"\n\n<pasted_content id=\"2253\">\n[HQ board] Answers:\n- T-1.1 \"which?\": Answer: A\n\nAlso:\nmore\n</pasted_content id=\"2253\">\n"},"timestamp":"2026-01-01T00:00:00Z"}' \
+  > "$HOME/.claude/projects/-tmp-repo/$PASTESID.jsonl"
+"$HQ" peek "$PASTESID" --json --meta | python3 -c '
+import json,sys; d=json.load(sys.stdin)
+assert [m["text"] for m in d["messages"]]==["[HQ board] Answers:\n- T-1.1 \"which?\": Answer: A\n\nAlso:\nmore"], d["messages"]
+' && ok "peek: a pasted message is shown without its <pasted_content> markers" || fail "peek pasted_content"
 
 # Claude Code's queue, from its queue-operation lines, matched by text: an entry leaves when a
 # remove or a user entry (prompt, queued_command, meta) holds its text — not by replaying dequeues

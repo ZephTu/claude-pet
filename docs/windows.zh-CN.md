@@ -97,6 +97,7 @@ hq/install.sh --root ~/claude-hq
   - Windows Terminal、控制台窗口和 Orca 都支持。
   - 后台 session 在两轮之间收到消息，看板会带着消息让它接着跑。
   - 文字按粘贴的方式送进去，里面的 `/` 或 `@` 不会弹出补全菜单。
+  - 多行的消息保留换行（连续的空行合成一行）。
   - 那个标签页不用在最前面。
 - 任何 session 里都能用 `/task`、`/board`、`/hq-onboard`。
 

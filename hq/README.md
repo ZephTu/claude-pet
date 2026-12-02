@@ -286,6 +286,14 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    abandoned is never reopened to hold a close. A status written outright — another `hq-update`
    status, `hq set`, the board — drops `closing`.
 
+   **A task closed outright takes its open questions with it.** When a card's status moves from
+   open to `done` or `abandoned` by any write that isn't held (the board's Done / Abandon, `hq set`,
+   an `hq-update` on a task with no open ask), each ask still open is resolved `drop` with `via:
+   task-closed` and a note saying so — never delivered to a session (only board answers are), and
+   no longer on the pet's badge or in Needs you — and the card logs `withdrew open ask …`. Moving
+   the task back to an open status reopens exactly those asks (`reopened ask … withdrawn when the
+   task closed`); one answered by hand stays answered.
+
    **The card's open todos come along at session start.** SessionStart — for every source:
    `startup`, `resume`, `clear` and `compact` — appends the card's open `@me` todos (to tick one
    seen done, or `change:` it rather than add a near-copy) and then its open `@claude` todos to the

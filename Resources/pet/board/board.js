@@ -1544,7 +1544,12 @@ function takeExtra(k) {
 }
 // Its words with any pasted images (a path each), as the message carries them.
 const extraText = (x) => (x ? [x.text, ...x.atts.map((a) => a.path)].filter(Boolean).join("\n") : "");
-const withExtra = (msg, x) => (x ? `${msg}\n\nAlso: ${extraText(x)}` : msg);
+// The note goes under a heading line of its own, as written.
+const withExtra = (msg, x) => (x ? `${msg}\n\nAlso:\n${tidyLines(extraText(x))}` : msg);
+// What the user wrote, as it is sent: its lines kept, trailing spaces and runs of blank lines gone.
+function tidyLines(text) {
+  return String(text || "").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+}
 // Not sent with answers that were (the message didn't get through, or the asks were answered
 // another way): the note moves to the session's own message box — the drawer's row, Peek — where
 // it goes as a message of its own. Asks that weren't answered take it back under them.
@@ -1995,12 +2000,14 @@ function gist(text) {
   const t = String(text || "").replace(/\s+/g, " ").trim();
   return t.length > 30 ? t.slice(0, 30) + "…" : t;
 }
+// One line per ask and its answer. An answer of several lines goes on under its ask, indented,
+// so the next ask still starts a line of its own.
 function pushMessage(a, res, note) {
-  return `[HQ board] ${a.id} "${gist(a.text)}": ${resText(res, note)}`;
+  return `[HQ board] ${a.id} "${gist(a.text)}": ${resText(res, tidyLines(note))}`;
 }
 function pushMessageAll(answers) {
-  return "[HQ board] Answers:\n" +
-    answers.map(({ a, res, note }) => `- ${a.id} "${gist(a.text)}": ${resText(res, note)}`).join("\n");
+  return "[HQ board] Answers:\n" + answers.map(({ a, res, note }) =>
+    `- ${a.id} "${gist(a.text)}": ${resText(res, tidyLines(note)).replace(/\n+/g, "\n  ")}`).join("\n");
 }
 // Writing in an ask's box (or pasting an image) turns its "As suggested" into "Your answer", and
 // emptying it turns it back. Its edge, tag and Send (and its group's) change in place: rebuilding
@@ -4831,6 +4838,11 @@ function markdown(text, scope = "") {
         continue;
       }
       if ((m = line.match(/^>\s?(.*)$/))) { flushPara(); flushList(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
+      // An indented line under an item goes on with it (a board answer of several lines).
+      if (list && /^\s{2,}\S/.test(line)) {
+        list.items[list.items.length - 1] = list.items[list.items.length - 1].replace(/<\/li>$/, `<br>${inline(line.trim())}</li>`);
+        continue;
+      }
       flushList();
       para.push(line);
     }

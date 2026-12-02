@@ -302,7 +302,8 @@ def task_activity(meta, start, end, reported_closed=()):
     asks = read_asks(meta["dir"])
     answered = [{"id": a["id"], "text": a.get("text", ""), "answer": a["state"], "note": a.get("note") or "",
                  "at": iso(naive(a.get("resolved_at"))), "via": a.get("via") or ""}
-                for a in asks if a["state"] != "open" and inw(naive(a.get("resolved_at")))]
+                for a in asks if a["state"] != "open" and inw(naive(a.get("resolved_at")))
+                and a.get("via") != "task-closed"]   # withdrawn with its task, not answered
     asked = [{"id": a["id"], "text": a.get("text", ""), "at": iso(naive(a.get("ts")))}
              for a in asks if inw(naive(a.get("ts"))) and a["state"] != "moved"]   # counted where it went
     norm = lambda t: " ".join(str(t).split())
