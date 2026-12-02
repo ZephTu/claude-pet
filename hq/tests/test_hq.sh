@@ -243,6 +243,21 @@ echo "not a picture" > "$T/pic.txt"
   && ok "project icon: a file that is no picture is refused, the old icon kept" || fail "icon bad file"
 { "$HQ" project icon projx "two words" 2>&1 || true; } | grep -q "no spaces" && ok "project icon: a text with spaces is refused" || fail "icon long text"
 "$HQ" project icon projx | grep -q "icon.png$" && ok "project icon NAME says what it has" || fail "icon show: $("$HQ" project icon projx)"
+{ "$HQ" project icon projx '<b>' 2>&1 || true; } | grep -q "'<'" && [ -f "$T/root/projects/projx/icon.png" ] && ok "project icon: a text with '<' is refused" || fail "icon html text"
+# text: says it is a text even when a file of that name is here; file: says it is a file.
+(cd "$T" && "$HQ" project icon projx text:pic.png >/dev/null) && grep -q "^icon: pic.png" "$T/root/projects/projx/PROJECT.md" \
+  && ok "project icon text:…: a text, though a file has that name" || fail "icon text: prefix"
+{ "$HQ" project icon projx "file:$T/nothing.png" 2>&1 || true; } | grep -q "no file" && grep -q "^icon: pic.png" "$T/root/projects/projx/PROJECT.md" \
+  && ok "project icon file:…: a missing file is refused, the old icon kept" || fail "icon file: prefix"
+# Written into PROJECT.md by hand (or a session): the board gets only a text hq itself would take.
+sed -i 's/^icon: .*/icon: <img src=x onerror=alert(1)>/' "$T/root/projects/projx/PROJECT.md"
+[ "$(picon projx)" = "null" ] && ok "an icon text in PROJECT.md that hq wouldn't take is not shown" || fail "icon read check: $(picon projx)"
+"$HQ" project list --json | python3 -c 'import json,sys; assert all(p["icon"] is None for p in json.load(sys.stdin))' && ok "only the board's read carries icons" || fail "icon in project list"
+cp "$T/root/hq.json" "$T/hq.before"
+{ "$HQ" project icon a/b X 2>&1 || true; } | grep -q "invalid project name\|no project 'a/b'" && cmp -s "$T/root/hq.json" "$T/hq.before" \
+  && ok "project icon: a name that can't be a folder is refused, hq.json untouched" || fail "icon bad name"
+{ "$HQ" project icon projx "x y" 2>&1 || true; } >/dev/null; cmp -s "$T/root/hq.json" "$T/hq.before" && ok "a refused icon text leaves hq.json as it was" || fail "icon refused hq.json"
+"$HQ" project icon projx "$T/pic.png" >/dev/null   # a picture again, for the rename below
 "$HQ" project rename projx projy >/dev/null && grep -q "^project: projy" "$T"/root/tasks/$P-*/TASK.md && ok "project rename rewrites cards"
 [ -f "$T/root/projects/projy/icon.png" ] && ok "a renamed project keeps its icon" || fail "icon after rename"
 "$HQ" project icon projy none >/dev/null && [ ! -f "$T/root/projects/projy/icon.png" ] && [ "$(picon projy)" = "null" ] \

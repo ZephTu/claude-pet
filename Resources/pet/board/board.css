@@ -2081,7 +2081,9 @@ a.dv-name:hover { color: var(--blue); text-decoration: underline; }
 .kc.pdim:hover { opacity: .8; }
 .pfbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
 #today-focus > .pfbar { flex: none; padding: 0 18px 10px; }
-@media (max-width: 640px) { #today-focus > .pfbar { padding: 0 12px 10px; } }
+.kc-top .proj-n { display: none; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* A phone has no hover to name an icon: the name is on the card. */
+@media (max-width: 640px) { #today-focus > .pfbar { padding: 0 12px 10px; } .kc-top .proj-n { display: inline; } }
 .pf { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 3px; border: 1px solid var(--line);
   border-radius: 8px; background: var(--panel); color: var(--dim); font: 600 12px var(--round); cursor: pointer; }
 .pf.all { padding: 5px 10px; }

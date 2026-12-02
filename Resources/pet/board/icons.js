@@ -18,8 +18,10 @@ function focusPicked(picked) {
   const here = new Set(picked.map((t) => t.project || ""));
   return new Set([...focusProj].filter((p) => here.has(p)));
 }
-// What kcard dims: a card of a project not picked, while some are.
+// What kcard dims: a card of a project not picked, while some are — and only while the row shows
+// (Focus down to one project: nothing to undo it with, so nothing dimmed).
 function focusDim(picked) {
+  if (new Set(picked.map((t) => t.project || "")).size < 2) return null;
   const on = focusPicked(picked);
   return on.size ? (t) => !on.has(t.project || "") : null;
 }
@@ -52,7 +54,9 @@ function drawIconWindow() {
   const box = $("#modal");
   const pr = projectByName(m.name);
   const ic = (pr && pr.icon) || null;
-  const now = ic && ic.image ? T("a picture", "图片") : ic && ic.text ? T(`the text “${ic.text}”`, `文字“${ic.text}”`) : T("drawn from its name", "按名字自动生成");
+  const now = ic && ic.image ? T("a picture", "图片") : ic && ic.text ? T(`the text “${esc(ic.text)}”`, `文字“${esc(ic.text)}”`) : T("drawn from its name", "按名字自动生成");
+  // What is typed in the text box stays through a redraw (busy, an error).
+  const typed = m.text !== undefined ? m.text : ic && ic.text ? ic.text : "";
   box.innerHTML = `<div class="panel picon-win" role="dialog" aria-label="${T("Project icon", "项目图标")}">
     <div class="phead">
       <div><div class="meta">${T("Project icon", "项目图标")}</div><div class="stitle">${esc(projTitle(m.name))}</div></div>
@@ -74,7 +78,7 @@ function drawIconWindow() {
       </section>
       <section class="ctx-sec">
         <h4>${T("An emoji or a letter or two", "emoji 或一两个字")}</h4>
-        <div class="row"><input class="note pi-text" maxlength="8" placeholder="${T("🐉 or AB", "🐉 或 AB")}" value="${esc(ic && ic.text ? ic.text : "")}">
+        <div class="row"><input class="note pi-text" placeholder="${T("🐉 or AB", "🐉 或 AB")}" value="${esc(typed)}">
           <button class="btn small" data-action="pi-save-text" ${m.busy ? "disabled" : ""}>${T("Use it", "用这个")}</button></div>
       </section>
       <section class="ctx-sec">
@@ -83,7 +87,19 @@ function drawIconWindow() {
       </section>
     </div></div>`;
   box.hidden = false;
-  if (m.img) drawCrop();
+  if (m.img) {
+    drawCrop();
+    // Zooming with the wheel: on the crop box only (a page-wide wheel listener that isn't passive
+    // would make every scroll wait on this script).
+    const c = box.querySelector(".pi-crop");
+    c.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      m.zoom = Math.max(1, Math.min(4, m.zoom * (ev.deltaY < 0 ? 1.08 : 1 / 1.08)));
+      const z = box.querySelector(".pi-zoom");
+      if (z) z.value = m.zoom;
+      drawCrop();
+    }, { passive: false });
+  }
 }
 
 // The picture as the crop box shows it: covering the square at zoom 1, moved by (x, y).
@@ -112,8 +128,9 @@ function cropOut() {
   const ctx = c.getContext("2d");
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(m.img, p.dx, p.dy, p.w * p.s, p.h * p.s);
+  // Small: it travels in every read of the board (hq keeps at most 64 KB).
   const png = c.toDataURL("image/png");
-  return png.length < 300000 ? png : c.toDataURL("image/jpeg", 0.9);
+  return png.length < 60000 ? png : c.toDataURL("image/jpeg", 0.88);
 }
 async function loadIconPicture(file) {
   const m = ui.modal;
@@ -130,19 +147,24 @@ async function loadIconPicture(file) {
   img.onerror = () => toast(T("Couldn't read that picture", "读不了这张图片"), true);
   img.src = url;
 }
-async function setIcon(source, done) {
-  const m = ui.modal;
-  m.busy = true;
-  drawIconWindow();
+// source: "file:PATH", "text:TEXT" or "none" — said outright, so a text that happens to name a file
+// in hq's working folder is still a text.
+async function setIcon(m, source, done) {
   try {
     await api("project", { action: "icon", names: [m.name, source] });
     toast(done);
-    closePeek();
+    if (ui.modal === m) closePeek();   // not a window opened since
     await refresh();
   } catch (e) {
     toast(String(e.message || e), true);
     if (ui.modal === m) { m.busy = false; drawIconWindow(); }
   }
+}
+function setBusy(m) {
+  m.busy = true;
+  const t = document.querySelector("#modal .pi-text");
+  if (t) m.text = t.value;
+  drawIconWindow();
 }
 
 async function iconAction(d) {
@@ -160,19 +182,27 @@ async function iconAction(d) {
     case "pi-pick": { const f = document.querySelector("#modal .pi-file"); if (f) f.click(); return; }
     case "pi-save-image": {
       if (!m || !m.img || m.busy) return;
+      const data = cropOut();
+      setBusy(m);   // before the save: a second click doesn't send it twice
       try {
-        const saved = await api("saveImage", { data: cropOut() });
-        return setIcon(saved.path, T("Icon set", "图标已更新"));
-      } catch (e) { return toast(String(e.message || e), true); }
+        const saved = await api("saveImage", { data });
+        return setIcon(m, "file:" + saved.path, T("Icon set", "图标已更新"));
+      } catch (e) {
+        toast(String(e.message || e), true);
+        if (ui.modal === m) { m.busy = false; drawIconWindow(); }
+        return;
+      }
     }
     case "pi-save-text": {
-      const text = (document.querySelector("#modal .pi-text") || {}).value || "";
-      if (!m || m.busy || !text.trim()) return;
-      return setIcon(text.trim(), T("Icon set", "图标已更新"));
+      const text = ((document.querySelector("#modal .pi-text") || {}).value || "").trim();
+      if (!m || m.busy || !text) return;
+      setBusy(m);
+      return setIcon(m, "text:" + text, T("Icon set", "图标已更新"));
     }
     case "pi-reset":
       if (!m || m.busy) return;
-      return setIcon("none", T("Back to the drawn icon", "已恢复自动生成的图标"));
+      setBusy(m);
+      return setIcon(m, "none", T("Back to the drawn icon", "已恢复自动生成的图标"));
   }
 }
 
@@ -181,7 +211,9 @@ document.addEventListener("change", (ev) => {
   if (ev.target.classList && ev.target.classList.contains("pi-file")) loadIconPicture(ev.target.files && ev.target.files[0]);
 });
 document.addEventListener("input", (ev) => {
-  if (!ev.target.classList || !ev.target.classList.contains("pi-zoom") || !ui.modal || ui.modal.type !== "picon") return;
+  if (!ev.target.classList || !ui.modal || ui.modal.type !== "picon") return;
+  if (ev.target.classList.contains("pi-text")) { ui.modal.text = ev.target.value; return; }
+  if (!ev.target.classList.contains("pi-zoom")) return;
   ui.modal.zoom = Number(ev.target.value) || 1;
   drawCrop();
 });
@@ -207,14 +239,6 @@ document.addEventListener("pointermove", (ev) => {
   drawCrop();
 });
 for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { piDrag = null; });
-document.addEventListener("wheel", (ev) => {
-  if (!ev.target.classList || !ev.target.classList.contains("pi-crop") || !ui.modal || ui.modal.type !== "picon") return;
-  ev.preventDefault();
-  ui.modal.zoom = Math.max(1, Math.min(4, ui.modal.zoom * (ev.deltaY < 0 ? 1.08 : 1 / 1.08)));
-  const z = document.querySelector("#modal .pi-zoom");
-  if (z) z.value = ui.modal.zoom;
-  drawCrop();
-}, { passive: false });
 document.addEventListener("paste", (ev) => {
   if (!ui.modal || ui.modal.type !== "picon" || (ev.target.classList && ev.target.classList.contains("pi-text"))) return;
   const f = [...((ev.clipboardData && ev.clipboardData.files) || [])].find((x) => x.type.startsWith("image/"));

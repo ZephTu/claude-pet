@@ -2342,8 +2342,9 @@ const projectByName = (name) => projects().find((p) => p.name === name) || null;
 // Chinese name, the initials of two words, or a word's first two letters. Its color, behind that
 // and down the card's left edge, is one of PROJ_HUES picked from its name; two projects asking for
 // the same one take the next free hue, in the order the projects are listed (a project added later
-// never changes an earlier one's). Pictures go into one <style> (by a hash of the name), not into
-// every card's HTML.
+// never changes an earlier one's; reordering or removing projects can swap two that collide).
+// Pictures go into one <style> (by a hash of the name), not into every card's HTML. On a phone (no
+// hover to name the icon) the card also shows the project's name (board.css .proj-n).
 const PROJ_HUES = [212, 28, 146, 334, 266, 48, 186, 2, 96, 300, 236, 166];
 function projHue(name) {
   const ps = projects();
@@ -2575,7 +2576,7 @@ function kcard(t, opt = {}) {
       ${pj ? `style="--ph:${projHue(t.project)}"` : ""}
       data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !kcReplyOn(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
       title="${T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
-    <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
+    <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
       ${t.stale && isOpen(t) ? `<span class="stag stale" title="${esc(T(`Nobody has updated this card since ${t.updated}: move it on, close it, or turn a recurring todo into a scheduled job`, `这张卡从 ${t.updated} 起没人更新：推进它、关掉它，或者把周期性的待办改成定时任务`))}">${T(`${t.stale}d untouched`, `${t.stale} 天没动`)}</span>` : ""}
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
@@ -5055,6 +5056,12 @@ document.addEventListener("paste", (ev) => {
 // ⌘V with an image the web view can't read itself (a BMP, which Deskflow puts on the clipboard):
 // the Mac app hands it over as a PNG data URL. False when no message box has the focus.
 window.pasteImage = (dataURL) => {
+  // The project icon window takes it as its picture (icons.js).
+  if (ui.modal && ui.modal.type === "picon" && typeof loadIconPicture === "function") {
+    fetch(dataURL).then((r) => r.blob()).then((b) => loadIconPicture(new File([b], "pasted.png", { type: b.type })))
+      .catch((e) => toast(String(e.message || e), true));
+    return true;
+  }
   const el = document.activeElement;
   const box = el && el.closest && el.closest("textarea[data-session], [data-att]");
   if (!box) return false;

@@ -518,14 +518,17 @@ hq project paths NAME DIR…                  # replace its directories
 hq project rename OLD NEW                   # every card, hq.json, and projects/OLD/ follow
 hq project remove NAME --to OTHER|''        # its folder goes to projects/.removed/, not deleted
 hq project auto | order NAME…
-hq project icon NAME [FILE|EMOJI|none]      # its icon on the board: a PNG/JPEG/WebP picture (≤ 256 KB),
+hq project icon NAME [FILE|EMOJI|none]      # its icon on the board: a PNG/JPEG/WebP picture (≤ 64 KB),
                                             #   a short text, or none (drawn from the name); no 2nd arg: show
 ```
 
 A project's **icon** sits by the id on its tasks' cards on the board, with the project's colour down
 the card's left edge. A picture is kept as `projects/<name>/icon.png` (`.jpg`, `.webp`) beside
-PROJECT.md; a text (an emoji or a letter or two, ≤ 8 characters) as PROJECT.md's `icon:` field. Setting
-one removes the other; both follow a rename. `hq board --json` gives each project `icon`: `{image: a
+PROJECT.md; a text (an emoji or a letter or two, ≤ 8 characters, no spaces, quotes, slashes, `#:<>&`) as
+PROJECT.md's `icon:` field — checked again when read, so one written by hand that hq wouldn't take is
+not shown. `file:PATH` / `text:TEXT` say which outright (the board's way); else an existing file is a
+picture. `none` (back to the drawn one) makes no PROJECT.md for a project that has none. Setting
+one removes the other; both follow a rename. Only `hq board --json` gives each project `icon`: `{image: a
 data URL, v}`, `{text}`, or null — the board then draws one from the name.
 
 Sections can be edited in PROJECT.md directly, with `hq project section`, or with ✎ on the

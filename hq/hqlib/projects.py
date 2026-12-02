@@ -319,24 +319,32 @@ def load_project(name):
             "brief": sec.get("brief", ""), "raw": raw}
 
 
-def project_info(pr):
-    """A listed project (hq.json entry) with what its PROJECT.md says; `defined` false without one."""
+def project_info(pr, icon=False):
+    """A listed project (hq.json entry) with what its PROJECT.md says; `defined` false without one.
+    icon: with its icon (`hq board --json`: the board shows it; nothing else needs the picture)."""
     p = load_project(pr["name"])
     base = {"title": "", "kind": "", "status": "active", "due": "", "jira": [], "fixVersions": [],
             "updated": "", "parent": "", "phases": [], "auto": [], "goal": "", "out": "", "done_when": "",
             "criteria": [], "templates": [], "intake": {}, "lang": "", "raw": {}, "brief": "", "file": None}
     return {**base, **(p or {}), "name": pr["name"], "paths": pr.get("paths", []), "defined": bool(p),
-            "icon": project_icon(pr["name"])}
+            "icon": project_icon(pr["name"]) if icon else None}
 
 
 # ---------------------------------------------------------------- icons
 # A project's icon, as the board shows it on its tasks' cards: a picture (<folder>/icon.png, .jpg
 # or .webp: the board crops it square), or a short text — an emoji or a letter or two — in
 # PROJECT.md's `icon:` field. Neither: the board draws one from the project's name. The picture
-# travels inside the board's JSON, so it is kept small.
+# travels inside every read of the board, so it is kept small (the board saves 128×128).
 ICON_FILES = (("icon.png", "image/png"), ("icon.jpg", "image/jpeg"), ("icon.webp", "image/webp"))
-ICON_MAX_BYTES = 256 * 1024
+ICON_MAX_BYTES = 64 * 1024
 ICON_TEXT_MAX = 8      # code points: an emoji with its joiners and modifiers, or a few letters
+ICON_TEXT_BAD = re.compile(r"[\s\"'#:\\/<>&]")
+
+
+def icon_text_ok(text):
+    """A text icon as `hq project icon` takes it — checked again when read: PROJECT.md is edited by
+    hand and by sessions, and the board puts this text on the page."""
+    return bool(text) and len(text) <= ICON_TEXT_MAX and not ICON_TEXT_BAD.search(text)
 
 
 def icon_type(data):
@@ -372,7 +380,7 @@ def project_icon(name):
         except OSError:
             return None
         text = str(meta.get("icon") or "").strip()
-        if text:
+        if icon_text_ok(text):
             return {"text": text}
     return None
 
@@ -386,15 +394,23 @@ def clear_icon_files(folder):
 
 def set_project_icon(name, source):
     """`hq project icon NAME SOURCE`: SOURCE a picture file, a short text (an emoji), or `none`
-    (back to the one drawn from the name). Setting one kind clears the other. Returns what it did."""
-    path = ensure_project_file(name)
-    folder = os.path.dirname(path)
+    (back to the one drawn from the name); `file:PATH` and `text:TEXT` say which outright (the
+    board's way: a text that names a file in the working folder is still a text). Setting one kind
+    clears the other. Returns what it did."""
     if source == "none":
-        clear_icon_files(folder)
+        path = project_file(name)
+        if not path or not os.path.isfile(path):
+            return "cleared"     # nothing set: no PROJECT.md made for it
+        clear_icon_files(os.path.dirname(path))
         set_fields(path, {"icon": None})
         append_log(path, "icon: back to the default", touch=False)
         return "cleared"
-    if os.path.isfile(os.path.expanduser(source)):
+    said = "file" if source.startswith("file:") else "text" if source.startswith("text:") else ""
+    if said:
+        source = source[5:]
+    if said == "file" or (not said and os.path.isfile(os.path.expanduser(source))):
+        if not os.path.isfile(os.path.expanduser(source)):
+            die(f"no file {source!r}")
         data = open(os.path.expanduser(source), "rb").read()
         kind = icon_type(data)
         if not kind:
@@ -402,15 +418,21 @@ def set_project_icon(name, source):
         if len(data) > ICON_MAX_BYTES:
             die(f"the picture is {len(data) // 1024} KB; an icon is at most {ICON_MAX_BYTES // 1024} KB "
                 "(the board crops and shrinks one for you)")
+        ensure_project(name)     # only now: a refused picture changes nothing
+        path = ensure_project_file(name)
+        folder = os.path.dirname(path)
         clear_icon_files(folder)
         atomic_write(os.path.join(folder, kind[0]), data)
         set_fields(path, {"icon": None})
         append_log(path, "icon: a picture", touch=False)
         return os.path.join(folder, kind[0])
     text = source.strip()
-    if not text or len(text) > ICON_TEXT_MAX or re.search(r"[\s\"'#:\\/]", text):
-        die(f"no file {source!r}; an icon text is an emoji or a few letters "
-            f"(at most {ICON_TEXT_MAX} characters, no spaces, quotes, '#' or ':')")
+    if not icon_text_ok(text):
+        die(("" if said else f"no file {source!r}; ") + "an icon text is an emoji or a few letters "
+            f"(at most {ICON_TEXT_MAX} characters, no spaces, quotes, slashes, '#', ':', '<', '>' or '&')")
+    ensure_project(name)
+    path = ensure_project_file(name)
+    folder = os.path.dirname(path)
     clear_icon_files(folder)
     set_fields(path, {"icon": text})
     append_log(path, f"icon: {text}", touch=False)
@@ -764,13 +786,13 @@ def cmd_project(args):
         die(f"no project {name!r}")
     if a == "icon":
         # hq project icon NAME [FILE | TEXT | none] — no second argument: what it has now.
+        name = check_project_name(name)     # it names a folder
         if len(args.names) < 2:
             icon = project_icon(name) or {}
             folder = os.path.dirname(project_file(name))
             pic = next((os.path.join(folder, f) for f, _ in ICON_FILES if os.path.isfile(os.path.join(folder, f))), "")
             print(pic if icon.get("image") else icon.get("text") or "(none: the board draws one from the name)")
             return
-        ensure_project(name)
         print(set_project_icon(name, args.names[1]))
         return
     if a == "show":
