@@ -22,25 +22,51 @@ KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 [ -f "$KEYCHAIN" ] || { echo "No login keychain at $KEYCHAIN." >&2; exit 1; }
 
 existing() {
-  # Without -v: an untrusted self-signed identity is "matching" but never "valid".
-  security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null \
+  # Every keychain codesign searches, as build-app.sh looks, not just the login keychain: one
+  # anywhere is the one builds use. Without -v: an untrusted self-signed identity is "matching"
+  # but never "valid".
+  security find-identity -p codesigning 2>/dev/null \
     | awk -v n="\"$NAME\"" 'index($0, n) { print $2 }' | sort -u
 }
 
 if [ "${1:-}" = "--remove" ]; then
   hashes=$(existing)
-  [ -n "$hashes" ] || { echo "No \"$NAME\" certificate in $KEYCHAIN."; exit 0; }
+  [ -n "$hashes" ] || { echo "No \"$NAME\" certificate found."; exit 0; }
   for h in $hashes; do
-    security delete-identity -Z "$h" "$KEYCHAIN" >/dev/null
+    security delete-identity -Z "$h" >/dev/null
     echo "Removed \"$NAME\" ($h). Builds are ad-hoc signed again."
   done
   exit 0
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [--remove]" >&2; exit 2; }
 
-if [ -n "$(existing)" ]; then
-  echo "\"$NAME\" already exists in $KEYCHAIN ($(existing | head -1)); nothing to do."
-  echo "A second one would change the signature and bring the permission prompts back."
+# Sign a throwaway copy of /usr/bin/true. The first use of the key is also when macOS asks, once,
+# whether codesign may use it: an imported key starts with no app the keychain lets use it
+# without asking. "Always Allow" there, and builds never ask again.
+probe() {
+  local dir
+  dir=$(mktemp -d)
+  echo "If macOS asks whether codesign may use the key: enter your login password and choose"
+  echo "\"Always Allow\" (once; later builds sign without asking)."
+  cp /usr/bin/true "$dir/probe"
+  if ! codesign --force --timestamp=none -s "$1" "$dir/probe" 2>/dev/null \
+     || ! codesign --verify "$dir/probe" 2>/dev/null; then
+    rm -rf "$dir"
+    echo "codesign could not sign with \"$NAME\" ($1). Run this script again and choose" >&2
+    echo "\"Always Allow\", or unlock the keychain (security unlock-keychain) first." >&2
+    exit 1
+  fi
+  rm -rf "$dir"
+}
+
+HASH=$(existing | head -1)
+if [ -n "$HASH" ]; then
+  # Checked again rather than trusted: a run that ended at the keychain dialog (Deny, plain
+  # Allow, killed) leaves the certificate in place but codesign unable to use it.
+  echo "\"$NAME\" already exists ($HASH); checking codesign can use it."
+  probe "$HASH"
+  echo "It can. Nothing to do: a second certificate would change the signature and bring the"
+  echo "permission prompts back."
   exit 0
 fi
 
@@ -77,16 +103,14 @@ PASS=$("$OPENSSL" rand -hex 16)
 security import "$TMP/id.p12" -k "$KEYCHAIN" -P "$PASS" -T /usr/bin/codesign >/dev/null
 
 HASH=$(existing | head -1)
-[ -n "$HASH" ] || { echo "Imported, but codesign cannot see \"$NAME\" in $KEYCHAIN." >&2; exit 1; }
+if [ -z "$HASH" ]; then
+  echo "Imported into $KEYCHAIN, but codesign cannot see \"$NAME\": is that keychain on the" >&2
+  echo "search list (security list-keychains)?" >&2
+  exit 1
+fi
 
-# Prove it signs before saying so. This first use is also when macOS asks, once, whether codesign
-# may use the new key: the keychain records which apps may, and an imported key starts with none
-# that the keychain trusts without asking. "Always Allow" there, and builds never ask again.
-echo "macOS now asks whether codesign may use the new key: enter your login password and"
-echo "choose \"Always Allow\" (once; later builds sign without asking)."
-cp /usr/bin/true "$TMP/probe"
-codesign --force --timestamp=none -s "$HASH" "$TMP/probe"
-codesign --verify "$TMP/probe"
+# Prove it signs before saying so.
+probe "$HASH"
 
 echo "Created \"$NAME\" ($HASH) in $KEYCHAIN."
 echo "scripts/build-app.sh now signs with it. The first install signed this way asks for each"
