@@ -1314,6 +1314,7 @@ function render() {
   const active = document.activeElement;
   if (active && active.tagName === "SELECT") return;
   ui.pendingRender = false;   // this redraw is the one that was held back
+  projIconStyles();
   const key = active && active.dataset ? active.dataset.key : null;
   const sel = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
   // Which copy it was: the conversation window, the task drawer and the page can each show a box
@@ -2334,6 +2335,61 @@ function renderWaitingUnused() {
 }
 
 const projectByName = (name) => projects().find((p) => p.name === name) || null;
+
+// ---- A project's icon and color (T-063): on its tasks' cards, so a Focus of several projects
+// reads at a glance. Its icon is what hq says (`icon`: a picture as a data URL, or a short text —
+// an emoji or a letter or two), else a square drawn from its name: the first character of a
+// Chinese name, the initials of two words, or a word's first two letters. Its color, behind that
+// and down the card's left edge, is one of PROJ_HUES picked from its name; two projects asking for
+// the same one take the next free hue, in the order the projects are listed (a project added later
+// never changes an earlier one's). Pictures go into one <style> (by a hash of the name), not into
+// every card's HTML.
+const PROJ_HUES = [212, 28, 146, 334, 266, 48, 186, 2, 96, 300, 236, 166];
+function projHue(name) {
+  const ps = projects();
+  const key = ps.map((p) => p.name).join("\n");
+  if (ui.hueKey !== key) {
+    ui.hueKey = key;
+    ui.hues = new Map();
+    const used = new Set();
+    for (const p of ps) {
+      let i = parseInt(fnv(p.name), 36) % PROJ_HUES.length;
+      for (let k = 0; k < PROJ_HUES.length && used.has(i); k++) i = (i + 1) % PROJ_HUES.length;
+      used.add(i);
+      ui.hues.set(p.name, PROJ_HUES[i]);
+    }
+  }
+  return ui.hues.has(name) ? ui.hues.get(name) : PROJ_HUES[parseInt(fnv(name), 36) % PROJ_HUES.length];
+}
+const projTitle = (name) => { const pr = projectByName(name); return (pr && pr.title) || name; };
+function projMono(name) {
+  const label = String(projTitle(name)).replace(/^[^\p{L}\p{N}]+/u, "").trim() || String(name);   // not 《 or a quote
+  if (/^[㐀-鿿豈-﫿]/.test(label)) return label[0];
+  const words = label.split(/[\s\-_.·/:]+/).filter((w) => /^[A-Za-z]/.test(w));
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  const w = [...(words[0] || label.replace(/\s+/g, ""))];
+  return w.length ? w[0].toUpperCase() + (w[1] || "").toLowerCase() : "?";
+}
+// The icon of project `name`, sized by `cls` (none: a line's text; "md", "lg"). No project: "".
+function projIcon(name, cls = "", tip = true) {
+  if (!name) return "";
+  const pr = projectByName(name), ic = (pr && pr.icon) || null;
+  const title = tip ? ` title="${esc(projTitle(name))}"` : "";
+  const style = `style="--ph:${projHue(name)}"`;
+  if (ic && ic.image) return `<span class="picon img ${cls}" data-pi="${fnv(name)}" ${style}${title}></span>`;
+  if (ic && ic.text) return `<span class="picon txt ${cls}" ${style}${title}>${esc(ic.text)}</span>`;
+  return `<span class="picon mono ${cls}" ${style}${title}>${esc(projMono(name))}</span>`;
+}
+// The pictures, one rule each, rewritten only when one changes.
+function projIconStyles() {
+  const pics = projects().filter((p) => p.icon && p.icon.image);
+  const key = pics.map((p) => p.name + "\u0001" + p.icon.v).join("\n");
+  if (key === ui.piconKey) return;
+  ui.piconKey = key;
+  let el = document.getElementById("picon-style");
+  if (!el) { el = document.createElement("style"); el.id = "picon-style"; document.head.appendChild(el); }
+  el.textContent = pics.map((p) => `.picon.img[data-pi="${fnv(p.name)}"]{background-image:url("${String(p.icon.image).replace(/["\\\n]/g, "")}")}`).join("\n");
+}
 // The phases a task's project goes through (a goal's, in order), for the drawer's picker.
 const phasesOf = (t) => { const pr = projectByName(t.project || ""); return (pr && pr.kind === "goal" && pr.phases) || []; };
 const projectClosed = (pr) => Boolean(pr && pr.defined && ["done", "abandoned"].includes(pr.status));
@@ -2499,7 +2555,6 @@ function quickAnswer(t, a) {
 // for its sessions. opt.compact (a project's page): one line of title and of next step.
 function kcard(t, opt = {}) {
   const ln = lane(t);
-  const pr = t.project ? projectByName(t.project) : null;
   const star = focusIds().includes(t.id);
   const asks = openAsks(t), mine = myTodos(t);
   const rows = [
@@ -2512,10 +2567,15 @@ function kcard(t, opt = {}) {
   const next = t.next && ln !== "done" ? `<div class="kc-next"><b>${ln === "blocked" ? T("Waiting on", "在等") : T("Next", "下一步")}</b>${esc(t.next)}</div>` : "";
   const flags = list(ui.flags[t.id]);
   const chg = ui.drawer === t.id ? "" : chgTag(t);
-  return `<div class="kc l-${ln} ${opt.compact ? "compact" : ""} ${ln === "done" ? "done" : ""} ${ui.drawer === t.id ? "sel" : ""} ${chg ? "chg" : ""}" id="kc-${esc(t.id)}"
+  // Its project: the icon by its id (the name in its tooltip) and the project's color down its left
+  // edge — on a project's own page (noProject) neither, all its cards are that project's.
+  const pj = t.project && !opt.noProject;
+  const dim = opt.dim && opt.dim(t);
+  return `<div class="kc l-${ln} ${opt.compact ? "compact" : ""} ${ln === "done" ? "done" : ""} ${ui.drawer === t.id ? "sel" : ""} ${chg ? "chg" : ""} ${pj ? "has-p" : ""} ${dim ? "pdim" : ""}" id="kc-${esc(t.id)}"
+      ${pj ? `style="--ph:${projHue(t.project)}"` : ""}
       data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !kcReplyOn(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
       title="${T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
-    <div class="kc-top"><span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${t.project && !opt.noProject ? `<span class="proj">${kindIcon(pr)}${esc(pr && pr.title && pr.title !== t.project ? pr.title : t.project)}</span>` : ""}
+    <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
       ${t.stale && isOpen(t) ? `<span class="stag stale" title="${esc(T(`Nobody has updated this card since ${t.updated}: move it on, close it, or turn a recurring todo into a scheduled job`, `这张卡从 ${t.updated} 起没人更新：推进它、关掉它，或者把周期性的待办改成定时任务`))}">${T(`${t.stale}d untouched`, `${t.stale} 天没动`)}</span>` : ""}
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
@@ -2654,7 +2714,7 @@ function renderDrawer() {
     const star = focusIds().includes(t.id);
     el.className = `drawer l-${ln}`;
     el.innerHTML = `<div class="dr-head"><div class="r1"><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
-        ${t.project ? `<span class="chip link" data-action="project-panel" data-p="${esc(t.project)}">${kindIcon(pr)}${esc(pr && pr.title && pr.title !== t.project ? pr.title : t.project)}</span>` : ""}<span class="spacer"></span>
+        ${t.project ? `<span class="chip link" data-action="project-panel" data-p="${esc(t.project)}">${projIcon(t.project, "", false)}${kindIcon(pr)}${esc(pr && pr.title && pr.title !== t.project ? pr.title : t.project)}</span>` : ""}<span class="spacer"></span>
         ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在 Focus 里——点击拿掉") : T("Add to Focus", "加进 Focus")}">${star ? "★" : "☆"}</button>` : ""}${close}</div>
       <h2>${esc(t.title)}</h2>
       ${drawerStatus(t, ln)}
@@ -2702,8 +2762,9 @@ function renderToday() {
   by.done = listed().filter((t) => recentDone(t) && taskMatches(t) && !shown.includes(t)).concat(by.done)
     .sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
   const cols = laneCols();
-  return head + filterNote(shown.length, picked.length) +
-    `<div class="board c${cols.length}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l })).join("")}</div>`;
+  const dim = focusDim(picked);
+  return head + focusProjBar(picked) + filterNote(shown.length, picked.length) +
+    `<div class="board c${cols.length}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim })).join("")}</div>`;
 }
 
 // What `hq status` found off about the task — the card behind its session, idle while the card says
@@ -3394,7 +3455,7 @@ function renderSessionList(items, plain) {
     const key = name || "(none)";
     const shut = ui.scollapsed.has(key);
     html += `<div class="group-title proj" data-action="scollapse" data-key="${esc(key)}" title="${T(`Click to ${shut ? "expand" : "collapse"}`, `点击${shut ? "展开" : "收起"}`)}">
-      <span class="caret ${shut ? "" : "open"}"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></span>${esc(name || T("No project", "无项目"))}
+      <span class="caret ${shut ? "" : "open"}"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></span>${projIcon(name, "", false)}${esc(name || T("No project", "无项目"))}
       <span class="meta">${group.length}</span></div>`;
     if (!shut) html += group.map(card).join("");
   }
@@ -5995,7 +6056,10 @@ document.addEventListener("click", async (ev) => {
       return act("stop", { session: d.session }, T("Stopped", "已停止"));
     case "proj-auto": return act("project", { action: "auto" }, T("Tasks assigned by directory", "已按目录归属任务"));
     // The Projects & duties page and the ＋ New window (projects.js).
-    default: if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
+    default:
+      if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
+      // Project icons: the Focus filter and the icon window (icons.js).
+      if (d.action.startsWith("pi-") && typeof iconAction === "function") return iconAction(d, el, ev);
   }
 });
 

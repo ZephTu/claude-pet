@@ -195,7 +195,8 @@ def atomic_write(path, text):
         except FileExistsError:
             continue
     # newline="\n": LF on Windows too, as every reader (the pet, the board, a Mac) expects.
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+    # Bytes (a project's icon picture) are written as they are.
+    with (os.fdopen(fd, "wb") if isinstance(text, bytes) else os.fdopen(fd, "w", encoding="utf-8", newline="\n")) as f:
         f.write(text)
     if os.name != "nt":
         os.replace(tmp, path)

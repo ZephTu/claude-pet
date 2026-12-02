@@ -229,7 +229,24 @@ grep -q "^project: projx" "$T"/root/tasks/$P-*/TASK.md && ok "new task gets its 
 (cd "$T/proj-x" && CLAUDE_CODE_SESSION_ID=sess-px "$HQ" bind "$Q" >/dev/null)
 grep -q "^project: projx" "$T"/root/tasks/$Q-*/TASK.md && ok "binding a session in a project dir assigns the project"
 "$HQ" unbind --session sess-px >/dev/null
+# A project's icon: a short text in PROJECT.md, or a picture beside it; one replaces the other.
+picon() { "$HQ" board --json | python3 -c 'import json,sys; print(json.dumps([p for p in json.load(sys.stdin)["projects"] if p["name"]==sys.argv[1]][0]["icon"]))' "$1"; }
+[ "$(picon projx)" = "null" ] && ok "a project has no icon until one is set (the board draws one)" || fail "default icon: $(picon projx)"
+"$HQ" project icon projx 🐉 >/dev/null && grep -q "^icon: 🐉" "$T/root/projects/projx/PROJECT.md" \
+  && picon projx | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"text":"🐉"}' && ok "project icon: an emoji goes in PROJECT.md" || fail "icon text: $(picon projx)"
+python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))' "$T/pic.png"
+"$HQ" project icon projx "$T/pic.png" >/dev/null && [ -f "$T/root/projects/projx/icon.png" ] && ! grep -q "^icon:" "$T/root/projects/projx/PROJECT.md" \
+  && picon projx | python3 -c 'import json,sys; i=json.load(sys.stdin); assert i["image"].startswith("data:image/png;base64,iVBOR") and i["v"], i' \
+  && ok "project icon: a picture is kept beside PROJECT.md and replaces the emoji" || fail "icon picture: $(picon projx | cut -c1-200)"
+echo "not a picture" > "$T/pic.txt"
+{ "$HQ" project icon projx "$T/pic.txt" 2>&1 || true; } | grep -q "PNG, JPEG or WebP" && [ -f "$T/root/projects/projx/icon.png" ] \
+  && ok "project icon: a file that is no picture is refused, the old icon kept" || fail "icon bad file"
+{ "$HQ" project icon projx "two words" 2>&1 || true; } | grep -q "no spaces" && ok "project icon: a text with spaces is refused" || fail "icon long text"
+"$HQ" project icon projx | grep -q "icon.png$" && ok "project icon NAME says what it has" || fail "icon show: $("$HQ" project icon projx)"
 "$HQ" project rename projx projy >/dev/null && grep -q "^project: projy" "$T"/root/tasks/$P-*/TASK.md && ok "project rename rewrites cards"
+[ -f "$T/root/projects/projy/icon.png" ] && ok "a renamed project keeps its icon" || fail "icon after rename"
+"$HQ" project icon projy none >/dev/null && [ ! -f "$T/root/projects/projy/icon.png" ] && [ "$(picon projy)" = "null" ] \
+  && ok "project icon NAME none: back to the drawn one" || fail "icon none: $(picon projy | cut -c1-100)"
 rc=0; "$HQ" project remove projy 2>/dev/null || rc=$?; [ "$rc" = 3 ] && ok "removing a used project needs --to"
 "$HQ" project remove projy --to '' >/dev/null && grep -q "^project: *$" "$T"/root/tasks/$P-*/TASK.md && ok "remove --to '' leaves tasks without a project"
 "$HQ" project add projz --path "$T/proj-x" >/dev/null && "$HQ" project auto | grep -q "assigned 2" && ok "project auto assigns by workdir"
