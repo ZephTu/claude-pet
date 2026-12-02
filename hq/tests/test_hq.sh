@@ -283,7 +283,7 @@ echo "not a picture" > "$T/pic.txt"
 { "$HQ" project icon projx "file:$T/nothing.png" 2>&1 || true; } | grep -q "no file" && grep -q "^icon: pic.png" "$T/root/projects/projx/PROJECT.md" \
   && ok "project icon file:…: a missing file is refused, the old icon kept" || fail "icon file: prefix"
 # Written into PROJECT.md by hand (or a session): the board gets only a text hq itself would take.
-sed -i 's/^icon: .*/icon: <img src=x onerror=alert(1)>/' "$T/root/projects/projx/PROJECT.md"
+sed -i.bak 's/^icon: .*/icon: <img src=x onerror=alert(1)>/' "$T/root/projects/projx/PROJECT.md" && rm -f "$T/root/projects/projx/PROJECT.md.bak"
 [ "$(picon projx)" = "null" ] && ok "an icon text in PROJECT.md that hq wouldn't take is not shown" || fail "icon read check: $(picon projx)"
 "$HQ" project list --json | python3 -c 'import json,sys; assert all(p["icon"] is None for p in json.load(sys.stdin))' && ok "only the board's read carries icons" || fail "icon in project list"
 cp "$T/root/hq.json" "$T/hq.before"
