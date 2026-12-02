@@ -1022,7 +1022,13 @@ function textSelected() {
   const sel = window.getSelection();
   return Boolean(sel && !sel.isCollapsed && String(sel).trim());
 }
-const holdTimed = () => ui.pointerDown || ui.overApprove
+// The button and the Approve box hold it only for a while too: a press whose mouseup never came
+// (the window lost the mouse mid-click) or a pointer left resting on an Approve box would
+// otherwise hold every timed redraw until the next click — a turn that ended while you were away
+// (answering from a phone, say) would not show.
+const PRESS_HOLD_MS = 15000, APPROVE_HOLD_MS = 10000;
+const holdTimed = () => (ui.pointerDown && Date.now() - (ui.pressAt || 0) < PRESS_HOLD_MS)
+  || (ui.overApprove && Date.now() - (ui.movedAt || 0) < APPROVE_HOLD_MS)
   || (textSelected() && Date.now() - (ui.selectSince || Date.now()) < SELECT_HOLD_MS);
 // The redraw held back, once nothing holds it any more.
 function flushPending() {
@@ -6725,17 +6731,34 @@ refresh();
 Promise.resolve(pairingClaim).finally(openStream);
 setInterval(() => {
   if (document.visibilityState !== "visible" || document.hidden || ui.reading) return;
+  flushPending();   // a redraw held by a hold that has since run out (holdTimed)
   if (ui.pushOn && !(ui.modal && ui.modal.type === "peek") && Date.now() - (ui.readAt || 0) < PUSHED_POLL_MS) return;
   refresh("timer");
 }, 4000);
 // Not on a dropdown: its menu takes the mouseup, so the button would never read as released.
-document.addEventListener("mousedown", (ev) => { if (ev.target.tagName !== "SELECT") ui.pointerDown = true; }, true);
+document.addEventListener("mousedown", (ev) => {
+  if (ev.target.tagName !== "SELECT") { ui.pointerDown = true; ui.pressAt = Date.now(); }
+}, true);
+// A move with no button down: the press is over, whether or not its mouseup reached the page.
+document.addEventListener("mousemove", (ev) => {
+  ui.movedAt = Date.now();
+  if (ui.pointerDown && ev.buttons === 0) { ui.pointerDown = false; flushPending(); }
+}, true);
 document.addEventListener("mouseover", (ev) => {
   const over = Boolean(ev.target.closest && ev.target.closest(".approve"));
   if (over === Boolean(ui.overApprove)) return;
   ui.overApprove = over;
   if (!over) flushPending();
 }, true);
+// The pointer gone from the page, or the window from the front: nothing is aimed at or pressed.
+const letGo = () => {
+  if (!ui.pointerDown && !ui.overApprove) return;
+  ui.pointerDown = false;
+  ui.overApprove = false;
+  flushPending();
+};
+document.documentElement.addEventListener("mouseleave", letGo);
+addEventListener("blur", letGo);
 // Which steady() lists the pointer is over (their data-okey, inner to outer). Leaving one whose
 // reorder was held back redraws.
 function setHover(keys) {
