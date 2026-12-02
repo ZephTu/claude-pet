@@ -65,6 +65,17 @@ def message_role(o):
     return t if t in ("user", "assistant") else None
 
 
+# A long paste — a board message typed in as one, often — is kept in the transcript between
+# <pasted_content id="N"> … </pasted_content id="N"> (Claude Code's "[Pasted text #N]"). What was
+# pasted is what the user said: the markers go, the text stays. Only a pair with the same id: the
+# tag written in a message (asking about it, say) is the user's words.
+PASTE_MARK = re.compile(r'[ \t]*\n?<pasted_content id="([^"\n]+)">\n?(.*?)\n?</pasted_content id="\1">[ \t]*\n?', re.S)
+
+
+def unwrap_pastes(t):
+    return PASTE_MARK.sub(lambda m: "\n" + m.group(2) + "\n", t) if "pasted_content" in t else t
+
+
 def message_text(o):
     """Visible text of a transcript entry: the user's typed prompt or Claude's prose."""
     if o.get("isSidechain") or o.get("isMeta") or o.get("isCompactSummary"):
@@ -85,7 +96,7 @@ def message_text(o):
         if t.startswith("<") and ("command-" in t[:40] or "local-command" in t[:40]
                                   or "system-reminder" in t[:40] or "task-notification" in t[:40]):
             return None
-        return t.strip() or None
+        return unwrap_pastes(t).strip() or None
     if o.get("type") == "assistant" and isinstance(c, list):
         t = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
         return t.strip() or None
@@ -534,7 +545,7 @@ def queued_messages(entries):
     def text(c):
         if isinstance(c, list):
             c = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
-        return c.strip() if isinstance(c, str) else ""
+        return unwrap_pastes(c).strip() if isinstance(c, str) else ""
     q = []   # [text, ts, a turn has ended since]
     for o in entries:
         kind = o.get("type")

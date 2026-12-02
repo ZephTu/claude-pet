@@ -153,6 +153,7 @@ on the Mac:
   - These work in Windows Terminal, console windows and Orca.
   - A background session gets your message between turns; the board continues it.
   - The text arrives as a paste, so a `/` or `@` in it opens no menu.
+  - A message of several lines keeps them (runs of blank lines become one).
   - The tab doesn't have to be in front.
 - `/task`, `/board` and `/hq-onboard` in any session.
 

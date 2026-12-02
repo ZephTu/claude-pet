@@ -5,7 +5,8 @@ import os
 import time
 
 from .core import (
-    card_lock, die, local_time, now_iso, OPEN_STATUSES, RESOLUTIONS, STATUSES, strip_hq_blocks, update_lines,
+    card_lock, die, local_time, now_iso, OPEN_STATUSES, RESOLUTIONS, snoozed, STATUSES, strip_hq_blocks,
+    update_lines,
 )
 from .sessions import load_state, session_alive, update_session
 from .cards import _set_fields, append_log, find_card, parse_card
@@ -242,6 +243,38 @@ CLOSED_STATUSES = ("done", "abandoned")
 
 def open_ask_count(card):
     return sum(1 for a in read_asks(os.path.dirname(card)) if a.get("state") == "open")
+
+
+# A task closed outright (the board's Done / Abandoned, `hq set`, an hq-update not held by
+# hold_close) with questions still open: nobody will act on an answer, yet they kept the pet's
+# badge and the board's Asks lit until each was answered by hand. They are closed with it, as a No
+# marked `via: task-closed` — never delivered to a session (only board answers are) — and reopened
+# if the task is. Called by cards._set_fields on the status change, under the card's lock.
+WITHDRAWN_VIA = "task-closed"
+
+
+def withdraw_asks(card, status):
+    d = os.path.dirname(card)
+    ids = [a["id"] for a in read_asks(d) if a.get("state") == "open"]
+    for aid in ids:
+        append_event(d, {"type": "resolve", "id": aid, "resolution": "drop",
+                         "note": f"withdrawn: the task was closed ({status})", "via": WITHDRAWN_VIA})
+    if ids:
+        append_log(card, f"withdrew open ask{'s' if len(ids) > 1 else ''} {', '.join(ids)}: task {status}", touch=False)
+
+
+def restore_asks(card):
+    d = os.path.dirname(card)
+    back = [a for a in read_asks(d) if a.get("via") == WITHDRAWN_VIA and a.get("state") == "drop"]
+    for a in back:
+        append_event(d, {"type": "reopen", "id": a["id"], "via": WITHDRAWN_VIA})
+        # A reopen clears a "Later": one put off past now stays put off (as `hq continue` keeps it).
+        if snoozed(a):
+            append_event(d, {"type": "snooze", "id": a["id"], "until": a["snoozed_until"], "via": WITHDRAWN_VIA,
+                             **({"note": a["later_note"]} if a.get("later_note") else {})})
+    ids = [a["id"] for a in back]
+    if ids:
+        append_log(card, f"reopened ask{'s' if len(ids) > 1 else ''} {', '.join(ids)} withdrawn when the task closed", touch=False)
 
 
 def hold_close(card, block):

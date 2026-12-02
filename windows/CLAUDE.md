@@ -254,7 +254,9 @@ The repo-root `CLAUDE.md` still applies; this file adds what is specific to Wind
   CLI, as on the Mac. `wt` / `console`: `WindowsJump.type` attaches to the session's console and
   writes key events into `CONIN$` (not the std handle: pet-emit's stdin is the board's pipe) -
   the text as a bracketed paste (`ESC[200~ … ESC[201~` typed as characters: Claude Code takes it
-  as text, no `@` / `/` menu; a long one shows as a paste, as on the Mac), then Enter on its own
+  as text, no `@` / `/` menu; a long one shows as a paste, as on the Mac; its lines kept as CR,
+  `BoardSend.pasteable` — checked with real Claude Code: one turn, lines intact, and the
+  transcript wraps it in `<pasted_content>`, which hq's peek strips), then Enter on its own
   after BoardSend.returnDelay; text in but no Enter is `unsure`. While attached, pet-emit ignores
   the console's Ctrl+C events. Orca's CLI is given 10 s (then `unsure`). Stop is Ctrl+C as a key,
   twice, up to two rounds (no SIGTERM here). The page's

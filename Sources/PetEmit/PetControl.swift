@@ -131,9 +131,9 @@ enum PetControl {
             return (r.err + r.out).contains("retry-request") ? unsure(msg) : (nil, msg)
         case "wt", "console":
             guard let pid else { return (nil, L("that session is not running any more — Resume it first", "这个 session 已经不在运行了 — 先 Resume 它")) }
-            // One line with no control characters (BoardSend.typeable); a tab too, which typed
-            // as a key would ask Claude Code to complete.
-            let typed = BoardSend.typeable(text).replacingOccurrences(of: "\t", with: " ")
+            // Its lines kept, with no other control characters (BoardSend.pasteable): inside the
+            // paste a line break is text, not the Return that submits.
+            let typed = BoardSend.pasteable(text)
             guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return (nil, L("empty message", "消息是空的")) }
             let before = lastPromptAt(session)
             // The text as one bracketed paste (as the Mac types it): however it is split into reads,
