@@ -1,7 +1,7 @@
 """The text a bound session is given: the task protocol, its open asks and todos."""
 import os
 
-from .core import HQ_BIN, snoozed
+from .core import HQ_BIN, read_text, snoozed
 from .sessions import PET_SESSIONS, session_alive
 from .projects import INTAKE_MANUAL_DONE, load_project
 from .asks import read_asks
@@ -209,7 +209,7 @@ START_CONTEXT_CHARS = 9500     # Claude Code keeps hook context up to 10,000 cha
 def card_text(meta):
     """The card's text for a session's start, or "" when it is too long to show."""
     try:
-        text = open(meta["path"], encoding="utf-8").read().strip()
+        text = read_text(meta["path"]).strip()
     except OSError:
         return ""
     if not text or len(text) > CARD_SHOWN_CHARS:
