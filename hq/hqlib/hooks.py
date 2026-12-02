@@ -209,31 +209,32 @@ def _hook_main():
         # Every source — startup, resume, clear, compact — gets the open @claude todos: after a
         # compaction or /clear the session no longer remembers them.
         brief, prefs = project_brief_text(meta), prefs_text(meta)
-        seen = [ask_key(a) for a in read_asks(meta["dir"]) if a["state"] == "open"]
+        seen = []
+        asks = open_asks_text(meta, sid=sid, state=state, shown=seen)
 
         def note_start(e):
             e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen)
             for k in ("grants", "grants_task"):     # what retired standing grants kept
                 e.pop(k, None)
         update_session(sid, note_start)
-        emit(event, start_context(meta, "", [brief, prefs, history_text(meta)],
-                                  [open_asks_text(meta, sid=sid, state=state)], payload.get("source") or ""))
+        emit(event, start_context(meta, "", [brief, prefs, history_text(meta)], [asks], payload.get("source") or ""))
 
     elif event == "UserPromptSubmit":
         turn_start = time.time()
         lines = []
         brief, prefs = project_brief_text(meta), prefs_text(meta)
         announced = s.get("announced", True)
+        start = None
         if not announced:
-            # Once, in place of the SessionStart this session had before it was bound.
+            # Once, in place of the SessionStart this session had before it was bound — built once
+            # the rest of this prompt's context is known, which it must leave room for.
             moved = s.get("continued_from")
-            lines.append(start_context(meta, (f"The task this session was on, {moved}, was continued in {meta['id']}: this session is now "
+            start = ((f"The task this session was on, {moved}, was continued in {meta['id']}: this session is now "
                           f"bound to {meta['id']}. Its card carries {moved}'s open todos, state and key links"
                           + (lambda m: f"; its open asks moved too ({m})." if m else ".")(", ".join(
                               f"{a['moved_from']} is now {a['id']}" for a in read_asks(meta["dir"])
                               if a.get("moved_from") and a["state"] == "open"))
-                          if moved else "The user bound this session to an HQ task from the board.") + "\n",
-                                       [brief, prefs, history_text(meta)], []))
+                          if moved else "The user bound this session to an HQ task from the board.") + "\n")
         else:
             if brief_hash(brief) != (s.get("brief") or "") and (brief or s.get("brief")):
                 # The project's brief changed, or the task moved to another project (or none): once.
@@ -267,8 +268,12 @@ def _hook_main():
         # Open asks: only those this session hasn't been told of. Every prompt used to repeat them
         # all, each copy staying in the conversation; a session not yet told any (just bound, or
         # from before asks_seen) gets them all.
-        t = open_asks_text(meta, sid=sid, state=state, seen=s.get("asks_seen") if announced else None)
-        seen = [ask_key(a) for a in read_asks(meta["dir"]) if a["state"] == "open"]
+        was = s.get("asks_seen") if announced else None
+        shown = []
+        t = open_asks_text(meta, sid=sid, state=state, seen=was, shown=shown)
+        # Still open and seen before, or listed now. (A second read, only to forget closed ones.)
+        now_open = {ask_key(a) for a in read_asks(meta["dir"]) if a["state"] == "open"}
+        seen = sorted({k for k in (was or []) if k in now_open} | set(shown))
 
         def note_turn(entry):
             entry.update(turn_start=turn_start, announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs),
@@ -279,7 +284,10 @@ def _hook_main():
             entry.pop("finished", None)   # talked to again after finishing its task: not to be stopped
             entry["delivered"] = sorted(set(entry.get("delivered", [])) | told)
         update_session(sid, note_turn)
-        if t:
+        if start is not None:
+            lines.insert(0, start_context(meta, start, [brief, prefs, history_text(meta)], [t],
+                                          reserve=sum(len(x) + 1 for x in lines)))
+        elif t:
             lines.append(t)
         emit(event, "\n".join(lines))
 
@@ -332,9 +340,9 @@ def _hook_main():
                         held_now = held
                         hold = {"task": meta["id"], "status": held, "at": now_iso(), "seq": time.time_ns()}
                         update_session(sid, lambda e: e.update(held=hold))
-                    elif not bad and change.get("status"):
+                    elif change.get("status"):
                         update_session(sid, lambda e: e.pop("held", None))   # said outright: nothing held
-                    if not bad and change.get("from") in OPEN_STATUSES and after in CLOSED_STATUSES:
+                    if change.get("status") and change.get("from") in OPEN_STATUSES and after in CLOSED_STATUSES:
                         finished(after)
                 continue
             for item in (block_items if b["kind"] == "hq-asks" else resolved_items)(b["body"]):
@@ -450,8 +458,9 @@ def _hook_main():
             later["resolved_problems"] = unresolved
         if stale:
             later["stale_card"] = True
-        if later:
-            update_session(sid, lambda e: e.update(later))
+        if later or not stale:
+            # Not stale now: a reminder an earlier Stop of this turn stored is out of date.
+            update_session(sid, lambda e: (e.update(later), None if stale else e.pop("stale_card", None)))
         out = {}
         line = safe_echo(meta, stale=stale, sent_back=urgent, **echo)
         if line:

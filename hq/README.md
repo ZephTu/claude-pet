@@ -356,9 +356,10 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
 
    An `hq-resolved` block is one answer a line (an indented line without an ask id continues the
    note above). A line that can't be read, names no ask, or writes `later until` with no date is
-   not dropped: the Stop hook sends those lines back to the session (the rest are recorded). So is
-   a reply whose only `hq-update` block has text after it — taken for an example, it would
-   otherwise be skipped without a word.
+   not dropped: the session is told those lines at its next prompt (the rest are recorded) —
+   not sent back, which would cost a turn over the whole conversation. A reply whose only
+   `hq-update` block has text after it is sent back — taken for an example, it would otherwise
+   be skipped without a word.
 
    Only the board changes an answer in place (`--via board`): a second answer from a session
    would replace the user's own words. A session sent a board answer often writes it down again,
@@ -366,8 +367,9 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    turn is not sent back — when it has the same resolution, puts it off (`later`), or the answer is
    one the user typed on the board (recorded as `do`: the session's line is its reading of those
    words, `drop: not removing it` for "don't remove it"). A different answer to a quick Yes / No
-   or to one a session recorded goes back (the answer stands; the user can change it on the
-   board), and so does one on an ask withdrawn when its task was closed (it would be lost). `hq ask resolve` on an answered ask fails and says to `hq ask reopen` it first (as the
+   or to one a session recorded is told back at the next prompt (the answer stands; the user can
+   change it on the board), and so is one on an ask withdrawn when its task was closed (it would
+   be lost). `hq ask resolve` on an answered ask fails and says to `hq ask reopen` it first (as the
    board's Undo does). An ask continued to another card, once or several times, is answered (and
    checked) where it is now.
 

@@ -116,11 +116,15 @@ def ask_key(a):
     return a["id"] + ("~" if snoozed(a) else "")
 
 
-def open_asks_text(meta, limit=10, sid=None, state=None, seen=None):
+def open_asks_text(meta, limit=10, sid=None, state=None, seen=None, shown=None):
     """The open asks, for the session to know what waits on the user. `seen` (keys from ask_key):
-    only the ones not in it — a prompt repeats none the session already has; "" when none is new."""
+    only the ones not in it — a prompt repeats none the session already has; "" when none is new.
+    `shown`, a list, gets the keys of the asks listed — only those, from this one read of the
+    ledger, count as told: one asked a moment later, or past the limit, is told next time."""
     every = [a for a in read_asks(meta["dir"]) if a["state"] == "open"]
     asks = every if seen is None else [a for a in every if ask_key(a) not in set(seen)]
+    if shown is not None:
+        shown += [ask_key(a) for a in asks[:limit]]
     if not asks:
         return ""
     lines = ([f"Open asks on {meta['id']} still waiting for the user ({len(asks)}):"] if seen is None else
@@ -213,11 +217,12 @@ def card_text(meta):
     return f"The task card ({meta['path']}) as it stands now:\n<task-card>\n{text}\n</task-card>"
 
 
-def start_context(meta, lead, middle, tail, source=""):
+def start_context(meta, lead, middle, tail, source="", reserve=0):
     """What a session starting on the task is told: `lead` (text before the protocol, or ""), the
     protocol with the card itself, `middle` (brief, preferences, history), the todos, `tail` (open
-    asks). The card saves the session its first Read — one more round trip — but only when all of it
-    fits in what Claude Code shows inline; else the protocol says to Read the card, as before."""
+    asks). The card saves the session its first Read — one more round trip — but only when all of it,
+    and `reserve` characters more that come with it, fits in what Claude Code shows inline; else the
+    protocol says to Read the card, as before."""
     def build(shown):
         parts = [lead + protocol(meta, card_shown=shown) if lead else protocol(meta, card_shown=shown)]
         parts += [card_text(meta)] if shown else []
@@ -226,6 +231,6 @@ def start_context(meta, lead, middle, tail, source=""):
         return "\n\n".join(p for p in parts if p)
     if card_text(meta):
         text = build(True)
-        if len(text) <= START_CONTEXT_CHARS:
+        if len(text) + reserve <= START_CONTEXT_CHARS:
             return text
     return build(False)
