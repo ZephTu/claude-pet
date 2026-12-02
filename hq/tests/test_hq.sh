@@ -15,7 +15,20 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
   python3() { USERPROFILE="$HOME" "$WINPY" -X utf8 "$@"; } ;;
 esac
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# The fake servers below (python3 server.py DIR &) write their own pid to DIR/pid, and are stopped by
+# it: on Windows `kill $!` reaches only the Git Bash subshell around python.exe, which goes on serving
+# — and holds this script's output open, so whatever reads it (a pipe, a CI step) never sees it end.
+SERVERS=""
+stop_server() {   # DIR [the subshell's pid, $!]
+  local pid; pid="$(cat "$1/pid" 2>/dev/null || true)"
+  if [ -n "$pid" ]; then
+    if [ "$WINDOWS" = 1 ]; then taskkill //F //PID "$pid" >/dev/null 2>&1 || true; else kill "$pid" 2>/dev/null || true; fi
+  fi
+  if [ -n "${2:-}" ]; then kill "$2" 2>/dev/null || true; wait "$2" 2>/dev/null || true; fi
+  rm -f "$1/pid"
+}
+stop_servers() { local d; for d in $SERVERS; do stop_server "$d"; done; }
+T="$(mktemp -d)"; trap 'stop_servers; rm -rf "$T"' EXIT
 [ "$WINDOWS" = 1 ] && T="$(cygpath -m "$T")"
 export HOME="$T/home"; mkdir -p "$HOME/.claude"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}' > "$HOME/.claude/settings.json"
@@ -2084,6 +2097,7 @@ class H(http.server.BaseHTTPRequestHandler):
         b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(D, "pid"), "w").write(str(os.getpid()))   # stop_server
 open(os.path.join(D, "port"), "w").write(str(s.server_port))
 s.serve_forever()
 PY
@@ -2108,7 +2122,7 @@ zmsg 95 dm 50 "QA-Kevin" "MIT#1 passed"
 zmsg 96 dm 66 "Notification Bot" "you were added to a channel"
 zmsg 101 dm 1 "Me" "great, thanks"
 zmsg 102 stream 9 "Bob Li" "@**Me** please review the release notes" m
-python3 "$ZS/server.py" "$ZS" & ZPID=$!; trap 'kill "$ZPID" 2>/dev/null || true; rm -rf "$T"' EXIT
+python3 "$ZS/server.py" "$ZS" & ZPID=$!; SERVERS="$SERVERS $ZS"
 for _ in $(seq 50); do [ -s "$ZS/port" ] && break; sleep 0.1; done
 printf '[api]\nemail=me@example.com\nkey=secret\nsite=http://127.0.0.1:%s\n' "$(cat "$ZS/port")" > "$HOME/.zuliprc"
 "$HQ" feed zulip --dry-run >"$T/out"
@@ -2175,7 +2189,7 @@ printf 'email=me@example.com\nkey=SUPERSECRET\n' > "$HOME/.zuliprc"
 ! grep -q SUPERSECRET "$T/out" && grep -q "can't read .*zuliprc (line 1): it should be an \[api\] section" "$T/out" && tail -1 "$T/out" | grep -q "^zulip failed: can't read" && ok "feed: an unreadable zuliprc fails feed all, and no error quotes the key" || fail "zuliprc error: $(cat "$T/out")"
 printf '[api]\nemail=me@example.com\nkey=wrong\nsite=http://127.0.0.1:%s\n' "$(cat "$ZS/port")" > "$HOME/.zuliprc"
 { "$HQ" feed zulip 2>&1 || true; } | grep -q "HTTP 401 bad key" && ok "feed: a Zulip error is reported" || fail "feed error"
-kill "$ZPID" 2>/dev/null; wait "$ZPID" 2>/dev/null || true; rm -f "$HOME/.zuliprc"
+stop_server "$ZS" "$ZPID"; rm -f "$HOME/.zuliprc"
 
 # hq feed jira: issues you are assignee, reporter or watcher of, from a fake Jira; one item per issue
 # with what changed since the last scan, from someone else.
@@ -2211,6 +2225,7 @@ class H(http.server.BaseHTTPRequestHandler):
         b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(D, "pid"), "w").write(str(os.getpid()))   # stop_server
 open(os.path.join(D, "port"), "w").write(str(s.server_port))
 s.serve_forever()
 PY
@@ -2247,7 +2262,7 @@ jira QA-1 comment u-7 "Alice Wu" "[~accountid:me-1] can you take this one?"
 jira QA-2 old u-8 "Bob Li" "long ago"
 jira QA-2 status u-8 "Bob Li" "In Progress"
 jira QA-3 comment me-1 "Me" "my own note"
-python3 "$JS/server.py" "$JS" & JPID=$!; trap 'kill "$JPID" "$ZPID" 2>/dev/null || true; rm -rf "$T"' EXIT
+python3 "$JS/server.py" "$JS" & JPID=$!; SERVERS="$SERVERS $JS"
 for _ in $(seq 50); do [ -s "$JS/port" ] && break; sleep 0.1; done
 export HQ_JIRA_EMAIL=me@example.com HQ_JIRA_TOKEN=tok
 "$HQ" feed jira --site "http://127.0.0.1:$(cat "$JS/port")" --dry-run | grep -q "jira: 2 issues (dry run" && [ ! -e "$T/root/secretary/feed/jira" ] && ok "feed jira --dry-run: reads, saves nothing" || fail "jira dry run"
@@ -2286,7 +2301,7 @@ export HQ_JIRA_TOKEN=wrong
 { "$HQ" feed jira 2>&1 || true; } | grep -q "HTTP 401 Client must be authenticated" && ok "feed: a Jira error is reported" || fail "jira error"
 ! "$HQ" feed all >"$T/out" 2>&1 && tail -1 "$T/out" | grep -q "jira failed: Jira myself: HTTP 401" && ok "feed all: a failed source fails the run, named on the last line" || fail "feed all failure"
 unset HQ_JIRA_EMAIL HQ_JIRA_TOKEN
-kill "$JPID" 2>/dev/null; wait "$JPID" 2>/dev/null || true
+stop_server "$JS" "$JPID"
 
 # hq jumps: the pet's jump log, last N days, by state x source.
 mkdir -p "$HOME/.claude/pet"
@@ -2646,11 +2661,12 @@ class H(http.server.BaseHTTPRequestHandler):
         b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(D, "pid"), "w").write(str(os.getpid()))   # stop_server
 open(os.path.join(D, "port"), "w").write(str(s.server_port))
 s.serve_forever()
 PY
 echo '{"QA-9": "Done", "QA-10": "In Progress", "/job/release_test/12": "SUCCESS", "/job/release_test/13": "FAILURE", "/job/release_test/14": "RUNNING", "/job/release_test/21": "SUCCESS", "/job/release_test/7": "SUCCESS"}' > "$AC/states.json"
-python3 "$AC/server.py" "$AC" & APID=$!; trap 'kill "$APID" "$JPID" "$ZPID" 2>/dev/null || true; rm -rf "$T"' EXIT
+python3 "$AC/server.py" "$AC" & APID=$!; SERVERS="$SERVERS $AC"
 for _ in $(seq 50); do [ -s "$AC/port" ] && break; sleep 0.1; done
 AS="http://127.0.0.1:$(cat "$AC/port")"
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2724,7 +2740,7 @@ tail -1 "$AC/out" | grep -q "pr: gh can't reach GitHub" && ok "autoclose: gh log
 "$HQ" site jenkins jenkins.example.com | grep -q "^jenkins: https://jenkins.example.com$" && grep -q '"jenkins": "https://jenkins.example.com"' "$HOME/.claude/hq/config.json" \
   && "$HQ" site jenkins - | grep -q "^jenkins: -$" && grep -q '"root"' "$HOME/.claude/hq/config.json" && ok "hq site keeps a site in this machine's config.json (root kept), and forgets it" || fail "hq site"
 "$HQ" set "$A1" status=done >/dev/null
-kill "$APID" 2>/dev/null; wait "$APID" 2>/dev/null || true
+stop_server "$AC" "$APID"
 
 # ---- intake: a duty's Auto intake makes tasks from GitHub review requests
 IK="$T/intake"; mkdir -p "$IK/bin" "$T/work-rev"
