@@ -83,9 +83,38 @@ PLIST
 cp "$EMIT_BIN" "$ROOT/pet-emit"
 chmod +x "$ROOT/pet-emit"
 
-codesign --force --deep -s - "$APP" 2>/dev/null
-codesign --force -s - "$ROOT/pet-emit" 2>/dev/null
+# Sign with the fixed local certificate when this Mac has one (scripts/make-signing-cert.sh), so
+# the signature is the same from build to build and macOS keeps the permissions it granted
+# (Files and Folders, Automation, the firewall). Ad-hoc otherwise: it runs just as well, but every
+# install is a new app to macOS and asks again. CLAUDE_PET_SIGN_IDENTITY overrides: "-" forces
+# ad-hoc, anything else names the identity to use.
+SIGN_NAME="ClaudePet Local Signing"
+SIGN_ID="${CLAUDE_PET_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_ID" ]; then
+  # Without -v: a self-signed identity is never "valid" (trusted), only "matching", and needs
+  # not be. The hash, not the name, so a duplicate certificate cannot make codesign refuse.
+  SIGN_ID=$(security find-identity -p codesigning 2>/dev/null \
+    | awk -v n="\"$SIGN_NAME\"" 'index($0, n) { print $2; exit }')
+  SIGN_ID="${SIGN_ID:--}"
+fi
+
+sign() {
+  # --timestamp=none: no network, and a timestamp means nothing for a self-signed certificate.
+  codesign --force --timestamp=none -s "$SIGN_ID" "$@" 2>/dev/null && return 0
+  [ "$SIGN_ID" = "-" ] && return 1
+  # A locked keychain (an ssh session, say) must not fail the build.
+  echo "    (signing with $SIGN_ID failed; signing ad-hoc instead)" >&2
+  codesign --force -s - "$@" 2>/dev/null
+}
+sign --deep "$APP"
+sign "$ROOT/pet-emit"
 
 echo "==> built $APP"
+if [ "$SIGN_ID" = "-" ]; then
+  echo "    ad-hoc signed: macOS asks for its permissions again after each install;"
+  echo "    run scripts/make-signing-cert.sh once to keep them"
+else
+  echo "    signed: $(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+fi
 echo "==> built $ROOT/pet-emit"
 file "$APP/Contents/MacOS/ClaudePet" | sed 's/^/    /'

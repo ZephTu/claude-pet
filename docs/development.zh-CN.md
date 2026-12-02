@@ -8,6 +8,7 @@ swift run ClaudePetTests     # 单元测试（不是 swift test，本机没装 X
 ./hooks/test-pet-emit.sh     # hook 行为测试
 ./hooks/test-settings-patch.sh  # settings.json 往返测试，见下
 ./scripts/build-app.sh       # 只打包 ClaudePet.app，不安装
+./scripts/make-signing-cert.sh  # 每台 Mac 一次：固定签名，重装后权限不丢
 ```
 
 `PET_DUMP=/tmp/hooks.jsonl claude` 会让 hook 程序把收到的每个 payload 原样追加到这个文件，

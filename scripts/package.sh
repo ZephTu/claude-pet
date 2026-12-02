@@ -10,7 +10,9 @@ NAME="claude-pet-$VERSION"
 OUT="$ROOT/dist/$NAME"
 
 echo "==> building universal binaries"
-./scripts/build-app.sh release universal >/dev/null
+# Ad-hoc even on a Mac with the local signing certificate: that certificate is one person's,
+# self-signed, and means nothing on anyone else's Mac.
+CLAUDE_PET_SIGN_IDENTITY=- ./scripts/build-app.sh release universal >/dev/null
 [ -d ClaudePet.app ] && [ -f pet-emit ] || { echo "build products missing"; exit 1; }
 
 echo "==> assembling $NAME/"
