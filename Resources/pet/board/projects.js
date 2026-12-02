@@ -156,7 +156,7 @@ function projCard(pr, underParent) {
   const movable = !underParent && !projectClosed(pr) && projectNames().includes(pr.name);
   return `<div class="pcard k-${esc(pr.kind)} ${projectClosed(pr) ? "closed" : ""}" data-action="p-open" data-p="${esc(pr.name)}"
     title="${T("Open its page", "打开它的页面")}${movable ? T(" · drag to reorder", " · 拖动调整顺序") : ""}"${movable ? ` draggable="true" data-drag-project="${esc(pr.name)}" data-kind="${esc(pr.kind)}"` : ""}>
-    <div class="pt">${kindIcon(pr)}<span class="nm">${esc(projLabel(pr, pr.name))}</span>${actTag(pr.name)}
+    <div class="pt">${projIcon(pr.name, "", false)}${kindIcon(pr)}<span class="nm">${esc(projLabel(pr, pr.name))}</span>${actTag(pr.name)}
       <span class="st s-${esc(pr.status || "active")}">${PSTATUS_LABEL[pr.status] || esc(pr.status || "")}</span></div>
     ${pr.goal ? `<div class="pg">${esc(pr.goal.replace(/\s+/g, " "))}</div>` : `<div class="pg none">${pr.kind === "duty" ? T("No scope written yet", "还没写职责范围") : T("No goal written yet", "还没写目标")}</div>`}
     ${pr.kind === "goal" ? bigProg(progress(pr)) : ""}
@@ -225,7 +225,7 @@ function taskHits() {
   return head + `<div class="donelist hits">${shown.map((t) => {
     const open = isOpen(t), pr = t.project ? projectByName(t.project) : null;
     return `<div class="dl ${open ? "" : "shut"}" data-action="open-task" data-task="${esc(t.id)}"><span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span><span class="t">${esc(t.title)}</span>
-      ${t.project ? `<span class="pj">${kindIcon(pr)}${esc(projLabel(pr, t.project))}</span>` : ""}
+      ${t.project ? `<span class="pj">${projIcon(t.project, "", false)}${kindIcon(pr)}${esc(projLabel(pr, t.project))}</span>` : ""}
       ${open ? `<span class="ln l-${lane(t)}">${LANE_NAME[lane(t)]}</span>` : `<span class="stag ${esc(t.status)}">${STATUS_SHORT[t.status] || esc(t.status)}</span>`}
       <span class="d">${esc(when(t))}</span></div>`; }).join("")}
     ${hits.length > shown.length ? `<div class="meta hits-more">${T(`${hits.length - shown.length} more — type a little more to narrow it down`, `还有 ${hits.length - shown.length} 个——多输入几个字缩小范围`)}</div>` : ""}</div>`;
@@ -520,7 +520,7 @@ function projDetail(name) {
   const statuses = duty ? ["active", "paused"] : ["active", "paused", "done", "abandoned"];
   const st = pr.stats || {};
   const head = `<div class="pd-head">${crumb(pr)}
-    <h1>${kindIcon(pr)}${esc(projLabel(pr, name))}${pr.title && pr.title !== name ? `<span class="pname">${esc(name)}</span>` : ""}
+    <h1><button class="picon-edit" data-action="pi-open" data-p="${esc(name)}" title="${T("Change its icon", "换图标")}">${projIcon(name, "lg", false)}</button>${kindIcon(pr)}${esc(projLabel(pr, name))}${pr.title && pr.title !== name ? `<span class="pname">${esc(name)}</span>` : ""}
       ${pr.defined && pr.kind ? `<span class="seg pstat">${statuses.map((s) => `<button class="${(pr.status || "active") === s ? "on" : ""}" data-action="p-status" data-p="${esc(name)}" data-s="${s}">${PSTATUS_LABEL[s]}</button>`).join("")}</span>` : ""}</h1>
     <div class="r2">${pr.kind === "goal" ? bigProg(progress(pr)) : pr.kind === "duty"
       ? `<div class="kvs"><span>${T("open", "进行中")} <b>${st.open || 0}</b></span><span>${T("done this week", "本周完成")} <b>${st.done_7d || 0}</b></span>${nextRecur(name) ? `<span>${T("next ↻", "下次来活")} <b>${esc(jwhen(nextRecur(name)))}</b></span>` : ""}</div>` : ""}

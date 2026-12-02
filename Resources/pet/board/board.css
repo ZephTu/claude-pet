@@ -2059,3 +2059,50 @@ a.dv-name:hover { color: var(--blue); text-decoration: underline; }
   #settings.on-top { z-index: 26; }
   .phrase-sugg .chip { font-size: 14px; padding: 5px 10px; }
 }
+
+/* ---- Project icons (T-063): by the id on a task's card, with the project's color down the card's
+   left edge; the Focus page's project filter; the window that sets one (icons.js). --ph is the
+   project's hue (board.js projHue). */
+.picon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px;
+  border-radius: 4px; background: hsl(var(--ph, 220) 48% 46%) center / cover no-repeat; color: #fff;
+  font: 700 9.5px/1 var(--round); letter-spacing: -.02em; overflow: hidden; vertical-align: -3px; margin-right: 5px;
+  user-select: none; white-space: nowrap; }
+.picon.txt { background-color: hsl(var(--ph, 220) 48% 50% / .22); color: var(--text); font-size: 11px; }
+.picon.img { background-color: transparent; }
+.picon.none { background: var(--panel-2); color: var(--faint); }
+.picon.md { width: 22px; height: 22px; border-radius: 6px; font-size: 11.5px; }
+.picon.md.txt { font-size: 14px; }
+.picon.lg { width: 40px; height: 40px; border-radius: 10px; font-size: 17px; }
+.picon.lg.txt { font-size: 24px; }
+.kc-top .picon { margin-right: 0; }
+.kc.has-p { border-left: 3px solid hsl(var(--ph) 48% 52%); padding-left: 8px; }
+.kc.has-p:hover, .kc.has-p.sel { border-left-color: hsl(var(--ph) 48% 52%); }
+.kc.pdim { opacity: .28; }
+.kc.pdim:hover { opacity: .8; }
+.pfbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+#today-focus > .pfbar { flex: none; padding: 0 18px 10px; }
+.kc-top .proj-n { display: none; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* A phone has no hover to name an icon: the name is on the card. */
+@media (max-width: 640px) { #today-focus > .pfbar { padding: 0 12px 10px; } .kc-top .proj-n { display: inline; } }
+.pf { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 3px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel); color: var(--dim); font: 600 12px var(--round); cursor: pointer; }
+.pf.all { padding: 5px 10px; }
+.pf .picon { margin-right: 0; }
+.pf:hover { border-color: var(--dim); color: var(--text); }
+.pf.on { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 16%, var(--panel)); color: var(--text); }
+.pf-hint { margin-left: 4px; }
+.picon-edit { border: 0; background: none; padding: 0; margin-right: 10px; cursor: pointer; border-radius: 10px; vertical-align: middle; line-height: 0; }
+.picon-edit .picon { margin-right: 0; }
+.picon-edit:hover .picon { box-shadow: 0 0 0 2px var(--blue); }
+#modal .panel.picon-win { height: auto; max-width: 560px; }
+.pi-now { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pi-now .picon { margin-right: 0; }
+.pi-crop-wrap { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+.pi-crop { width: 240px; height: 240px; max-width: 100%; border-radius: 22%; background: var(--panel-2); cursor: grab;
+  touch-action: none; box-shadow: 0 0 0 1px var(--line); }
+.pi-crop:active { cursor: grabbing; }
+.pi-crop-side { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 160px; }
+.pi-zoom { width: 100%; }
+.pi-drop { border: 1.5px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center; color: var(--dim); cursor: pointer; }
+.pi-drop:hover { border-color: var(--blue); color: var(--text); }
+.pi-text { width: 9em; }

@@ -76,7 +76,7 @@ def cmd_board(args):
             out.append(d)
         cfg = load_json(root_config_path(), {})
         links = cfg.get("links", []) if isinstance(cfg, dict) else []
-        projects = [dict(project_info(pr), stats=project_stats(pr["name"], metas)) for pr in load_projects()]
+        projects = [dict(project_info(pr, icon=True), stats=project_stats(pr["name"], metas)) for pr in load_projects()]
         print(json.dumps({"root": hq_root(), "focus": focus_state(), "projects": projects,
                           "links": links, "secretary": secretary_task_id(), "inbox": inbox_view(), "tasks": out},
                          ensure_ascii=False, separators=(",", ":")))

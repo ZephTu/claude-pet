@@ -99,9 +99,10 @@ def main():
     p = sub.add_parser("project", help="hq project list | show NAME | brief NAME | add NAME [--kind goal|duty] "
                                          "[--title T] [--due D] [--parent DUTY] [--path DIR] | set NAME key=value... | "
                                          "section NAME goal|out|done_when|templates|intake|brief [TEXT] | check NAME N [done|open] | "
-                                         "paths NAME DIR... | rename OLD NEW | remove NAME [--to OTHER] | auto | order NAME...")
+                                         "paths NAME DIR... | rename OLD NEW | remove NAME [--to OTHER] | auto | order NAME... | "
+                                         "icon NAME [PICTURE | EMOJI | none]")
     p.add_argument("action", choices=["list", "show", "brief", "add", "set", "section", "check", "paths",
-                                      "rename", "remove", "auto", "order"])
+                                      "rename", "remove", "auto", "order", "icon"])
     p.add_argument("names", nargs="*"); p.add_argument("--path", action="append"); p.add_argument("--to")
     p.add_argument("--kind", choices=list(PROJECT_KINDS)); p.add_argument("--title"); p.add_argument("--due")
     p.add_argument("--parent", help="the duty a goal sits under")
