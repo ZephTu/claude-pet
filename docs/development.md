@@ -8,6 +8,7 @@ swift run ClaudePetTests     # unit tests — not `swift test`, see below
 ./hooks/test-pet-emit.sh     # hook behaviour tests
 ./hooks/test-settings-patch.sh  # settings.json round trip — see below
 ./scripts/build-app.sh       # build ClaudePet.app without installing
+./scripts/make-signing-cert.sh  # once per Mac: a fixed signature, so reinstalls keep their permissions
 ```
 
 `PET_DUMP=/tmp/hooks.jsonl claude` makes the hook binary append every payload it receives to

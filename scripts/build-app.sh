@@ -83,9 +83,52 @@ PLIST
 cp "$EMIT_BIN" "$ROOT/pet-emit"
 chmod +x "$ROOT/pet-emit"
 
-codesign --force --deep -s - "$APP" 2>/dev/null
-codesign --force -s - "$ROOT/pet-emit" 2>/dev/null
+# Sign with the fixed local certificate when this Mac has one (scripts/make-signing-cert.sh), so
+# the signature is the same from build to build and macOS keeps the permissions it granted
+# (Files and Folders, Automation, the firewall). Ad-hoc otherwise: it runs just as well, but every
+# install is a new app to macOS and asks again. CLAUDE_PET_SIGN_IDENTITY overrides: "-" forces
+# ad-hoc, anything else names the identity to use.
+SIGN_NAME="ClaudePet Local Signing"
+SIGN_ID="${CLAUDE_PET_SIGN_IDENTITY:-}"
+SIGN_EXPLICIT=1
+if [ -z "$SIGN_ID" ]; then
+  SIGN_EXPLICIT=0
+  # Without -v: a self-signed identity is never "valid" (trusted), only "matching", and needs
+  # not be. The hash, not the name, so a duplicate certificate cannot make codesign refuse.
+  # awk reads to the end: exiting early could SIGPIPE `security` and, under pipefail, end the
+  # build without a word.
+  SIGN_ID=$(security find-identity -p codesigning 2>/dev/null \
+    | awk -v n="\"$SIGN_NAME\"" '!found && index($0, n) { print $2; found = 1 }') || SIGN_ID=""
+  SIGN_ID="${SIGN_ID:--}"
+fi
+
+FELL_BACK=0
+sign() {
+  local err
+  # --timestamp=none: no network, and a timestamp means nothing for a self-signed certificate.
+  err=$(codesign --force --timestamp=none -s "$SIGN_ID" "$@" 2>&1) && return 0
+  if [ "$SIGN_ID" = "-" ] || [ "$SIGN_EXPLICIT" = 1 ]; then
+    echo "codesign -s $SIGN_ID failed: $err" >&2
+    exit 1
+  fi
+  # A locked keychain (an ssh session, say) must not fail the build, but must not pass unnoticed.
+  echo "    signing with \"$SIGN_NAME\" failed: $err" >&2
+  FELL_BACK=1
+  codesign --force -s - "$@" 2>/dev/null
+}
+sign --deep "$APP"
+sign "$ROOT/pet-emit"
 
 echo "==> built $APP"
+if [ "$FELL_BACK" = 1 ]; then
+  echo "    WARNING: ad-hoc signed instead: installing this build makes macOS ask for its"
+  echo "    permissions again, and once more after the next properly signed build."
+  echo "    Unlock the keychain (security unlock-keychain) and build again."
+elif [ "$SIGN_ID" = "-" ]; then
+  echo "    ad-hoc signed: macOS asks for its permissions again after each install;"
+  echo "    run scripts/make-signing-cert.sh once to keep them"
+else
+  echo "    signed: $(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+fi
 echo "==> built $ROOT/pet-emit"
 file "$APP/Contents/MacOS/ClaudePet" | sed 's/^/    /'

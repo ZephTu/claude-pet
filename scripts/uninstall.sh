@@ -80,6 +80,10 @@ else
   echo "==> kept $PET_DIR, which still holds: $(ls -A "$PET_DIR" | tr '\n' ' ')"
   echo "    (rm -rf \"$PET_DIR\" removes it, scheduled jobs included)"
 fi
+# The signing certificate stays: a reinstall reuses it and keeps macOS's permissions.
+if security find-identity -p codesigning 2>/dev/null | grep -q '"ClaudePet Local Signing"'; then
+  echo "==> kept the \"ClaudePet Local Signing\" certificate (scripts/make-signing-cert.sh --remove deletes it)"
+fi
 echo ""
 echo "Done. settings.json backups remain at $CLAUDE_DIR/settings.json.bak-claudepet-*"
 echo "Claude Code sessions already open keep the hooks they started with: restart them, or"

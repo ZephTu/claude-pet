@@ -138,13 +138,15 @@ Windows 上：第 1 步检查 Windows 10 / 11、`claude.exe`、Git Bash 和 pyth
 1. **检查**：macOS 14+（`sw_vers -productVersion`）、Swift 工具链（`swift --version`；没有的话让用户运行 `xcode-select --install`，会弹系统对话框，装好后告诉你）、`python3`、`~/.claude` 存在。缺什么就停下来说清楚。
 2. **克隆** `main` 到用户愿意长期保留的目录（编译用的就是它，比如 `~/claude-pet`），只从这份代码安装——不切分支，不加 `--force`。
 3. **问**任务卡放在哪（建议 `~/claude-hq`）。先不加 `--yes` 运行 `hq/install.sh --root <那个目录>`：不在终端里时，它会列出要做的所有改动（`settings.json` 里的 hook、slash 命令、目录）然后停下。把这份清单给用户看，确认后再继续。用户不想要 HQ 的 hook 就加 `--no-hooks`。
-4. **安装**：先 `./scripts/install.sh` 装桌宠（编译、接上 hook——改 `settings.json` 前会先备份——并启动小猫），再 `hq/install.sh --root <目录> --yes` 装 HQ。
+4. **安装**：先请用户在自己的终端里运行 `./scripts/make-signing-cert.sh`（在 Claude Code 里输入 `! ./scripts/make-signing-cert.sh`）：它会等 macOS 弹窗要登录密码，选“始终允许”；有了它重装后权限不丢。然后 `./scripts/install.sh` 装桌宠（编译、接上 hook——改 `settings.json` 前会先备份——并启动小猫），再 `hq/install.sh --root <目录> --yes` 装 HQ。
 5. **初始化**：读 `~/.claude/commands/hq-onboard.md` 并照着做（`/hq-onboard` 命令刚装上，当前 session 可能还不认识它）。它在创建任何东西之前都会先问用户。
 6. **收尾**时告诉用户：双击小猫打开看板（或右键 → Task Board…）；hook 只对从现在起新开的 session 生效，想被跟踪的 session 要重开；Claude Code 默认只保留约 30 天的对话记录（`cleanupPeriodDays`），更早的工作找不回来。
 
 **桌宠的安装脚本会改 `~/.claude/settings.json`**：追加十一个 hook，你原有的一个字节都不动；改之前先备份，原子写入、写完校验。`settings.json` 是符号链接（比如指向 dotfiles 仓库）时，改的是它指向的文件，旁边的备份是内容的拷贝。HQ 再加三个（除非用 `--no-hooks`），只在绑定了任务的 session 里起作用。hook 只对**新开**的 session 生效。
 
 **`scripts/install.sh` 装的是它所在的那份代码**，所以它会先抓取 `origin/main`（20 秒没响应就放弃，用上次抓到的副本），再检查这份代码是否包含它的全部提交。如果不包含（比如某个修复合并之前就切出来的功能分支），它会列出缺的提交并停下；在交互式终端里运行时会先问你。加 `--force`（或设 `CLAUDE_PET_INSTALL_ANYWAY=1`）才会照装。否则装上去的小猫会悄悄少掉已经合并的修复。
+
+**每台 Mac 在第一次安装前运行一次 `./scripts/make-signing-cert.sh`**，之后重装就不会再弹系统权限窗（“文件与文件夹”、跳转终端用的“自动化”、防火墙的“接受传入网络连接”）。它会在登录钥匙串里建一张自签名的代码签名证书“ClaudePet Local Signing”；macOS 会问一次是否允许 `codesign` 使用它的私钥（输入登录密码，选“始终允许”）。此后 `scripts/build-app.sh` 都用它签名，每次构建签名相同，已经给过的权限就一直有效；换成这种签名后的第一次安装还会再问一次。没有这张证书时用临时签名，照样能用，但每次装上去在 macOS 看来都是一个新 App。再运行一次会检查 `codesign` 还能不能用这把私钥（上次弹窗没选“始终允许”就会再问一次）；`--remove` 删除证书，`scripts/uninstall.sh` 不会删它；`CLAUDE_PET_SIGN_IDENTITY=-` 强制临时签名。
 
 它存什么：每个 session 当前的状态、每结束一轮一条记录（保留 7 天），以及**每段对话的一行**——Claude 最后那条回复的第一行。你的提问一个字都不存，桌宠**不发任何网络请求**。任务看板为了显示最近的消息，会读本机的对话记录，不会发到任何地方。详见 [docs/pet.zh-CN.md](docs/pet.zh-CN.md#它在你机器上放了什么)。
 
