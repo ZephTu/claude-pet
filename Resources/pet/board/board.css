@@ -218,6 +218,19 @@ select.bind.mini { max-width: 92px; padding: 0 2px; font-size: 11.5px; color: va
 .qchip.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
 .qchip.own { color: var(--faint); border-style: dashed; }
 .qchip .qc-d { display: block; font-size: 11px; color: var(--faint); }
+/* The option Claude recommended: what goes when nothing is picked — dashed, as a default. */
+.qchip.def { border-style: dashed; border-color: var(--accent); }
+.qchip .qc-k { color: var(--faint); margin-right: 4px; }
+.qchip .qc-rec { font-size: 10px; color: var(--accent); border: 1px solid currentColor; border-radius: 4px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
+.qchip:disabled { opacity: .5; cursor: default; }
+.ask-opts { margin: -2px 0 7px; }
+.ask-text .qa-multi, .qa-multi { color: var(--faint); font: 400 11.5px var(--round); margin-left: 6px; }
+.askrow .opt-note { color: var(--accent); }
+.lane-h .all-rec { margin-left: auto; flex: none; }
+.live-ask { margin-bottom: 10px; }
+.live-ask .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.live-ask .live-tag { color: var(--accent); }
+.live-ask .approve { margin-top: 0; }
 @media (pointer: coarse) { .qchip { min-height: 34px; } }
 .qa-d { font-size: 11.5px; color: var(--faint); margin-top: 4px; }
 textarea.qa-own { width: 100%; margin-top: 6px; box-sizing: border-box; }
@@ -237,6 +250,7 @@ textarea.qa-own { width: 100%; margin-top: 6px; box-sizing: border-box; }
   background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
 .qopt:hover { border-color: var(--accent); }
 .qopt.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.qopt.def { border-color: var(--accent); border-style: dashed; }
 .qopt .qo-l { font-size: 13px; }
 .qopt .qo-d { font-size: 12px; color: var(--faint); }
 .q-other { margin-top: 8px; width: 100%; box-sizing: border-box; }
@@ -1409,6 +1423,9 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .kc-you .ask-q .t:hover { text-decoration: underline; text-decoration-color: var(--line); }
 .kc-you .ask-q { flex-wrap: wrap; row-gap: 3px; }
 .kc-you .qa { display: flex; gap: 4px; flex-basis: 100%; padding-left: 19px; }
+.kc-you .qa-opts { flex-wrap: wrap; }
+.kc-you .qa-opts .qchip { font-size: 11.5px; padding: 2px 8px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kc-you .qa-opts .qa-go { border-color: var(--accent); color: var(--accent); }
 .kc.compact .kc-you .qa { display: none; }
 .kc.compact .kc-you .ask-q:hover .qa { display: flex; }
 .qa-b { font: inherit; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }

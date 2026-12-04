@@ -264,6 +264,24 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    carries only the ones it hasn't been told of (another session's, or one you put off with
    Later), never the same list again (`asks_seen` on its entry in `sessions.json`).
 
+   A choice lists 2–6 options right under its question — letters in a row from `a)` (`a.` and
+   `a）` work too), the recommended one marked `(recommended)` or `（推荐）`, a meaning after `: `,
+   `：` or ` — `, and `(pick any)` / `（可多选）` at the end of a question that takes several:
+
+   ````markdown
+   ```hq-asks
+   - Which index?
+     a) btree: fast range scans (recommended)
+     b) hash: equality lookups only
+   ```
+   ````
+
+   `hq board --json` gives such an ask an `opts` field (`question`, `multi`, and `options` of
+   `key`, `label`, `desc`, `rec`), and the board shows the options as buttons; with any other
+   text after the options, or with neither mark (a yes/no question may list what it does), the
+   ask has no `opts` and shows as plain text. A separator inside `code` doesn't split a label. The rules ask Claude
+   for 2–4 options with the recommended one first.
+
    What is *not* an ask, as the protocol tells the session: something for you to do or try —
    play-test, try out, look over, verify, review, install, send — is an `@me` todo saying what to
    look at, and the session carries on without waiting (you tell it in chat if something is off);

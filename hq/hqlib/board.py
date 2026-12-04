@@ -3,7 +3,7 @@ import json
 import os
 
 from .core import (
-    atomic_write, HOME_DIR, hq_root, load_json, now_iso, OPEN_STATUSES, snoozed, STATUSES, TODO_RE,
+    ask_options, atomic_write, HOME_DIR, hq_root, load_json, now_iso, OPEN_STATUSES, snoozed, STATUSES, TODO_RE,
 )
 from .cards import (
     age_days, card_paths, find_card, last_active, parse_card, root_config_path, secretary_task_id,
@@ -45,6 +45,12 @@ def stamp_todos(metas):
         atomic_write(path, json.dumps(seen, ensure_ascii=False))
 
 
+def _with_options(a):
+    """An open ask, with its options parsed (`opts`) when it is a choice the board shows as buttons."""
+    o = ask_options(a.get("text", ""))
+    return dict(a, opts=o) if o else a
+
+
 def cmd_board(args):
     metas = [parse_card(p) for p in card_paths()]
     for m in metas:
@@ -58,7 +64,7 @@ def cmd_board(args):
             # The reply that raised an ask is shown while it is open; once answered it is only
             # history (`hq asks <task> --all --json` still has it), and across every card it was
             # most of the board — re-read every few seconds, and over a slow link by a phone.
-            d["asks"] = [a if a.get("state") == "open" else {k: v for k, v in a.items() if k != "context"}
+            d["asks"] = [_with_options(a) if a.get("state") == "open" else {k: v for k, v in a.items() if k != "context"}
                          for a in m["asks"]]
             d["repo"] = task_repo(m)        # for the board's By repo view: a worktree counts as its repo
             d["stale"] = stale_days(m)      # the board tags a card nobody has moved for a week
