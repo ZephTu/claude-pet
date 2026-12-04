@@ -3,6 +3,7 @@ import contextlib
 from .compat import fcntl, win_pid_alive
 import json
 import os
+import re
 import time
 
 from .core import atomic_write, HOME_DIR, load_json, now_iso, STATE, strip_hq_blocks
@@ -59,6 +60,21 @@ def session_alive(sid):
 
 # Claude Pet's file per live session: its pid, and what it is doing.
 PET_SESSIONS = os.path.expanduser("~/.claude/pet/sessions")
+# The terminal each session last ran in, kept by the pet's hook after the session ends: one file
+# per session id holding its kind ("orca", "iterm2", "terminal", "wt"…).
+PET_TERMINALS = os.path.expanduser("~/.claude/pet/terminals")
+
+
+def last_terminal(session_id):
+    """The kind of terminal a session last ran in, or None when the pet never recorded one."""
+    if not re.fullmatch(r"[0-9A-Za-z_-]+", session_id or ""):
+        return None
+    try:
+        with open(os.path.join(PET_TERMINALS, session_id), encoding="utf-8") as f:
+            kind = f.read(40).strip()
+    except OSError:
+        return None
+    return kind if re.fullmatch(r"[a-z0-9-]+", kind) else None
 
 
 def pid_alive(pid):

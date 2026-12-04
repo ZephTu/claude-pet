@@ -497,7 +497,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "resume":
             return await resume(task: str("task"), session: str("session"), dir: str("dir"),
                                 place: str("where"), skip: body["skip"] as? Bool ?? false, name: str("name"),
-                                focus: body["focus"] as? Bool ?? true)
+                                focus: body["focus"] as? Bool ?? true, closeOrca: body["closeOrca"] as? Bool ?? false)
         case "attach": return await openInTerminal(place: str("where"), dir: NSHomeDirectory(),
                                                     command: [await claudePath() ?? "claude", "attach", str("session")],
                                                     title: "attach " + str("session").prefix(8))
@@ -713,8 +713,13 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// Picks up an earlier session of a task where it left off: `claude --resume <id>` in the
     /// directory it ran in (Claude Code keeps a conversation under that directory), bound to the
     /// task again. A background place opens a terminal instead — there is nothing to attach to.
+    ///
+    /// In a terminal other than Orca, a tab Orca still keeps the session in, asleep since a
+    /// restart, would resume it a second time once its workspace is opened. Then nothing is
+    /// done and the answer says `orcaAsleep`: the board asks, and comes back with `closeOrca`
+    /// to have those tabs closed first (or resumes in Orca instead).
     private func resume(task: String, session: String, dir rawDir: String, place: String, skip: Bool,
-                        name: String = "", focus: Bool = true) async -> (Any?, String?) {
+                        name: String = "", focus: Bool = true, closeOrca: Bool = false) async -> (Any?, String?) {
         guard session.range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#,
                             options: .regularExpression) != nil else { return (nil, L("not a session id", "不是有效的 session id")) }
         let dir = (rawDir as NSString).expandingTildeInPath
@@ -730,9 +735,21 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         Self.resuming.insert(session)
         defer { Self.resuming.remove(session) }
         guard let claude = await claudePath() else { return (nil, L("can't find the claude command", "找不到 claude 命令")) }
+        let into = place == "bg" ? "terminal" : place
+        if into != "orca" {
+            // Running already — in a terminal the pet records, or in an Orca tab (woken while the
+            // board asked about it): a second copy in another terminal would write the same
+            // conversation.
+            if Self.isLive(session) { return (nil, Self.runningAlready) }
+            let orca = await orcaHold(session: session)
+            if orca.running { return (nil, Self.runningAlready) }
+            if !orca.asleep.isEmpty {
+                guard closeOrca else { return (["ok": false, "session": session, "orcaAsleep": true], nil) }
+                if let err = await closeOrcaPlaces(orca.asleep, session: session) { return (nil, err) }
+            }
+        }
         let bound = await hq(["bind", task, "--session=\(session)"])
         if let err = bound.1 { return (nil, err) }
-        let into = place == "bg" ? "terminal" : place
         let cmd = [claude, "--resume", session] + (skip ? [Self.skipFlag] : [])
         // The tab keeps the session's own name, as the pet and the board show it.
         let title = name.isEmpty ? "\(task) \(session.prefix(8))" : String(name.prefix(60))
@@ -746,7 +763,24 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             return (["ok": true, "session": session, "where": into, "reused": reused], nil)
         }
         let opened = await openInTerminal(place: into, dir: dir, command: cmd, title: title, focus: focus)
+        // Orca couldn't make a tab: nothing was typed anywhere, so the board offers the other
+        // terminals (only for this failure — after one that may have typed the command, not).
+        if into == "orca", let err = opened.1 { return (["ok": false, "session": session, "orcaNoTab": true, "message": err], nil) }
         return opened.1 == nil ? (["ok": true, "session": session, "where": into], nil) : opened
+    }
+
+    private static var runningAlready: String {
+        L("This session is running already — Jump to it instead of resuming it again",
+          "这个 session 已经在跑了——用 Jump 过去，不要再续上一份")
+    }
+
+    /// The pet records this session live: its record's pid is still a Claude Code process.
+    private static func isLive(_ session: String) -> Bool {
+        let file = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/pet/sessions/\(session).json")
+        guard let data = try? Data(contentsOf: file),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pid = (obj["pid"] as? NSNumber)?.int32Value, pid > 1 else { return false }
+        return ProcessProbe.isClaude(pid: pid)
     }
 
     /// The shell line that runs `command` in `dir`, as `openInTerminal` types it. The shell exits
@@ -912,6 +946,84 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         return (["ok": true, "session": session, "where": "orca", "woke": true], nil)
     }
 
+    /// Where Orca keeps this session: the tabs asleep since a restart (OrcaPlace.asleep), and
+    /// whether a tab runs it now (OrcaPlace.Live.agent). Nothing when Orca isn't running — the CLI
+    /// would start it just to look — doesn't know the session, or doesn't answer in time: a Resume
+    /// elsewhere is not held up by an Orca that can't say.
+    private func orcaHold(session: String) async -> (asleep: [OrcaPlace.Place], running: Bool) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID),
+              !NSRunningApplication.runningApplications(withBundleIdentifier: Self.orcaBundleID).isEmpty
+        else { return ([], false) }
+        let cli = app.appending(path: "Contents/Resources/bin/orca").path
+        let asked = await Self.run(cli, ["agent", "show", session, "--json"], timeout: Self.orcaTimeout)
+        guard let id = OrcaPlace.orcaSessionID(showOutput: asked.out) else { return ([], false) }
+        let shown = await Self.run(cli, ["agent", "show", "orca_session_id:\(id)", "--json"], timeout: Self.orcaTimeout)
+        let places = OrcaPlace.places(showOutput: shown.out)
+        guard !places.isEmpty, let terms = await Self.orcaTerminals(cli) else { return ([], false) }
+        let recorded = Self.liveSessionsByHandle()
+        let running = places.contains {
+            if case .agent? = OrcaPlace.live(terminals: terms, place: $0, session: session, recorded: recorded) { return true }
+            return false
+        }
+        return (OrcaPlace.asleep(places: places, terminals: terms), running)
+    }
+
+    /// Closes sleeping Orca tabs of a session. A sleeping tab has no terminal to close, so its
+    /// workspace is opened first (every sleeping tab in it wakes, and Orca starts resuming the
+    /// session in this one), and each place is closed once it has been live for two polls in a
+    /// row — by then the other panes of its tab have woken too, so `--tab` (which waits until Orca
+    /// has dropped the resume record) is used only for a pane really alone in its tab. 20 s in all;
+    /// a close that timed out, or a terminal gone after it was seen, counts as closed, and Orca is
+    /// then asked again: an error unless it keeps the session asleep nowhere.
+    private func closeOrcaPlaces(_ places: [OrcaPlace.Place], session: String) async -> String? {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID) else { return nil }
+        let cli = app.appending(path: "Contents/Resources/bin/orca").path
+        let failed = L("Couldn't close the session's sleeping tab in Orca — close it there (open its workspace, then close the tab), then try again",
+                       "没能关掉 Orca 里这个 session 休眠的标签页——请在 Orca 里打开它所在的工作区，关掉那个标签页，再试一次")
+        for wt in Set(places.map(OrcaPlace.worktreeSelector)) {
+            let woke = await Self.run(cli, ["worktree", "activate", "--worktree", wt, "--json"], timeout: Self.orcaSendTimeout)
+            guard woke.status == 0, TerminalTarget.orcaSwitchSucceeded(woke.out) else { return failed }
+        }
+        let deadline = Date().addingTimeInterval(20)
+        var left = places
+        var seen: [OrcaPlace.Place: (handle: String, wholeTab: Bool)] = [:]
+        while !left.isEmpty, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let terms = await Self.orcaTerminals(cli) else { continue }
+            for p in left {
+                guard let c = OrcaPlace.closing(p, terminals: terms) else {
+                    if seen[p] != nil { left.removeAll { $0 == p } }   // live before, gone now
+                    continue
+                }
+                guard let before = seen[p], before.handle == c.handle, before.wholeTab == c.wholeTab else { seen[p] = c; continue }
+                let closed = await Self.run(cli, ["terminal", "close", "--terminal", c.handle] + (c.wholeTab ? ["--tab"] : []) + ["--json"],
+                                            timeout: Self.orcaSendTimeout)
+                // Orca answers a refusal with status 0 and `"ok": false`; a close still saving at
+                // the timeout may well have worked — the check below decides.
+                if closed.timedOut || (closed.status == 0 && TerminalTarget.orcaSwitchSucceeded(closed.out)) {
+                    left.removeAll { $0 == p }
+                }
+            }
+        }
+        guard left.isEmpty else { return failed }
+        // Orca must no longer keep the session anywhere asleep, or it would still run twice. A
+        // pane closed on its own may take a moment to leave Orca's records.
+        for _ in 0..<6 {
+            let now = await orcaHold(session: session)
+            if now.asleep.isEmpty, !now.running { return nil }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return failed
+    }
+
+    /// `orca terminal list --json`'s terminals; nil when Orca didn't answer.
+    private static func orcaTerminals(_ cli: String) async -> [[String: Any]]? {
+        let list = await run(cli, ["terminal", "list", "--json"], timeout: orcaTimeout)
+        guard list.status == 0, let data = list.out.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (root["result"] as? [String: Any])?["terminals"] as? [[String: Any]]
+    }
+
     /// Orca CLI calls on Resume's path get this long before they are ended — a hung Orca must
     /// not leave Resume (and its in-flight guard) stuck. `terminal send` waits up to 5 s itself
     /// to see the line submitted, and waking a workspace can take a while, so those get longer.
@@ -1057,7 +1169,12 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                 r = await Self.run(cli, ["terminal", "create", "--title", title, "--command", line] + front + ["--json"])
             }
             if r.status == 0, focus { NSRunningApplication.runningApplications(withBundleIdentifier: Self.orcaBundleID).first?.activate() }
-            return r.status == 0 ? (["ok": true], nil) : (nil, "orca: " + (r.err.isEmpty ? r.out : r.err).prefix(300))
+            guard r.status != 0 else { return (["ok": true], nil) }
+            // Orca's own words, out of its JSON when it answered with one ("no active worktree"
+            // when it has no workspace for the folder and none open to fall back to).
+            let said = TerminalTarget.orcaErrorMessage(r.out) ?? String((r.err.isEmpty ? r.out : r.err).prefix(300))
+            return (nil, L("Orca couldn't open a tab for it — \(said). Open its folder as a workspace in Orca, or resume it in another terminal",
+                           "Orca 开不了标签页——\(said)。在 Orca 里把它的目录开成工作区，或者改在别的终端续上"))
         case "iterm2", "terminal":
             let esc = line.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             let script = place == "iterm2" ? """
