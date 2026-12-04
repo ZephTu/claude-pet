@@ -2656,7 +2656,7 @@ const daysSince = (day) => { const d = Date.parse(String(day || "") + "T00:00:00
 // When a task was closed: `closed_at` to the second, else `closed` (a date: cards closed before
 // closed_at was kept), else `updated`. All read as "YYYY-MM-DD…", so they sort as strings.
 const doneAt = (t) => String(t.closed_at || t.closed || t.updated || "");
-const recentDone = (t) => t.status === "done" &&(daysSince(t.closed) ?? t.age_days ?? 99) <= DONE_DAYS;
+const recentDone = (t) => t.status === "done" && (daysSince(t.closed) ?? t.age_days ?? 99) <= DONE_DAYS;
 const laneCols = () => LANES.concat(ui.showDone ? ["done"] : []);
 const KIND_ICON = { goal: "◆", duty: "↻" };
 const kindIcon = (pr) => (pr && pr.kind ? `<i class="ki ${esc(pr.kind)}">${KIND_ICON[pr.kind] || ""}</i>` : "");
