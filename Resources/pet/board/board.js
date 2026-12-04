@@ -738,7 +738,7 @@ function promptBar(s, p, narrow) {
   const head = `<div class="ap-head"><span class="ap-k">${plan ? T("Plan", "计划") : n > 1 ? T(`Question · ${n}`, `提问 · ${n} 题`) : T("Question", "提问")}</span>
       <button class="btn small ${n ? "ghost" : "primary"}" data-action="open-prompt" data-session="${esc(s.sessionId)}"
         ${n ? `title="${T("Open it in a dialog, with every option's description", "在对话框里打开，看每个选项的说明")}"` : ""}>${plan ? T("Review plan…", "看计划…") : n ? T("Open…", "展开…") : T("Answer…", "回答…")}</button></div>`;
-  if (n) return `<div class="approve prompt qbar" data-ask="${esc(p.promptAsk)}">${head}${qaBody(s.sessionId, p.promptAsk, qs, narrow)}</div>`;
+  if (n) return `<div class="approve prompt qform" data-ask="${esc(p.promptAsk)}">${head}${qaBody(s.sessionId, p.promptAsk, qs, narrow)}</div>`;
   // A plan, or a question whose menu hasn't been read yet (promptPreview).
   const what = esc(s.waitingOn || (plan ? T("A plan is ready for your approval", "计划写好了，等你批准") : T("It asked you a question", "它问了你一个问题")));
   return `<div class="approve prompt">${head}<div class="ap-what">${what}</div></div>`;
@@ -810,7 +810,7 @@ function qaSync(el) {
     });
   }
   const left = qaLeft(ask, qs);
-  document.querySelectorAll(`.qbar[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
+  document.querySelectorAll(`.qform[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
     bar.querySelector(".qa-left").textContent = qaLeftText(left);
     bar.querySelector('[data-action="qa-send"]').disabled = Boolean(left) || Boolean(ui.qaBusy && ui.qaBusy.has(ask));
   });
@@ -6387,7 +6387,7 @@ document.addEventListener("input", (ev) => {
   if (el.id === "search") { ui.filter = el.value; return render(); }
   if (el.dataset.key) { ui.drafts[el.dataset.key] = el.value; saveDrafts(); }
   if (ui.modal && ui.modal.type === "prompt" && el.closest("#modal")) syncPromptButtons(el);
-  if (el.closest(".qbar")) qaSync(el);
+  if (el.closest(".qform")) qaSync(el);
   const note = /^note:(.+)$/.exec(el.dataset.key || "");
   if (note) noteFlip(note[1]);
   if (el.dataset.field) render();
@@ -6724,7 +6724,7 @@ document.addEventListener("scroll", (ev) => { if (ev.target.id !== "slash") slas
 // The button ⌘Enter presses for a text box, or null when it has none.
 function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
-  if (el.closest(".qbar")) return near(".qbar", "qa-send");   // your own words for a question: Send answers
+  if (el.closest(".qform")) return near(".qform", "qa-send");   // your own words for a question: Send answers
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
   if (el.classList.contains("logbox")) return near(".addbox", "add-log");
