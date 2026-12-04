@@ -105,7 +105,43 @@ def block_items(body):
             items.append(LIST_ITEM_RE.sub("", l, count=1).strip())
         else:
             items.append(re.sub(r"^\s*(?:[-*+]|\d+[.)]|[a-z][.)])\s*", "", l).strip())
-    return [i for i in items if i and not is_placeholder(i)]
+    # Placeholders by the first line: the template's `- <question>` keeps `a) <option> (recommended)`.
+    return [i for i in items if i and not is_placeholder(i.split("\n", 1)[0])]
+
+
+ASK_OPTION_RE = re.compile(r"^\s*([a-h])[.)）]\s*(\S.*)$")
+ASK_REC_RE = re.compile(r"\s*[(（]\s*(?:recommended|推荐)\s*[)）]", re.I)
+ASK_MULTI_RE = re.compile(r"\s*[(（]\s*(?:pick any|可多选)\s*[)）]\s*$", re.I)
+ASK_DESC_RE = re.compile(r"：|: | — ")
+
+
+def ask_options(text):
+    """An ask written as a choice — the question, then 2–6 option lines `a) <label>: <what it means>`,
+    one marked (recommended) / （推荐）, the question ending in (pick any) / （可多选） when several may
+    be picked — as {"question", "multi", "options": [{"key", "label", "desc", "rec"}]}, for the board
+    to show as buttons. None for any other ask: it is answered as before, Yes / No / in words."""
+    head, opts = [], []
+    for line in str(text).split("\n"):
+        m = ASK_OPTION_RE.match(line)
+        if m and head and (not opts or ord(m.group(1)) == ord(opts[-1][0]) + 1):
+            opts.append([m.group(1), m.group(2).strip()])
+        elif opts and line[:1].isspace() and line.strip():
+            opts[-1][1] += " " + line.strip()       # an option's wrapped second line
+        elif opts or not line.strip():
+            return None                             # words after the options: not a plain choice
+        else:
+            head.append(line.strip())
+    if not 2 <= len(opts) <= 6 or opts[0][0] != "a":
+        return None
+    question = "\n".join(head)
+    multi = bool(ASK_MULTI_RE.search(question))
+    out = []
+    for key, body in opts:
+        rec = bool(ASK_REC_RE.search(body))
+        body = ASK_REC_RE.sub("", body).strip()
+        label, desc = (ASK_DESC_RE.split(body, 1) + [""])[:2]
+        out.append({"key": key, "label": label.strip() or body, "desc": desc.strip(), "rec": rec})
+    return {"question": ASK_MULTI_RE.sub("", question).strip(), "multi": multi, "options": out}
 
 
 ASK_ID_RE = re.compile(r"T-\d+\.\d+\b")

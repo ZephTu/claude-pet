@@ -159,6 +159,27 @@ hook "{\"session_id\":\"sess-1\",\"hook_event_name\":\"Stop\",\"last_assistant_m
 "$HQ" asks T-001 --json | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["context"].startswith("Done.") and "hq-asks" not in a["context"], a' && ok "asks keep the reply that raised them"
 "$HQ" board --json | python3 -c 'import json,sys; t=json.load(sys.stdin)["tasks"][0]; assert t["asks"][0]["context"].startswith("Done."), t["asks"]' && ok "board --json: an open ask comes with the reply that raised it" || fail "board json open ask context"
 
+# A choice: the board gets its options parsed; the template's own example is no ask.
+CHO="$("$HQ" new "Choice asks" --no-focus | head -1)"; "$HQ" bind "$CHO" --session sess-ch >/dev/null
+python3 -c 'import json; print(json.dumps({"session_id":"sess-ch","hook_event_name":"Stop","last_assistant_message":"ok\n```hq-asks\n- <question>\n  a) <option>: <what it means> (recommended)\n  b) <option>\n- Which Neo4j version?\n  a) 5.26 LTS: what the customer runs (recommended)\n  b) 2025.10\n- Which scenarios? (pick any)\n  a) import （推荐）\n  b) two-hop (recommended)\n  c) PageRank\n- Merge it?\n```"}))' | "$HQ" hook >/dev/null
+"$HQ" board --json | python3 -c '
+import json,sys
+t=[t for t in json.load(sys.stdin)["tasks"] if t["id"]=="'"$CHO"'"][0]
+a={x["text"].split("\n")[0]: x for x in t["asks"]}
+assert list(a)==["Which Neo4j version?","Which scenarios? (pick any)","Merge it?"], list(a)
+o=a["Which Neo4j version?"]["opts"]
+assert o=={"question":"Which Neo4j version?","multi":False,"options":[{"key":"a","label":"5.26 LTS","desc":"what the customer runs","rec":True},{"key":"b","label":"2025.10","desc":"","rec":False}]}, o
+o=a["Which scenarios? (pick any)"]["opts"]
+assert o["multi"] and o["question"]=="Which scenarios?" and [x["rec"] for x in o["options"]]==[True,True,False] and o["options"][0]["label"]=="import", o
+assert "opts" not in a["Merge it?"]' && ok "board --json: a choice ask carries its options, recommended and pick-any; the template example is no ask" || fail "choice asks"
+python3 - "$SRC" <<'PYT' && ok "ask_options: only a plain a) b) list under the question is a choice" || fail "ask_options edge cases"
+import sys; sys.path.insert(0, sys.argv[1])
+from hqlib.core import ask_options as f
+assert f("Ship it?") is None and f("Q\n a) only one") is None
+assert f("Q\n a) x\n b) y\nthen more words") is None and f("Q\n b) x\n c) y") is None
+o = f("Q\n  a) long option\n     wrapped\n  b) two — what it means")
+assert [x["label"] for x in o["options"]] == ["long option wrapped", "two"] and o["options"][1]["desc"] == "what it means", o
+PYT
 "$HQ" ask resolve T-001.1 do "go with v2" --via board
 ctx="$(hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
 echo "$ctx" | python3 -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; assert "- T-001.1 \"Approve plan v2?\" → answer: go with v2" in c, c' && ok "board answer injected on next prompt"

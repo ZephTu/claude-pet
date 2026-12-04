@@ -56,10 +56,15 @@ project: <an existing project's name — only to move the task to it>
 2. An ask is only for an answer you are blocked on and only the user can give: a choice with no
    sensible default, a requirement you don't have, or a go-ahead for something outward-facing or
    hard to undo (merge, push, publish, an install that restarts what the user is using, money).
-   End your reply with one self-contained question per line in this block (tracked until
-   answered; the task then shows as waiting on the user, and the user has to answer each one):
+   End your reply with one self-contained question per item in this block (tracked until
+   answered; the task then shows as waiting on the user, and the user has to answer each one).
+   A choice lists 2–4 options under its question, the one you recommend first, marked
+   (recommended), and the board shows them as buttons; end a question that takes several picks
+   with (pick any). A yes/no question needs no options:
 ```hq-asks
 - <question>
+  a) <option>: <what it means> (recommended)
+  b) <option>
 ```
    Not asks — the user would only have to click them away:
    - Something for the user to DO or try, now or after something else: play-test, try out, look

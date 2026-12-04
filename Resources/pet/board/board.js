@@ -42,8 +42,10 @@ const resInfo = (r) => RESOLUTIONS.concat(MORE_RESOLUTIONS).find((x) => x[0] ===
 const askPick = (id) => (ui.picks[id] && ui.picks[id] !== "do" && ui.picks[id] !== "always" ? ui.picks[id] : "");
 // What an ask goes out as, which its tag and Send button say: its pick, else your words, else
 // Claude's suggestion.
-const askVerdict = (id) => askPick(id) || (answerNote(id) ? "answer" : "suggested");
-const verdictLabel = (v) => (v === "suggested" ? T("As suggested", "按建议") : v === "answer" ? T("Your answer", "你的回答") : resInfo(v)[1]);
+// ("missing": a choice with nothing picked and no recommended option: it can't go yet.)
+const askVerdict = (id) => askPick(id) || (optMissing(id) ? "missing" : answerNote(id) ? "answer" : "suggested");
+const verdictLabel = (v) => (v === "suggested" ? T("As suggested", "按建议") : v === "answer" ? T("Your answer", "你的回答")
+  : v === "missing" ? T("Pick one", "还没选") : resInfo(v)[1]);
 const projects = () => (ui.board && Array.isArray(ui.board.projects) ? ui.board.projects : []);
 const projectNames = () => projects().map((p) => p.name);
 // Terminals the board can type into; anything else gets Jump only.
@@ -592,7 +594,7 @@ function pruneDrafts() {
   if (!ui.board) return;
   const open = new Set(tasks().flatMap((t) => pendingAsks(t).map((a) => a.id)));
   const gone = (id) => !open.has(id);
-  for (const k of Object.keys(ui.drafts)) { const m = /^(?:note|push):(.+)$/.exec(k); if (m && gone(m[1])) delete ui.drafts[k]; }
+  for (const k of Object.keys(ui.drafts)) { const m = /^(?:note|push|opt|optown):(.+)$/.exec(k); if (m && gone(m[1])) delete ui.drafts[k]; }
   for (const k of Object.keys(ui.drafts)) if (/^(?:add)?grant:/.test(k)) delete ui.drafts[k];   // retired standing grants
   for (const k of Object.keys(ui.atts)) { const m = /^ask:(.+)$/.exec(k); if (m && gone(m[1])) delete ui.atts[k]; }
   for (const id of Object.keys(ui.picks)) if (gone(id)) delete ui.picks[id];
@@ -603,7 +605,7 @@ function pruneDrafts() {
   if (dots.length) {
     const held = new Set(dots.map((p) => p.promptAsk).filter(Boolean));
     if (ui.modal && ui.modal.ask) held.add(ui.modal.ask);
-    for (const k of Object.keys(ui.drafts)) { const m = /^(?:qother:(.+):\d+|planfb:(.+))$/.exec(k); if (m && !held.has(m[1] || m[2])) delete ui.drafts[k]; }
+    for (const k of Object.keys(ui.drafts)) { const m = /^(?:(?:qother|qnote):(.+):\d+|planfb:(.+))$/.exec(k); if (m && !held.has(m[1] || m[2])) delete ui.drafts[k]; }
     if (ui.qaOwn) for (const k of [...ui.qaOwn]) { const m = /^qother:(.+):\d+$/.exec(k); if (m && !held.has(m[1])) ui.qaOwn.delete(k); }
   }
   // The note under a task's asks (extraBox) goes once the task has none open to send it with.
@@ -754,7 +756,12 @@ function qaPicks(ask, n) {
   return all.get(ask);
 }
 // How many questions still have neither a pick nor your own words.
-const qaLeft = (ask, qs) => qs.filter((q, i) => !qaPicks(ask, qs.length)[i].size && !(draft(promptOtherKey({ ask }, i)) || "").trim()).length;
+const qaLeft = (ask, qs) => qs.filter((q, i) => !qaPicks(ask, qs.length)[i].size && !(draft(promptOtherKey({ ask }, i)) || "").trim() && !qaRecs(q).length).length;
+// An option Claude marked as recommended — "(Recommended)" ends its label, as Claude Code writes
+// it, or （推荐）: a question left untouched goes as it. The label goes back exactly as it was.
+const REC_LABEL_RE = /\s*[(（]\s*(?:recommended|推荐)\s*[)）]/i;
+const qaRecs = (q) => (Array.isArray(q.options) ? q.options : []).filter((o) => o && o.label && REC_LABEL_RE.test(o.label)).map((o) => o.label).slice(0, q.multiSelect ? 99 : 1);
+const promptNoteKey = (m, i) => `qnote:${m.ask}:${i}`;
 const qaLeftText = (left) => left ? T(`${left} to go`, `还差 ${left} 题`) : T("All answered", "都答好了");
 // The questions as buttons: ○/◉ for one choice (a second click takes it back), ☐/☑ for several.
 // "Your own words" opens a box under them: for one choice it replaces the pick, for several it
@@ -764,20 +771,25 @@ function qaBody(sid, ask, qs, narrow) {
   const data = `data-session="${esc(sid)}" data-ask="${esc(ask)}"`;
   const body = qs.map((q, i) => {
     const opts = Array.isArray(q.options) ? q.options.filter((o) => o && o.label) : [];
-    const key = promptOtherKey({ ask }, i);
-    const own = draft(key);
+    const key = promptOtherKey({ ask }, i), nkey = promptNoteKey({ ask }, i);
+    const own = draft(key), note = draft(nkey);
     const ownOpen = Boolean(own) || (ui.qaOwn && ui.qaOwn.has(key));
+    const noteOpen = Boolean(note) || (ui.qaOwn && ui.qaOwn.has(nkey));
+    // Untouched, the recommended option(s) are what goes: drawn dashed, as ticked by default.
+    const recs = !picks[i].size && !(own || "").trim() ? qaRecs(q) : [];
     const chips = opts.map((o) => {
-      const on = picks[i].has(o.label);
-      return `<button class="qchip ${on ? "on" : ""}" data-action="qa-pick" ${data} data-q="${i}" data-label="${esc(o.label)}" ${o.description ? `title="${esc(o.description)}"` : ""}>
-        ${q.multiSelect ? (on ? "☑" : "☐") : on ? "◉" : "○"} ${esc(o.label)}${!narrow && o.description ? `<span class="qc-d">${esc(o.description)}</span>` : ""}</button>`;
+      const on = picks[i].has(o.label) || recs.includes(o.label);
+      const rec = REC_LABEL_RE.test(o.label);
+      return `<button class="qchip ${picks[i].has(o.label) ? "on" : ""} ${recs.includes(o.label) ? "def" : ""}" data-action="qa-pick" ${data} data-q="${i}" data-label="${esc(o.label)}" ${o.description ? `title="${esc(o.description)}"` : ""}>
+        ${q.multiSelect ? (on ? "☑" : "☐") : on ? "◉" : "○"} ${esc(rec ? o.label.replace(REC_LABEL_RE, "").trim() : o.label)}${rec && !narrow ? `<span class="qc-rec">${T("recommended", "推荐")}</span>` : ""}${!narrow && o.description ? `<span class="qc-d">${esc(o.description)}</span>` : ""}</button>`;
     }).join("");
     const picked = narrow && !q.multiSelect ? opts.find((o) => picks[i].has(o.label) && o.description) : null;
     return `<div class="qa-q">
       <div class="qa-t">${q.header && qs.length > 1 ? `<span class="qa-h">${esc(q.header)}</span>` : ""}${esc(q.question || "")}${q.multiSelect ? `<small>${T("pick any", "可多选")}</small>` : ""}</div>
-      <div class="qchips">${chips}<button class="qchip own ${ownOpen ? "on" : ""}" data-action="qa-own" ${data} data-q="${i}">✎ ${T("Own words", "自己写")}</button></div>
+      <div class="qchips">${chips}<button class="qchip own ${ownOpen ? "on" : ""}" data-action="qa-own" ${data} data-q="${i}">✎ ${T("Own words", "自己写")}</button>${noteOpen ? "" : `<button class="qchip own" data-action="qa-note" ${data} data-q="${i}" title="${T("Say a little more with your pick", "选了之后再补充几句")}">＋ ${T("Note", "补充")}</button>`}</div>
       ${picked ? `<div class="qa-d">${esc(picked.description)}</div>` : ""}
       ${ownOpen ? `<textarea class="grow qa-own" rows="1" data-key="${esc(key)}" placeholder="${q.multiSelect ? T("Goes with the ones ticked", "和勾选的一起发") : T("Replaces the pick above", "写了就代替上面的选择")}">${esc(own)}</textarea>` : ""}
+      ${noteOpen ? `<textarea class="grow qa-own qa-note" rows="1" data-key="${esc(nkey)}" placeholder="${T("A note sent with your pick — leave it empty to send none", "补充一句，和选的一起发；不写就不发")}">${esc(note)}</textarea>` : ""}
     </div>`;
   }).join("");
   const left = qaLeft(ask, qs);
@@ -809,6 +821,11 @@ function qaSync(el) {
       if (d) d.remove();
     });
   }
+  if (!q.multiSelect) document.querySelectorAll(`.qchip[data-action="qa-pick"][data-ask="${CSS.escape(ask)}"][data-q="${i}"]`).forEach((b) => {
+    const def = !el.value.trim() && !qaPicks(ask, qs.length)[i].size && qaRecs(q).includes(b.dataset.label);
+    b.classList.toggle("def", def);
+    b.firstChild.textContent = b.firstChild.textContent.replace(def ? "○" : "◉", def ? "◉" : "○");
+  });
   const left = qaLeft(ask, qs);
   document.querySelectorAll(`.qform[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
     bar.querySelector(".qa-left").textContent = qaLeftText(left);
@@ -852,6 +869,28 @@ function promptPreview(sid, ask) {
   return null;
 }
 
+// Hands a held prompt's answers back (pet-emit gives them to Claude Code). True once answered.
+async function qaSend(sid, ask) {
+  const qs = ui.promptPreview && ui.promptPreview.get(ask);
+  const answers = qs && promptAnswers({ questions: qs, ask, picks: qaPicks(ask, qs.length) });
+  const busy = ui.qaBusy || (ui.qaBusy = new Set());
+  // (Nor while its dialog is sending it.)
+  if (!answers || busy.has(ask) || (ui.modal && ui.modal.type === "prompt" && ui.modal.ask === ask && ui.modal.busy)) return false;
+  busy.add(ask);
+  qaRedraw();
+  let ok = false;
+  try {
+    await api("answer-question", { session: sid, ask, bg: bgOf(sid), answers });
+    qaAnswered(ask);
+    ok = true;
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+  busy.delete(ask);
+  qaRedraw();
+  return ok;
+}
+
 async function openPrompt(sid) {
   let d;
   try { d = await apiObj("prompt", { session: sid }); }
@@ -872,9 +911,12 @@ function promptAnswers(m) {
   for (const [i, q] of m.questions.entries()) {
     const picked = [...(m.picks[i] || [])];
     const own = (draft(promptOtherKey(m, i)) || "").trim();
-    const parts = q.multiSelect ? [...picked, ...(own ? [own] : [])] : own ? [own] : picked.slice(0, 1);
+    let parts = q.multiSelect ? [...picked, ...(own ? [own] : [])] : own ? [own] : picked.slice(0, 1);
+    if (!parts.length) parts = qaRecs(q);
     if (!parts.length) return null;
-    out[String(q.question || "")] = parts.join(", ");
+    // A note rides on the answer text: Claude reads it there for certain, one field fewer to trust.
+    const note = (draft(promptNoteKey(m, i)) || "").trim();
+    out[String(q.question || "")] = parts.join(", ") + (note ? ` — ${note}` : "");
   }
   return Object.keys(out).length ? out : null;
 }
@@ -1515,7 +1557,7 @@ function paintTaskIds() {
 // What Needs you holds: unanswered asks (not the ones put off till later) and your open todos.
 function needCount() {
   const open = tasks().filter(isOpen);
-  return unsortedNotes().length + tasks().reduce((n, t) => n + openAsks(t).length, 0) +
+  return unsortedNotes().length + tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length +
     open.reduce((n, t) => n + t.todos.filter((x) => x.state === "open" && x.owner === "me").length + (t.waiting_on_me ? 1 : 0), 0);
 }
 // The status bar at the bottom: where things stand, at a glance — sessions by state, tasks by
@@ -1571,19 +1613,58 @@ function usageChips() {
   return one(T("5h", "5小时"), T("5-hour limit", "5 小时额度"), u.five_hour) + one(T("week", "每周"), T("Weekly limit", "每周额度"), u.seven_day);
 }
 
+// Question menus (AskUserQuestion) the pet is holding in a session's terminal: Needs you lists
+// them above the asks, in the same bar as their Focus card, since they can't wait like an ask.
+function livePrompts() {
+  return ui.sessions.map((s) => ({ s, p: (ui.dots || {})[s.sessionId] }))
+    .filter(({ p }) => p && p.state === "waiting" && p.promptAsk && p.askKind === "question" && !(ui.qaSent && ui.qaSent.has(p.promptAsk)));
+}
+// What "All as recommended" sends: every choice (an ask with options) that has an answer, picked
+// or recommended, and every held question menu with one for each question. A Yes/No ask is not
+// one of them — often it is a go-ahead (merge, push), which wants a look of its own.
+function recAll() {
+  const asks = [];
+  for (const t of tasks()) for (const a of openAsks(t)) if (askOpts(a) && askVerdict(a.id) !== "missing" && taskMatches(t, a.text)) asks.push([t, a]);
+  const prompts = [];
+  for (const { s, p } of livePrompts()) {
+    const qs = ui.promptPreview && ui.promptPreview.get(p.promptAsk);
+    if (qs && qs.length && !qaLeft(p.promptAsk, qs) && !(ui.qaBusy && ui.qaBusy.has(p.promptAsk))) prompts.push({ s, p, n: qs.length });
+  }
+  return { asks, prompts };
+}
+async function answerAllRecommended() {
+  const { asks, prompts } = recAll();
+  let n = 0;
+  for (const { s, p } of prompts) if (await qaSend(s.sessionId, p.promptAsk)) n++;
+  const byTask = new Map();
+  for (const [t, a] of asks) byTask.set(t.id, (byTask.get(t.id) || []).concat([a.id]));
+  // One resolveAll per task: one message per session, and its toast's Undo reopens that task's.
+  for (const [tid, ids] of byTask) await resolveAll(tid, ids);
+  if (n && !byTask.size) toast(T(`${n} question menu${n === 1 ? "" : "s"} answered — they carry on`, `交回了 ${n} 个终端里的提问——它们会接着干`));
+  return refresh();
+}
+function liveAsk({ s, p }) {
+  const t = s.task ? taskById(s.task) : null;
+  const name = String(s.title || s.project || "").replace(t ? new RegExp(`^${t.id}\\b\\s*`) : /^$/, "");
+  return `<div class="askset live-ask"><div class="meta">${t ? `<span class="chip link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span>` : ""}${esc(name)}
+    · <span class="live-tag" title="${T("It is stopped on this menu in its terminal; the pet holds it for up to 10 minutes, then only the terminal can answer", "它停在终端的选择框上；桌宠最多扣住 10 分钟，之后只能回终端回答")}">${T("waiting in its terminal", "终端在等")}</span></div>${promptBar(s, p, false)}</div>`;
+}
+
 function renderAsks() {
   const items = [];
   let total = 0;
   for (const t of tasks()) for (const a of openAsks(t)) { total++; if (taskMatches(t, a.text)) items.push([t, a]); }
+  const live = livePrompts().map(liveAsk).join("");
   items.sort((x, y) => String(x[1].ts).localeCompare(String(y[1].ts)));
   const later = tasks().filter((t) => laterAsks(t).length && taskMatches(t, ...laterAsks(t).map((a) => a.text)));
   const laterHtml = later.map((t) => `<div class="later-of">${t.id === secId() ? secChip() : `<span class="chip link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span>`}${laterLine(t)}</div>`).join("");
   const head = "";
-  if (!items.length && total) return head + `<div class="group-title">${T("Claude is asking", "Claude 在问")}</div>` + filterNote(0, total) + laterHtml;
+  if (!items.length && total) return head + live + `<div class="group-title">${T("Claude is asking", "Claude 在问")}</div>` + filterNote(0, total) + laterHtml;
+  if (!items.length && live) return head + live + laterHtml;
   if (!items.length) return head + `<div class="calm"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>${T("Claude has nothing waiting on an answer from you.", "Claude 没有在等你回答的问题。")}</div>` + laterHtml;
   const byTask = new Map();
   for (const [t, a] of items) byTask.set(t, (byTask.get(t) || []).concat([a]));
-  return head + `<div class="group-title">${T("Claude is asking", "Claude 在问")} <span class="meta">${items.length}</span></div>` + filterNote(items.length, total) + [...byTask].map(([t, asks]) => renderAskGroup(t, asks)).join("") + laterHtml;
+  return head + live + `<div class="group-title">${T("Claude is asking", "Claude 在问")} <span class="meta">${items.length}</span></div>` + filterNote(items.length, total) + [...byTask].map(([t, asks]) => renderAskGroup(t, asks)).join("") + laterHtml;
 }
 
 // A task's open asks, under the reply that raised them. With several, each is answered in its own
@@ -1593,7 +1674,7 @@ function renderAsks() {
 function renderAskGroup(t, asks, extra = {}) {
   const target = groupTarget(asks);
   if (asks.length < 2) return `<div class="askset">${askReply(t, asks)}${asks.map((a) => askCard(t, a, { ...extra, extraKey: target ? extraKey(t) : "" })).join("")}${extraBox(t, target)}</div>`;
-  const sending = asks.some((a) => ui.resolving.has(a.id));
+  const sending = asks.some((a) => ui.resolving.has(a.id)), missing = asks.some((a) => askVerdict(a.id) === "missing");
   const allPush = target && asks.every((a) => wantPush(a));
   return `<div class="askgroup">${askReply(t, asks)}${asks.map((a) => askCard(t, a, { ...extra, group: true, sharedTarget: Boolean(target) })).join("")}
     ${extraBox(t, target)}
@@ -1602,7 +1683,7 @@ function renderAskGroup(t, asks, extra = {}) {
         <input type="checkbox" data-action="push-group" data-ids="${esc(asks.map((a) => a.id).join(" "))}" ${allPush ? "checked" : ""}>
         ${T("send to", "现在发给")} <b>${esc(target.title || target.project)}</b>${T(" now", "")}${target.state === "busy" ? T(" (busy — it will queue)", "（正忙——会排队）") : ""}</label>` : `<span style="flex:1"></span>`}
       ${extraToggle(t, target)}
-      <button class="btn small primary" data-action="resolve-all" data-task="${esc(t.id)}" data-ids="${esc(asks.map((a) => a.id).join(" "))}" ${sending ? "disabled" : ""}
+      <button class="btn small primary" data-action="resolve-all" data-task="${esc(t.id)}" data-ids="${esc(asks.map((a) => a.id).join(" "))}" ${sending || missing ? "disabled" : ""}
         title="${T(`Record every answer${target ? " and send them in one message" : ""}; an empty box goes as Yes — as Claude suggested (⌘Enter)`, `记下每个回答${target ? "，并合成一条消息发出" : ""}；空着的按 Claude 的建议回答（⌘回车）`)}">${sending ? T("Sending…", "发送中…") : groupSendWords(asks.map((a) => a.id))}</button>
     </div></div>`;
 }
@@ -1612,6 +1693,7 @@ function groupSendWords(ids) {
   return T(`Send ${ids.length} answers`, `发送 ${ids.length} 个回答`) + (sug ? `<span class="sug">${T(` · ${sug} as suggested`, ` · ${sug} 个按建议`)}</span>` : "") + "<kbd>⌘↩</kbd>";
 }
 function askSendWords(v) {
+  if (v === "missing") return T("Pick an option first", "先选一项");
   return (v === "suggested" ? T("✓ Go ahead as suggested", "✓ 按建议做") : v === "answer" ? T("Send answer", "发送回答")
     : `${T("Send: ", "发送：")}${esc(resInfo(v)[1])}`) + "<kbd>⌘↩</kbd>";
 }
@@ -2032,21 +2114,27 @@ function askCard(t, a, opt = {}) {
   const meta = sec ? `${secChip()}<span class="chip link" data-action="open-secretary">${esc(a.id)}</span>${ago(a.ts)}`
     : opt.inTask ? `<span class="chip">${esc(a.id)}</span>${ago(a.ts)}`
     : `<span class="chip link" data-action="goto" data-task="${esc(t.id)}">${esc(a.id)}</span>${esc(t.title)} · ${ago(a.ts)}`;
+  const o = askOpts(a), own = o && optOwn(a.id);
+  // A choice shows its note box only when asked for (＋ Note, ✎ None of these) or already written in.
+  const noteShown = !o || own || (ui.optNote && ui.optNote.has(a.id)) || Boolean(draft("note:" + a.id)) || Boolean((ui.atts[attKey] || []).length);
   return `
     <div class="card ask v-${v}${askNew(t, a) ? " chg" : ""}" data-ask="${esc(a.id)}">
       <div class="meta">${askNewTag(t, a)}${meta}</div>
-      <div class="ask-text clickable" title="${T("Show where this came from", "看看它从哪来")}" data-action="ctx" data-kind="ask" data-task="${esc(t.id)}" data-id="${esc(a.id)}">${esc(a.text)}</div>
+      <div class="ask-text clickable" title="${T("Show where this came from", "看看它从哪来")}" data-action="ctx" data-kind="ask" data-task="${esc(t.id)}" data-id="${esc(a.id)}">${esc(askQ(a))}${o && o.multi ? `<small class="qa-multi">${T("pick any", "可多选")}</small>` : ""}</div>
+      ${o ? `<div class="qchips ask-opts">${optChips(a, false, false)}<button class="qchip own ${own ? "on" : ""}" data-action="opt-own" data-id="${esc(a.id)}"
+        title="${T("None of these: answer in your own words instead", "上面都不对：不选任何一项，只发你写的话")}">✎ ${T("None of these", "都不是")}</button></div>` : ""}
       ${isLater(a) && a.later_note ? `<div class="meta later-note">${T("Put off:", "为什么推迟：")} ${esc(a.later_note)}</div>` : ""}
-      <textarea class="note grow ask-note" rows="2" data-key="note:${esc(a.id)}" data-att="${esc(attKey)}" placeholder="${esc(T("Your answer… sent empty, it's Yes — as Claude suggested · paste images too", "写你的回答……留空发送 = 按 Claude 的建议 · 可以粘贴图片"))}"
-        title="${T("Your answer in words — anything goes. Left empty, it goes as Yes, as Claude suggested. ⌘Enter sends; Enter is a new line", "用文字回答，怎么写都行。留空发送就是按 Claude 的建议。⌘回车发送，回车换行")}">${esc(draft("note:" + a.id))}</textarea>
+      ${noteShown ? `<textarea class="note grow ask-note" rows="2" data-key="note:${esc(a.id)}" data-att="${esc(attKey)}" placeholder="${esc(o ? (optOwn(a.id) ? T("Your answer, instead of the options above · paste images too", "你的回答——不选上面任何一项 · 可以粘贴图片") : T("A note sent with your pick — leave it empty to send none", "补充一句，和选的一起发；不写就不发")) : T("Your answer… sent empty, it's Yes — as Claude suggested · paste images too", "写你的回答……留空发送 = 按 Claude 的建议 · 可以粘贴图片"))}"
+        title="${T("Your answer in words — anything goes. Left empty, it goes as Yes, as Claude suggested. ⌘Enter sends; Enter is a new line", "用文字回答，怎么写都行。留空发送就是按 Claude 的建议。⌘回车发送，回车换行")}">${esc(draft("note:" + a.id))}</textarea>` : ""}
       ${attachStrip(attKey)}
       <div class="row askrow">
         ${opt.group ? `<span class="ask-tag v-${v}" title="${T("What this one goes out as when you send", "发送时这一条会怎么回答")}">${esc(verdictLabel(v))}</span>` : ""}
+        ${o && !noteShown ? `<button class="btn small ghost opt-note" data-action="opt-note" data-id="${esc(a.id)}" title="${T("Say a little more with your pick", "选了之后再补充几句")}">${T("＋ Note", "＋ 补充一句")}</button>` : ""}
         <span class="spacer"></span>
         ${opt.extraKey ? extraToggle(t, pushTarget(a)) : ""}
         <button class="btn small ghost res-drop ${pick === "drop" ? "on" : ""}" data-action="pick" data-id="${esc(a.id)}" data-res="drop" title="${esc(resInfo("drop")[2])}${T(" — click again to take it back", "——再点一下取消")}">${T("✕ No", "✕ 不要")}</button>
         <button class="btn small ghost res-more ${pick && pick !== "drop" ? "on" : ""}" data-action="more-res" data-id="${esc(a.id)}" title="${T("More answers: Later, To todo, No context", "更多回答：稍后、转待办、不了解背景")}">⋯</button>
-        ${opt.group ? "" : `<button class="btn small primary ask-send" data-action="resolve" data-id="${esc(a.id)}" data-res="${pick || "do"}"${opt.extraKey ? ` data-extra="${esc(opt.extraKey)}"` : ""} ${ui.resolving.has(a.id) ? "disabled" : ""}
+        ${opt.group ? "" : `<button class="btn small primary ask-send" data-action="resolve" data-id="${esc(a.id)}" data-res="${pick || "do"}"${opt.extraKey ? ` data-extra="${esc(opt.extraKey)}"` : ""} ${ui.resolving.has(a.id) || v === "missing" ? "disabled" : ""}
           title="${esc(pick ? resInfo(pick)[2] : resInfo("do")[2])} (⌘Enter)">${askSendWords(v)}</button>`}
       </div>
       ${ui.moreRes.has(a.id) ? `<div class="ask-menu">${ASK_MENU.map((r) => `<button class="btn small res-${r} ${pick === r ? "on" : ""}" data-action="pick" data-id="${esc(a.id)}" data-res="${r}" title="${esc(resInfo(r)[2])}">${resInfo(r)[1]}</button>`).join("")}</div>` : ""}
@@ -2127,11 +2215,11 @@ function gist(text) {
 // One line per ask and its answer. An answer of several lines goes on under its ask, indented,
 // so the next ask still starts a line of its own.
 function pushMessage(a, res, note) {
-  return `[HQ board] ${a.id} "${gist(a.text)}": ${resText(res, tidyLines(note))}`;
+  return `[HQ board] ${a.id} "${gist(askQ(a))}": ${resText(res, tidyLines(note))}`;
 }
 function pushMessageAll(answers) {
   return "[HQ board] Answers:\n" + answers.map(({ a, res, note }) =>
-    `- ${a.id} "${gist(a.text)}": ${resText(res, tidyLines(note)).replace(/\n+/g, "\n  ")}`).join("\n");
+    `- ${a.id} "${gist(askQ(a))}": ${resText(res, tidyLines(note)).replace(/\n+/g, "\n  ")}`).join("\n");
 }
 // Writing in an ask's box (or pasting an image) turns its "As suggested" into "Your answer", and
 // emptying it turns it back. Its edge, tag and Send (and its group's) change in place: rebuilding
@@ -2144,17 +2232,80 @@ function noteFlip(id) {
     const tag = c.querySelector(".ask-tag");
     if (tag) { tag.className = "ask-tag v-" + v; tag.textContent = verdictLabel(v); }
     const send = c.querySelector(".ask-send");
-    if (send) send.innerHTML = askSendWords(v);
+    if (send) { send.innerHTML = askSendWords(v); send.disabled = v === "missing" || ui.resolving.has(id); }
     const all = c.closest(".askgroup") && c.closest(".askgroup").querySelector('[data-action="resolve-all"]');
-    if (all && !all.disabled) all.innerHTML = groupSendWords(String(all.dataset.ids || "").split(" ").filter(Boolean));
+    if (all) {
+      const ids = String(all.dataset.ids || "").split(" ").filter(Boolean);
+      all.innerHTML = groupSendWords(ids);
+      all.disabled = ids.some((x) => ui.resolving.has(x) || askVerdict(x) === "missing");
+    }
   }
 }
 // An ask's note with any pasted images: Claude Code reads an image from a path in the prompt.
+// A choice's answer starts with the option(s) picked ("b) Orca"), the note after them; left as
+// Claude recommended and with no note, it is "" — Yes, as suggested, the fewest words to send.
 function answerNote(id) {
   const text = (ui.drafts["note:" + id] || "").trim();
   const imgs = (ui.atts["ask:" + id] || []).map((x) => x.path);
+  const a = askById(id);
+  if (askOpts(a) && !optOwn(id) && !askPick(id)) {
+    const c = optChosen(a);
+    if (c.is.length && !(c.rec && !text && !imgs.length)) return [optWords(a, c.is) + (text ? ` — ${text}` : ""), ...imgs].join(" ");
+  }
   return [text, ...imgs].filter(Boolean).join(" ");
 }
+// An ask written as a choice: hq parses its `a) …` lines into `opts` (hqlib ask_options) and the
+// board shows them as buttons. Untouched, it goes as the option(s) marked recommended; ✎ None of
+// these makes the note box the whole answer, else the box is a note sent along with the pick.
+// The picks are kept with the drafts ("opt:<id>": option indexes, "-" for none ticked), so they
+// survive a reload as a half-written note does.
+const askOpts = (a) => (a && a.opts && Array.isArray(a.opts.options) && a.opts.options.length ? a.opts : null);
+function askById(id) { for (const t of tasks()) for (const a of t.asks || []) if (a.id === id) return a; return null; }
+const askQ = (a) => (askOpts(a) ? a.opts.question : a.text);
+const optOwn = (id) => ui.drafts["optown:" + id] === "1";
+function optPicks(id) {
+  const v = ui.drafts["opt:" + id];
+  return v === undefined || v === "" ? null : v === "-" ? [] : String(v).split(",").map(Number).filter((i) => Number.isInteger(i));
+}
+// What a choice goes out as: the options picked, or (rec) the recommended ones. A one-choice
+// question picked and un-picked is back to the recommendation; a several-choice one, once
+// touched, is exactly its ticks.
+function optChosen(a) {
+  const o = askOpts(a), p = optPicks(a.id);
+  if (p !== null && (o.multi || p.length)) return { is: p.filter((i) => o.options[i]), rec: false };
+  const r = o.options.map((x, i) => (x.rec ? i : -1)).filter((i) => i >= 0);
+  return { is: o.multi ? r : r.slice(0, 1), rec: true };
+}
+const optWords = (a, is) => is.map((i) => `${a.opts.options[i].key}) ${a.opts.options[i].label}`).join(", ");
+function optMissing(id) {
+  const a = askById(id);
+  if (!askOpts(a)) return false;
+  if (optOwn(id)) return !(ui.drafts["note:" + id] || "").trim() && !(ui.atts["ask:" + id] || []).length;
+  return !optChosen(a).is.length;
+}
+// The options as buttons. quick (a Focus card): a one-choice question is answered by the click.
+function optChips(a, narrow, quick) {
+  const o = a.opts, c = optChosen(a), own = optOwn(a.id), busy = ui.resolving.has(a.id);
+  return o.options.map((x, i) => {
+    const on = !own && !c.rec && c.is.includes(i), def = !own && c.rec && c.is.includes(i);
+    const mark = o.multi ? (on || def ? "☑" : "☐") : narrow ? "" : x.key;
+    const act = quick && !o.multi ? `data-action="resolve" data-quick="1" data-res="do" data-opt="${i}"` : `data-action="opt-pick" data-i="${i}"`;
+    const tip = [x.desc, x.rec ? T("Recommended — it goes as this unless you pick another", "推荐——不点也按它回答") : ""].filter(Boolean).join(" · ");
+    return `<button class="qchip ${on ? "on" : ""} ${def ? "def" : ""}" ${act} data-id="${esc(a.id)}" ${busy ? "disabled" : ""} ${tip ? `title="${esc(tip)}"` : ""}>${mark ? `<span class="qc-k">${mark}</span>` : ""}${esc(x.label)}${x.rec && !narrow ? `<span class="qc-rec">${T("recommended", "推荐")}</span>` : ""}${x.desc && !narrow ? `<span class="qc-d">${esc(x.desc)}</span>` : ""}</button>`;
+  }).join("");
+}
+// A card's one-click answer: the option clicked, or a several-choice question's ticks.
+function quickNote(d) {
+  const a = askById(d.id);
+  if (!askOpts(a)) return "";
+  if (d.opt !== undefined) return optWords(a, [Number(d.opt)]);
+  const c = optChosen(a);
+  return d.optsel && !c.rec ? optWords(a, c.is) : "";
+}
+// What an answered ask leaves behind of its picks, and putting it back on Undo.
+const OPT_KEYS = ["opt:", "optown:"];
+function takeOpt(id) { const was = OPT_KEYS.map((k) => ui.drafts[k + id]); OPT_KEYS.forEach((k) => delete ui.drafts[k + id]); ui.optNote && ui.optNote.delete(id); return was; }
+function putOpt(id, was) { OPT_KEYS.forEach((k, i) => { if (was && was[i] !== undefined) ui.drafts[k + id] = was[i]; }); }
 
 function renderMyTodos() {
   const items = [];
@@ -2236,7 +2387,7 @@ function restoreLaneScrolls() {
 // Needs you: three columns — what Claude asks, what you are to do, what you jotted down — under a
 // line of totals.
 function renderNeeds() {
-  const asks = tasks().reduce((n, t) => n + openAsks(t).length, 0);
+  const asks = tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length;
   const later = tasks().reduce((n, t) => n + laterAsks(t).length, 0);
   const open = tasks().filter(isOpen);
   const todos = open.flatMap((t) => myTodos(t).map((x) => x.created).concat(t.waiting_on_me ? [t.waiting_since] : []));
@@ -2250,7 +2401,9 @@ function renderNeeds() {
     stat("ready", todos.length, T("to do", "件事要你去做"), oldDays >= 1 ? T(`oldest ${oldDays}d`, `最久的 ${oldDays} 天`) : "") +
     stat("run", unsorted, T("notes to sort", "条记下的没分拣"), recent ? T(`${recent} sorted lately`, `最近分好 ${recent} 条`) : "");
   const h = (ln, name, n, hint) => `<span class="ld"></span><span class="name">${name}</span><span class="cnt">${n}</span><span class="hint">${hint}</span>`;
-  $("#asks-h").innerHTML = h("you", T("Answer", "回答"), asks, T("Claude is asking", "Claude 在问"));
+  const rec = recAll(), recN = rec.asks.length + rec.prompts.reduce((n, x) => n + x.n, 0);
+  $("#asks-h").innerHTML = h("you", T("Answer", "回答"), asks, T("Claude is asking", "Claude 在问")) + (recN ? `<button class="btn small all-rec" data-action="all-rec"
+    title="${T("Send every choice as it stands — untouched ones as Claude recommended — and every question menu waiting in a terminal that has an answer for each question. Yes/No questions are left for you", "把每道选择题按现在的样子发出——没动过的按 Claude 的推荐；终端在等的提问，每题都有答案的也一起交回。只回答可以/不要的问题不动，留给你")}">${T(`All as recommended (${recN})`, `全部按推荐（${recN}）`)}</button>` : "");
   $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos.length, T("your todos, newest first", "你的待办，新的在前"));
   $("#notes-h").innerHTML = h("run", T("Jotted", "记下的"), unsorted, T("unsorted, and the last two days", "未分拣的，和最近两天的"));
   $("#asks").innerHTML = renderAsks();
@@ -2663,8 +2816,13 @@ const kindIcon = (pr) => (pr && pr.kind ? `<i class="ki ${esc(pr.kind)}">${KIND_
 
 // An ask on a card answers in one click — Yes or No, with no note, sent on to its session as
 // in Needs you; anything longer (a note, Later, To todo) is the drawer's, which "…" opens at it.
+// A choice shows its options instead: one click answers a one-choice question; a several-choice
+// one is ticked and sent with its own Send.
 function quickAnswer(t, a) {
   const busy = ui.resolving.has(a.id);
+  const more = `<button class="qa-b" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}"
+    title="${T("Answer with a note, Later, To todo… — opens the task at this question", "写说明、稍后、转待办……——打开任务，停在这个问题")}">…</button>`;
+  if (askOpts(a)) return `<span class="qa qa-opts">${optChips(a, true, true)}${a.opts.multi ? `<button class="qa-b qa-go" data-action="resolve" data-quick="1" data-res="do" data-optsel="1" data-id="${esc(a.id)}" ${busy || optMissing(a.id) ? "disabled" : ""}>${T("Send", "发送")}</button>` : ""}${more}</span>`;
   const btn = (r, label) => `<button class="qa-b res-${r}" data-action="resolve" data-quick="1" data-id="${esc(a.id)}" data-res="${r}" ${busy ? "disabled" : ""}
     title="${esc((RESOLUTIONS.find((x) => x[0] === r) || [])[2] || "")}">${label}</button>`;
   return `<span class="qa">${btn("do", T("Yes", "可以"))}${btn("drop", T("No", "不要"))}<button class="qa-b" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}"
@@ -2679,7 +2837,7 @@ function kcard(t, opt = {}) {
   const star = focusIds().includes(t.id);
   const asks = openAsks(t), mine = myTodos(t);
   const rows = [
-    ...asks.map((a) => `<div class="row ask-q"><span class="q">?</span>${askNewTag(t, a)}<span class="t" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}" title="${T("Answer it here or with a note — opens the task", "在详情里回答，可以写说明")}">${esc(a.text)}</span>${quickAnswer(t, a)}</div>`),
+    ...asks.map((a) => `<div class="row ask-q"><span class="q">?</span>${askNewTag(t, a)}<span class="t" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}" title="${T("Answer it here or with a note — opens the task", "在详情里回答，可以写说明")}">${esc(askQ(a))}</span>${quickAnswer(t, a)}</div>`),
     ...(t.waiting_on_me ? [`<div class="row"><span class="q">!</span><span class="t">${esc(t.waiting_on_me)}</span></div>`] : []),
     ...mine.map((x) => `<div class="row"><span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span><span class="t">${esc(x.text)}</span></div>`),
   ];
@@ -5475,6 +5633,7 @@ async function resolveAll(taskId, ids) {
   // The note under the asks (extraBox) goes to the one session they all came from, ticked or not.
   const shared = groupTarget(asks);
   const extraK = shared ? extraKey(t) : "", extra = extraK ? takeExtra(extraK) : null;
+  if (asks.some((a) => askVerdict(a.id) === "missing")) return;
   const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id),
     draft: ui.drafts["note:" + a.id], imgs: ui.atts["ask:" + a.id],
     // Taken now: a refresh during the awaits below can drop the session from ui.sessions.
@@ -5488,7 +5647,7 @@ async function resolveAll(taskId, ids) {
         x.made = await answerAsk(x.a, x.res, x.note);
         done.push(x);
         delete ui.picks[x.a.id]; ui.moreRes.delete(x.a.id); delete ui.drafts["push:" + x.a.id];
-        if (x.res !== "snooze") { delete ui.drafts["note:" + x.a.id]; delete ui.atts["ask:" + x.a.id]; }
+        if (x.res !== "snooze") { delete ui.drafts["note:" + x.a.id]; delete ui.atts["ask:" + x.a.id]; x.optWas = takeOpt(x.a.id); }
       } catch (e) { toast(`${x.a.id}: ${e.message || e}`, true); }
     }
     if (!done.length) { restoreExtra(extra, extraK); return; }
@@ -5530,6 +5689,7 @@ async function resolveAll(taskId, ids) {
         ui.drafts["note:" + x.a.id] = x.draft || "";
         if (x.imgs) ui.atts["ask:" + x.a.id] = x.imgs;
         if (x.res !== "do") ui.picks[x.a.id] = x.res;
+        putOpt(x.a.id, x.optWas);
       }
       toast(sent.length ? T("Reopened — the message already sent stays in the session", "已重新打开——已经发出的消息还留在 session 里") : T("Reopened", "已重新打开"));
       refresh();
@@ -5602,9 +5762,10 @@ document.addEventListener("click", async (ev) => {
       if (ui.resolving.has(d.id)) return;
       ui.resolving.add(d.id);
       // A card's one-click Yes / No sends no note: the card doesn't show the draft one.
-      const note = d.quick ? "" : answerNote(d.id);
+      const note = d.quick ? quickNote(d) : answerNote(d.id);
       const draftNote = ui.drafts["note:" + d.id], imgs = ui.atts["ask:" + d.id], pickWas = ui.picks[d.id];
       // Later leaves the ask open, so a half-written note and its images stay for tomorrow.
+      const optWas = d.res !== "snooze" ? takeOpt(d.id) : null;
       if (d.res !== "snooze") { delete ui.drafts["note:" + d.id]; delete ui.atts["ask:" + d.id]; }
       const a = tasks().flatMap((t) => t.asks || []).find((x) => x.id === d.id);
       const target = a && pushTarget(a);
@@ -5640,6 +5801,7 @@ document.addEventListener("click", async (ev) => {
             ui.drafts["note:" + d.id] = draftNote || "";
             if (imgs) ui.atts["ask:" + d.id] = imgs;
             if (pickWas) ui.picks[d.id] = pickWas;
+            putOpt(d.id, optWas);
             toast(push ? T(`${d.id} reopened — the message already sent stays in the session`, `${d.id} 已重新打开——已经发出的消息还留在 session 里`) : T(`${d.id} reopened`, `${d.id} 已重新打开`));
           } catch (e) { toast(String(e.message || e), true); }
           await refresh();
@@ -5648,6 +5810,7 @@ document.addEventListener("click", async (ev) => {
         // Not answered: the note and images go back where they were.
         if (draftNote) ui.drafts["note:" + d.id] = draftNote;
         if (imgs) ui.atts["ask:" + d.id] = imgs;
+        putOpt(d.id, optWas);
         restoreExtra(extra, d.extra);
         toast(String(e.message || e), true);
       }
@@ -5662,6 +5825,34 @@ document.addEventListener("click", async (ev) => {
       return render();
     }
     case "resolve-all": return resolveAll(d.task, String(d.ids || "").split(" ").filter(Boolean));
+    case "opt-pick": {
+      const a = askById(d.id), o = askOpts(a);
+      if (!o || ui.resolving.has(d.id)) return;
+      const i = Number(d.i);
+      let p = optPicks(d.id);
+      // Several: the first click starts from the recommended ticks, so it doesn't drop them.
+      if (o.multi) { if (p === null) p = optChosen(a).is.slice(); p = p.includes(i) ? p.filter((x) => x !== i) : p.concat([i]).sort((x, y) => x - y); }
+      else p = p && p.includes(i) ? [] : [i];
+      ui.drafts["opt:" + d.id] = p.length ? p.join(",") : o.multi ? "-" : "";
+      // A pick is an answer to the options: it takes back ✎ None of these (and its words) and a ✕ No.
+      if (p.length && optOwn(d.id)) { delete ui.drafts["optown:" + d.id]; delete ui.drafts["note:" + d.id]; }
+      delete ui.picks[d.id];
+      saveDrafts();
+      return render();
+    }
+    case "opt-own": case "opt-note": {
+      if (d.action === "opt-own") {
+        // Closing the box drops what was written in it: what is not shown is not sent.
+        if (optOwn(d.id)) { delete ui.drafts["optown:" + d.id]; delete ui.drafts["note:" + d.id]; }
+        else { ui.drafts["optown:" + d.id] = "1"; delete ui.picks[d.id]; }
+        saveDrafts();
+      } else (ui.optNote || (ui.optNote = new Set())).add(d.id);
+      const region = el.closest("#modal, #drawer");
+      render();
+      const box = [...document.querySelectorAll(`textarea[data-key="note:${CSS.escape(d.id)}"]`)].find((x) => x.closest("#modal, #drawer") === region);
+      if (box && (d.action === "opt-note" || optOwn(d.id))) box.focus({ preventScroll: true });
+      return;
+    }
     case "ask-reply": toggleReplyFold(d.id); return render();
     case "sess-reply": setSessReply(d.id, sessReplyOpen[d.id] !== true); return render();
     case "do-todo": return doTodo(d.task, d.text);
@@ -6210,24 +6401,19 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     case "qa-send": {
-      const qs = ui.promptPreview && ui.promptPreview.get(d.ask);
-      const answers = qs && promptAnswers({ questions: qs, ask: d.ask, picks: qaPicks(d.ask, qs.length) });
-      const busy = ui.qaBusy || (ui.qaBusy = new Set());
-      // (Nor while its dialog is sending it.)
-      if (!answers || busy.has(d.ask) || (ui.modal && ui.modal.type === "prompt" && ui.modal.ask === d.ask && ui.modal.busy)) return;
-      busy.add(d.ask);
-      qaRedraw();
-      try {
-        await api("answer-question", { session: d.session, ask: d.ask, bg: bgOf(d.session), answers });
-        qaAnswered(d.ask);
-        toast(T("Answered — it carries on", "已回答——它会接着干"));
-      } catch (e) {
-        toast(String(e.message || e), true);
-      }
-      busy.delete(d.ask);
-      qaRedraw();
+      if (await qaSend(d.session, d.ask)) toast(T("Answered — it carries on", "已回答——它会接着干"));
       return refresh();
     }
+    case "qa-note": {
+      const key = promptNoteKey({ ask: d.ask }, Number(d.q));
+      (ui.qaOwn || (ui.qaOwn = new Set())).add(key);
+      const region = el.closest("#modal, #drawer");
+      qaRedraw();
+      const box = [...document.querySelectorAll(`textarea[data-key="${CSS.escape(key)}"]`)].find((x) => x.closest("#modal, #drawer") === region);
+      if (box) box.focus({ preventScroll: true });
+      return;
+    }
+    case "all-rec": return answerAllRecommended();
     case "prompt-send": {
       const answers = ui.modal && promptAnswers(ui.modal);
       if (!answers || (ui.qaBusy && ui.qaBusy.has(ui.modal.ask))) return;   // a bar is sending it
