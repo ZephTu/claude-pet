@@ -43,7 +43,7 @@ const askPick = (id) => (ui.picks[id] && ui.picks[id] !== "do" && ui.picks[id] !
 // What an ask goes out as, which its tag and Send button say: its pick, else your words, else
 // Claude's suggestion.
 // ("missing": a choice with nothing picked and no recommended option: it can't go yet.)
-const askVerdict = (id) => askPick(id) || (optMissing(id) ? "missing" : answerNote(id) ? "answer" : "suggested");
+const askVerdict = (id) => askPick(id) || (optMissing(id) ? "missing" : optAsSuggested(id) || !answerNote(id) ? "suggested" : "answer");
 const verdictLabel = (v) => (v === "suggested" ? T("As suggested", "按建议") : v === "answer" ? T("Your answer", "你的回答")
   : v === "missing" ? T("Pick one", "还没选") : resInfo(v)[1]);
 const projects = () => (ui.board && Array.isArray(ui.board.projects) ? ui.board.projects : []);
@@ -2360,17 +2360,24 @@ function noteFlip(id) {
   }
 }
 // An ask's note with any pasted images: Claude Code reads an image from a path in the prompt.
-// A choice's answer starts with the option(s) picked ("b) Orca"), the note after them; left as
-// Claude recommended and with no note, it is "" — Yes, as suggested, the fewest words to send.
+// A choice's answer is the option(s) as words ("b) Orca"), the note after them — the
+// recommended one too: "as you suggested" would leave a session that didn't write the ask, or
+// lost it to a compaction, to guess which one.
 function answerNote(id) {
   const text = (ui.drafts["note:" + id] || "").trim();
   const imgs = (ui.atts["ask:" + id] || []).map((x) => x.path);
   const a = askById(id);
   if (askOpts(a) && !optOwn(id) && !askPick(id)) {
     const c = optChosen(a);
-    if (c.is.length && !(c.rec && !text && !imgs.length)) return [optWords(a, c.is) + (text ? ` — ${text}` : ""), ...imgs].join(" ");
+    if (c.is.length) return [optWords(a, c.is) + (text ? ` — ${text}` : ""), ...imgs].join(" ");
   }
   return [text, ...imgs].filter(Boolean).join(" ");
+}
+// A choice left as recommended, with nothing added: its tag says As suggested.
+function optAsSuggested(id) {
+  const a = askById(id);
+  if (!askOpts(a) || optOwn(id) || askPick(id) || (ui.drafts["note:" + id] || "").trim() || (ui.atts["ask:" + id] || []).length) return false;
+  return optChosen(a).rec;
 }
 // An ask written as a choice: hq parses its `a) …` lines into `opts` (hqlib ask_options) and the
 // board shows them as buttons. Untouched, it goes as the option(s) marked recommended; ✎ None of
