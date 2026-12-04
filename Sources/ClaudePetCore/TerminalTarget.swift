@@ -265,6 +265,17 @@ public enum TerminalTarget {
         return root["ok"] as? Bool == true
     }
 
+    /// The message of an Orca CLI `--json` error (`{"ok": false, "error": {"message": …}}`), on
+    /// one line and cut to 200 characters; nil when the output is no such answer.
+    public static func orcaErrorMessage(_ stdout: String) -> String? {
+        guard let data = stdout.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["ok"] as? Bool != true,
+              let msg = (root["error"] as? [String: Any])?["message"] as? String else { return nil }
+        let line = msg.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return line.isEmpty ? nil : String(line.prefix(200))
+    }
+
     /// Is this safe to interpolate into an AppleScript string literal?
     ///
     /// This is the one genuinely dangerous input in the feature: the value comes

@@ -112,5 +112,21 @@ enum OrcaPlaceTests {
         t.check("the session turning up in another pane ends the watch untyped",
                 watch([[bare], [bare, agent2]]) == [.wait(seen: "term_1"), .arrived(handle: "term_2")])
         t.check("the default settle is 3 s of half-second polls", OrcaPlace.WakeWatch().settlePolls == 6)
+
+        // Resuming in another terminal: Orca's sleeping tabs for the session are closed first.
+        t.check("a place with no live terminal is asleep",
+                OrcaPlace.asleep(places: [place, place2], terminals: [term()]) == [place2])
+        t.check("an orphaned terminal leaves its place asleep",
+                OrcaPlace.asleep(places: [place], terminals: [term(orphaned: true)]) == [place])
+        t.check("a sleeping place can't be closed yet", OrcaPlace.closing(place, terminals: []) == nil)
+        let alone = OrcaPlace.closing(place, terminals: [term(), term("tab2", "leaf2", handle: "term_2")])
+        t.check("a pane alone in its tab closes the whole tab", alone?.handle == "term_1" && alone?.wholeTab == true)
+        let split = OrcaPlace.closing(place, terminals: [term(), term("tab1", "leaf2", handle: "term_2")])
+        t.check("a pane beside another closes on its own", split?.handle == "term_1" && split?.wholeTab == false)
+
+        t.check("an Orca error's message is read out of its JSON",
+                TerminalTarget.orcaErrorMessage(#"{"ok":false,"error":{"code":"no_active_worktree","message":"No active\nworktree"}}"#) == "No active worktree")
+        t.check("a success is no error", TerminalTarget.orcaErrorMessage(#"{"ok":true,"result":{}}"#) == nil)
+        t.check("plain text is no Orca error", TerminalTarget.orcaErrorMessage("orca: not running") == nil)
     }
 }

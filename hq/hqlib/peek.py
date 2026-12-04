@@ -7,7 +7,7 @@ import re
 import time
 
 from .core import die, load_json, local_dt, one_line, strip_hq_blocks, ts_seconds
-from .sessions import LAST_REPLY_MAX, load_state, PET_SESSIONS, pid_alive, saved_reply
+from .sessions import LAST_REPLY_MAX, last_terminal, load_state, PET_SESSIONS, pid_alive, saved_reply
 from .cards import find_card, parse_card
 
 
@@ -1093,7 +1093,8 @@ def cmd_peek(args):
 
 def cmd_history(args):
     """The sessions that have worked on a task (newest first), with what's needed to resume one:
-    full id, the directory it ran in, its name, when it was last active, its last words."""
+    full id, the directory it ran in, its name, when it was last active, its last words, and the
+    terminal it last ran in (as the pet's hook recorded it; None when it didn't)."""
     meta = parse_card(find_card(args.task))
     seen, rows = set(), []
     for short in reversed(list(meta.get("sessions") or [])):
@@ -1112,6 +1113,7 @@ def cmd_history(args):
             "lastAt": dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds"),
             "live": live,
             "lastText": " ".join(last.split())[:160],
+            "terminal": last_terminal(os.path.basename(path)[:-6]),
         })
     rows.sort(key=lambda r: r["lastAt"], reverse=True)
     if args.json:
