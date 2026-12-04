@@ -2239,7 +2239,7 @@ function askCard(t, a, opt = {}) {
     <div class="card ask v-${v}${askNew(t, a) ? " chg" : ""}" data-ask="${esc(a.id)}">
       <div class="meta">${askNewTag(t, a)}${meta}</div>
       <div class="ask-text clickable" title="${T("Show where this came from", "看看它从哪来")}" data-action="ctx" data-kind="ask" data-task="${esc(t.id)}" data-id="${esc(a.id)}">${esc(askQ(a))}${o && o.multi ? `<small class="qa-multi">${T("pick any", "可多选")}</small>` : ""}</div>
-      ${o ? `<div class="qchips ask-opts">${optChips(a, false, false)}<button class="qchip own ${own ? "on" : ""}" data-action="opt-own" data-id="${esc(a.id)}"
+      ${o ? `<div class="qchips ask-opts">${optChips(a, false)}<button class="qchip own ${own ? "on" : ""}" data-action="opt-own" data-id="${esc(a.id)}"
         title="${T("None of these: answer in your own words instead", "上面都不对：不选任何一项，只发你写的话")}">✎ ${T("None of these", "都不是")}</button></div>` : ""}
       ${isLater(a) && a.later_note ? `<div class="meta later-note">${T("Put off:", "为什么推迟：")} ${esc(a.later_note)}</div>` : ""}
       ${noteShown ? `<textarea class="note grow ask-note" rows="2" data-key="note:${esc(a.id)}" data-att="${esc(attKey)}" placeholder="${esc(o ? (optOwn(a.id) ? T("Your answer, instead of the options above · paste images too", "你的回答——不选上面任何一项 · 可以粘贴图片") : T("A note sent with your pick — leave it empty to send none", "补充一句，和选的一起发；不写就不发")) : T("Your answer… sent empty, it's Yes — as Claude suggested · paste images too", "写你的回答……留空发送 = 按 Claude 的建议 · 可以粘贴图片"))}"
@@ -2401,25 +2401,17 @@ function optMissing(id) {
   if (optOwn(id)) return !(ui.drafts["note:" + id] || "").trim() && !(ui.atts["ask:" + id] || []).length;
   return !optChosen(a).is.length;
 }
-// The options as buttons. quick (a Focus card): a one-choice question is answered by the click.
-function optChips(a, narrow, quick) {
+// The options as buttons. A click picks (the ask's card and the task's card share the picks);
+// Send is what answers.
+function optChips(a, narrow) {
   const o = a.opts, c = optChosen(a), own = optOwn(a.id), busy = ui.resolving.has(a.id);
   return o.options.map((x, i) => {
     const on = !own && !c.rec && c.is.includes(i), def = !own && c.rec && c.is.includes(i);
     const mark = o.multi ? (on || def ? "☑" : "☐") : narrow ? "" : x.key;
-    const act = quick && !o.multi ? `data-action="resolve" data-quick="1" data-res="do" data-opt="${i}"` : `data-action="opt-pick" data-i="${i}"`;
+    const act = `data-action="opt-pick" data-i="${i}"`;
     const tip = [x.desc, x.rec ? T("Recommended — it goes as this unless you pick another", "推荐——不点也按它回答") : ""].filter(Boolean).join(" · ");
     return `<button class="qchip ${on ? "on" : ""} ${def ? "def" : ""}" ${act} data-id="${esc(a.id)}" ${busy ? "disabled" : ""} ${tip ? `title="${esc(tip)}"` : ""}>${mark ? `<span class="qc-k">${mark}</span>` : ""}${esc(x.label)}${x.rec && !narrow ? `<span class="qc-rec">${T("recommended", "推荐")}</span>` : ""}${x.desc && !narrow ? `<span class="qc-d">${esc(x.desc)}</span>` : ""}</button>`;
   }).join("");
-}
-// A card's one-click answer: the option clicked, or a several-choice question's ticks.
-function quickNote(d) {
-  const a = askById(d.id);
-  if (!askOpts(a)) return "";
-  // The recommended option clicked is the plain "as suggested": the fewest words to send.
-  if (d.opt !== undefined) return (a.opts.options[Number(d.opt)] || {}).rec ? "" : optWords(a, [Number(d.opt)]);
-  // A several-choice Send: what the ask's card would send — its ticks, or None of these' words.
-  return d.optsel ? answerNote(d.id) : "";
 }
 // What an answered ask leaves behind of its picks, and putting it back on Undo.
 const OPT_KEYS = ["opt:", "optown:"];
@@ -2935,17 +2927,31 @@ const kindIcon = (pr) => (pr && pr.kind ? `<i class="ki ${esc(pr.kind)}">${KIND_
 
 // An ask on a card answers in one click — Yes or No, with no note, sent on to its session as
 // in Needs you; anything longer (a note, Later, To todo) is the drawer's, which "…" opens at it.
-// A choice shows its options instead: one click answers a one-choice question; a several-choice
-// one is ticked and sent with its own Send.
+// An ask on a task's card: its options, or Yes / No, are picks — nothing goes until the card's
+// Send, which answers all the task's asks in one message (cardSend). A Yes / No ask must be
+// picked there (or answered in words, or given an answer from ⋯): a card is too small a place to
+// let an untouched one go as Yes. Yes is kept as the pick "do" (askPick reads it as no pick).
 function quickAnswer(t, a) {
   const busy = ui.resolving.has(a.id);
   const more = `<button class="qa-b" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}"
     title="${T("Answer with a note, Later, To todo… — opens the task at this question", "写说明、稍后、转待办……——打开任务，停在这个问题")}">…</button>`;
-  if (askOpts(a)) return `<span class="qa qa-opts">${optChips(a, true, true)}${a.opts.multi ? `<button class="qa-b qa-go" data-action="resolve" data-quick="1" data-res="do" data-optsel="1" data-id="${esc(a.id)}" ${busy || optMissing(a.id) ? "disabled" : ""}>${T("Send", "发送")}</button>` : ""}${more}</span>`;
-  const btn = (r, label) => `<button class="qa-b res-${r}" data-action="resolve" data-quick="1" data-id="${esc(a.id)}" data-res="${r}" ${busy ? "disabled" : ""}
+  if (askOpts(a)) return `<span class="qa qa-opts">${optChips(a, true)}${more}</span>`;
+  const btn = (r, label) => `<button class="qa-b res-${r} ${ui.picks[a.id] === r ? "on" : ""}" data-action="card-pick" data-id="${esc(a.id)}" data-res="${r}" ${busy ? "disabled" : ""}
     title="${esc((RESOLUTIONS.find((x) => x[0] === r) || [])[2] || "")}">${label}</button>`;
-  return `<span class="qa">${btn("do", T("Yes", "可以"))}${btn("drop", T("No", "不要"))}<button class="qa-b" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}"
-    title="${T("Answer with a note, Later, To todo… — opens the task at this question", "写说明、稍后、转待办……——打开任务，停在这个问题")}">…</button></span>`;
+  return `<span class="qa">${btn("do", T("Yes", "可以"))}${btn("drop", T("No", "不要"))}${more}</span>`;
+}
+// Whether a card's ask has an answer to send: a choice with a pick (or its recommendation), a
+// Yes / No picked, words written for it, or an answer from ⋯.
+const cardReady = (a) => askOpts(a) ? !optMissing(a.id) : Boolean(ui.picks[a.id]) || Boolean(answerNote(a.id));
+// The card's Send, under its asks — only when every open ask is on the card: what isn't shown
+// isn't sent.
+function cardSend(t, asks) {
+  const busy = asks.some((a) => ui.resolving.has(a.id));
+  const left = asks.filter((a) => !cardReady(a)).length;
+  const words = busy ? T("Sending…", "发送中…") : left ? T(`${left} to pick`, `还差 ${left} 个没选`)
+    : asks.length > 1 ? T(`Send ${asks.length} answers`, `发送 ${asks.length} 个回答`) : T("Send answer", "发送回答");
+  return `<div class="kc-send"><button class="qa-b qa-go" data-action="card-send" data-task="${esc(t.id)}" ${busy || left ? "disabled" : ""}
+    title="${T("Answer all of them in one message to the session; a choice left alone goes as recommended", "把这些回答合成一条消息发给 session；没动过的选择题按推荐")}">${words}</button></div>`;
 }
 
 // A task's card on the boards. Clicking it opens the side drawer with everything; the card itself
@@ -2961,7 +2967,8 @@ function kcard(t, opt = {}) {
     ...mine.map((x) => `<div class="row"><span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span><span class="t">${esc(x.text)}</span></div>`),
   ];
   const max = opt.compact ? 1 : 2;
-  const you = rows.length ? `<div class="kc-you">${rows.slice(0, max).join("")}${rows.length > max ? `<span class="more" data-action="ask-answer" data-task="${esc(t.id)}">${T(`${rows.length - max} more →`, `还有 ${rows.length - max} 件 →`)}</span>` : ""}</div>` : "";
+  const send = asks.length && asks.length <= max ? cardSend(t, asks) : "";
+  const you = rows.length ? `<div class="kc-you">${rows.slice(0, max).join("")}${send}${rows.length > max ? `<span class="more" data-action="ask-answer" data-task="${esc(t.id)}">${T(`${rows.length - max} more →`, `还有 ${rows.length - max} 件 →`)}</span>` : ""}</div>` : "";
   const next = t.next && ln !== "done" ? `<div class="kc-next"><b>${ln === "blocked" ? T("Waiting on", "在等") : T("Next", "下一步")}</b>${esc(t.next)}</div>` : "";
   const flags = list(ui.flags[t.id]);
   const chg = ui.drawer === t.id ? "" : chgTag(t);
@@ -5883,8 +5890,7 @@ document.addEventListener("click", async (ev) => {
       // one answer per ask, even if the button is clicked again while it's being sent
       if (ui.resolving.has(d.id)) return;
       ui.resolving.add(d.id);
-      // A card's one-click Yes / No sends no note: the card doesn't show the draft one.
-      const note = d.quick ? quickNote(d) : answerNote(d.id);
+      const note = answerNote(d.id);
       const draftNote = ui.drafts["note:" + d.id], imgs = ui.atts["ask:" + d.id], pickWas = ui.picks[d.id];
       // Later leaves the ask open, so a half-written note and its images stay for tomorrow.
       const optWas = d.res !== "snooze" ? takeOpt(d.id) : null;
@@ -5892,7 +5898,7 @@ document.addEventListener("click", async (ev) => {
       const a = tasks().flatMap((t) => t.asks || []).find((x) => x.id === d.id);
       const target = a && pushTarget(a);
       // The note under a lone ask (extraBox): sent with the answer, ticked or not.
-      const extra = d.extra && target && !d.quick ? takeExtra(d.extra) : null;
+      const extra = d.extra && target ? takeExtra(d.extra) : null;
       if (extra) render();
       const push = Boolean(target) && (wantPush(a) || Boolean(extra));
       delete ui.drafts["push:" + d.id];
@@ -5961,6 +5967,20 @@ document.addEventListener("click", async (ev) => {
       delete ui.picks[d.id];
       saveDrafts();
       return render();
+    }
+    case "card-pick": {
+      // A task card's Yes / No: picked, or no pick when clicked again. Needs you shows the same.
+      if (ui.picks[d.id] === d.res) delete ui.picks[d.id]; else ui.picks[d.id] = d.res;
+      if (d.res !== "drop") ui.moreRes.delete(d.id);
+      saveDrafts();
+      return render();
+    }
+    case "card-send": {
+      const t = taskById(d.task);
+      const asks = t ? openAsks(t) : [];
+      if (!asks.length || !asks.every(cardReady)) return;
+      // The task's shared note (Needs you's ＋ Add a note) isn't on the card: it stays there.
+      return resolveAll(t.id, asks.map((a) => a.id), true);
     }
     case "opt-own": case "opt-note": {
       if (d.action === "opt-own") {

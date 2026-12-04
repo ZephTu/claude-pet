@@ -1425,9 +1425,13 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .kc-you .qa { display: flex; gap: 4px; flex-basis: 100%; padding-left: 19px; }
 .kc-you .qa-opts { flex-wrap: wrap; }
 .kc-you .qa-opts .qchip { font-size: 11.5px; padding: 2px 8px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kc-you .qa-opts .qa-go { border-color: var(--accent); color: var(--accent); }
-.kc.compact .kc-you .qa { display: none; }
-.kc.compact .kc-you .ask-q:hover .qa { display: flex; }
+.kc-send { display: flex; justify-content: flex-end; }
+.kc-you .qa-go { border-color: var(--accent); color: var(--accent); font-weight: 600; padding: 4px 9px; }
+.kc-you .qa-go:disabled { border-color: var(--line); color: var(--faint); font-weight: 400; }
+.qa-b.res-do.on { background: var(--wash-teal); border-color: var(--teal); }
+.qa-b.res-drop.on { background: var(--wash-red); border-color: var(--red); }
+.kc.compact .kc-you .qa, .kc.compact .kc-send { display: none; }
+.kc.compact .kc-you .ask-q:hover .qa, .kc.compact .kc-you:hover .kc-send { display: flex; }
 .qa-b { font: inherit; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
 .qa-b:hover { border-color: var(--accent); }
 .qa-b.res-do:hover { background: var(--wash-teal); border-color: var(--teal); }
