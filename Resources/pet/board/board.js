@@ -598,6 +598,7 @@ function pruneDrafts() {
   for (const k of Object.keys(ui.drafts)) if (/^(?:add)?grant:/.test(k)) delete ui.drafts[k];   // retired standing grants
   for (const k of Object.keys(ui.atts)) { const m = /^ask:(.+)$/.exec(k); if (m && gone(m[1])) delete ui.atts[k]; }
   for (const id of Object.keys(ui.picks)) if (gone(id)) delete ui.picks[id];
+  if (ui.optNote) for (const id of [...ui.optNote]) if (gone(id)) ui.optNote.delete(id);
   // A held prompt's own words and plan feedback go once no session is held on it any more
   // (answered in its terminal, or it timed out). Only on a read that has the pet's dots: without
   // the pet there is nothing to tell a held prompt by.
@@ -606,7 +607,8 @@ function pruneDrafts() {
     const held = new Set(dots.map((p) => p.promptAsk).filter(Boolean));
     if (ui.modal && ui.modal.ask) held.add(ui.modal.ask);
     for (const k of Object.keys(ui.drafts)) { const m = /^(?:(?:qother|qnote):(.+):\d+|planfb:(.+))$/.exec(k); if (m && !held.has(m[1] || m[2])) delete ui.drafts[k]; }
-    if (ui.qaOwn) for (const k of [...ui.qaOwn]) { const m = /^qother:(.+):\d+$/.exec(k); if (m && !held.has(m[1])) ui.qaOwn.delete(k); }
+    if (ui.qaOwn) for (const k of [...ui.qaOwn]) { const m = /^(?:qother|qnote):(.+):\d+$/.exec(k); if (m && !held.has(m[1])) ui.qaOwn.delete(k); }
+    if (ui.qaTouched) for (const k of [...ui.qaTouched]) { const m = /^(.+):\d+$/.exec(k); if (m && !held.has(m[1])) ui.qaTouched.delete(k); }
   }
   // The note under a task's asks (extraBox) goes once the task has none open to send it with.
   const asking = new Set(tasks().filter((t) => openAsks(t).length).map((t) => t.id));
@@ -756,12 +758,22 @@ function qaPicks(ask, n) {
   return all.get(ask);
 }
 // How many questions still have neither a pick nor your own words.
-const qaLeft = (ask, qs) => qs.filter((q, i) => !qaPicks(ask, qs.length)[i].size && !(draft(promptOtherKey({ ask }, i)) || "").trim() && !qaRecs(q).length).length;
+const qaLeft = (ask, qs) => qs.filter((q, i) => !qaPicks(ask, qs.length)[i].size && !(draft(promptOtherKey({ ask }, i)) || "").trim() && !qaRecsFor(ask, i, q).length).length;
 // An option Claude marked as recommended — "(Recommended)" ends its label, as Claude Code writes
 // it, or （推荐）: a question left untouched goes as it. The label goes back exactly as it was.
 const REC_LABEL_RE = /\s*[(（]\s*(?:recommended|推荐)\s*[)）]/i;
 const qaRecs = (q) => (Array.isArray(q.options) ? q.options : []).filter((o) => o && o.label && REC_LABEL_RE.test(o.label)).map((o) => o.label).slice(0, q.multiSelect ? 99 : 1);
 const promptNoteKey = (m, i) => `qnote:${m.ask}:${i}`;
+// A pick-any question once touched is exactly its ticks, none ticked included: its first click
+// starts from the recommended ticks, and the recommendation no longer stands in after that.
+const qaTouched = () => ui.qaTouched || (ui.qaTouched = new Set());
+const qaRecsFor = (ask, i, q) => q.multiSelect && qaTouched().has(`${ask}:${i}`) ? [] : qaRecs(q);
+// The first click on a pick-any question: its picks start from what was shown ticked.
+function qaSeed(ask, i, q, cur) {
+  if (!q.multiSelect || qaTouched().has(`${ask}:${i}`)) return;
+  if (!cur.size && !(draft(promptOtherKey({ ask }, i)) || "").trim()) qaRecs(q).forEach((l) => cur.add(l));
+  qaTouched().add(`${ask}:${i}`);
+}
 const qaLeftText = (left) => left ? T(`${left} to go`, `还差 ${left} 题`) : T("All answered", "都答好了");
 // The questions as buttons: ○/◉ for one choice (a second click takes it back), ☐/☑ for several.
 // "Your own words" opens a box under them: for one choice it replaces the pick, for several it
@@ -776,7 +788,7 @@ function qaBody(sid, ask, qs, narrow) {
     const ownOpen = Boolean(own) || (ui.qaOwn && ui.qaOwn.has(key));
     const noteOpen = Boolean(note) || (ui.qaOwn && ui.qaOwn.has(nkey));
     // Untouched, the recommended option(s) are what goes: drawn dashed, as ticked by default.
-    const recs = !picks[i].size && !(own || "").trim() ? qaRecs(q) : [];
+    const recs = !picks[i].size && !(own || "").trim() ? qaRecsFor(ask, i, q) : [];
     const chips = opts.map((o) => {
       const on = picks[i].has(o.label) || recs.includes(o.label);
       const rec = REC_LABEL_RE.test(o.label);
@@ -821,10 +833,13 @@ function qaSync(el) {
       if (d) d.remove();
     });
   }
-  if (!q.multiSelect) document.querySelectorAll(`.qchip[data-action="qa-pick"][data-ask="${CSS.escape(ask)}"][data-q="${i}"]`).forEach((b) => {
-    const def = !el.value.trim() && !qaPicks(ask, qs.length)[i].size && qaRecs(q).includes(b.dataset.label);
+  const [onS, offS] = q.multiSelect ? ["☑", "☐"] : ["◉", "○"];
+  const picked = qaPicks(ask, qs.length)[i];
+  document.querySelectorAll(`.qchip[data-action="qa-pick"][data-ask="${CSS.escape(ask)}"][data-q="${i}"]`).forEach((b) => {
+    if (picked.has(b.dataset.label)) return;
+    const def = !el.value.trim() && !picked.size && qaRecsFor(ask, Number(i), q).includes(b.dataset.label);
     b.classList.toggle("def", def);
-    b.firstChild.textContent = b.firstChild.textContent.replace(def ? "○" : "◉", def ? "◉" : "○");
+    b.firstChild.textContent = b.firstChild.textContent.replace(def ? offS : onS, def ? onS : offS);
   });
   const left = qaLeft(ask, qs);
   document.querySelectorAll(`.qform[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
@@ -839,6 +854,7 @@ function qaAnswered(ask) {
   if (ui.qaSent.size > 40) ui.qaSent.delete(ui.qaSent.values().next().value);
   if (ui.qaPicks) ui.qaPicks.delete(ask);
   if (ui.qaOwn) for (const k of [...ui.qaOwn]) if (k.includes(ask)) ui.qaOwn.delete(k);
+  if (ui.qaTouched) for (const k of [...ui.qaTouched]) if (k.startsWith(`${ask}:`)) ui.qaTouched.delete(k);
   for (const k of Object.keys(ui.drafts)) if (k.includes(ask)) delete ui.drafts[k];
   saveDrafts();
 }
@@ -912,7 +928,7 @@ function promptAnswers(m) {
     const picked = [...(m.picks[i] || [])];
     const own = (draft(promptOtherKey(m, i)) || "").trim();
     let parts = q.multiSelect ? [...picked, ...(own ? [own] : [])] : own ? [own] : picked.slice(0, 1);
-    if (!parts.length) parts = qaRecs(q);
+    if (!parts.length) parts = qaRecsFor(m.ask, i, q);
     if (!parts.length) return null;
     // A note rides on the answer text: Claude reads it there for certain, one field fewer to trust.
     const note = (draft(promptNoteKey(m, i)) || "").trim();
@@ -943,9 +959,11 @@ function drawPrompt() {
   } else {
     body = m.questions.map((q, i) => {
       const picked = m.picks[i] || new Set();
+      // Untouched, the recommended option(s) go, as on the bars: drawn dashed and ticked.
+      const recs = !picked.size && !(draft(promptOtherKey(m, i)) || "").trim() ? qaRecsFor(m.ask, i, q) : [];
       const opts = (Array.isArray(q.options) ? q.options : []).map((o) => {
-        const on = picked.has(o.label);
-        return `<button class="qopt ${on ? "on" : ""}" data-action="prompt-pick" data-q="${i}" data-label="${esc(o.label)}">
+        const on = picked.has(o.label) || recs.includes(o.label);
+        return `<button class="qopt ${picked.has(o.label) ? "on" : ""} ${recs.includes(o.label) ? "def" : ""}" data-action="prompt-pick" data-q="${i}" data-label="${esc(o.label)}">
           <span class="qo-l">${q.multiSelect ? (on ? "☑" : "☐") : on ? "◉" : "○"} ${esc(o.label)}</span>
           ${o.description ? `<span class="qo-d">${esc(o.description)}</span>` : ""}</button>`;
       }).join("");
@@ -954,6 +972,7 @@ function drawPrompt() {
         <div class="q-text">${esc(q.question || "")}</div>
         <div class="qopts">${opts}</div>
         <input class="q-other" data-key="${esc(promptOtherKey(m, i))}" value="${esc(draft(promptOtherKey(m, i)))}" placeholder="${T("Or in your own words…", "或者自己写…")}">
+        <input class="q-other" data-key="${esc(promptNoteKey(m, i))}" value="${esc(draft(promptNoteKey(m, i)))}" placeholder="${T("A note sent with your pick — leave it empty to send none", "补充一句，和选的一起发；不写就不发")}">
       </section>`;
     }).join("");
     foot = `<div class="prompt-foot"><div class="row-btns">
@@ -983,6 +1002,18 @@ function syncPromptButtons(el) {
       m.picks[i] = new Set();
       document.querySelectorAll(`#modal .qopt[data-q="${i}"]`).forEach((b) => { b.classList.remove("on"); b.querySelector(".qo-l").textContent = "○ " + b.dataset.label; });
     }
+  }
+  if (other) {   // own words take the dashed default away, an emptied box brings it back
+    const i = Number(other[1]);
+    const q = m.questions[i] || {};
+    const [onS, offS] = q.multiSelect ? ["☑", "☐"] : ["◉", "○"];
+    const picked = m.picks[i] || new Set();
+    document.querySelectorAll(`#modal .qopt[data-q="${i}"]`).forEach((b) => {
+      if (picked.has(b.dataset.label)) return;
+      const def = !el.value.trim() && !picked.size && qaRecsFor(m.ask, i, q).includes(b.dataset.label);
+      b.classList.toggle("def", def);
+      b.querySelector(".qo-l").textContent = `${def ? onS : offS} ${b.dataset.label}`;
+    });
   }
   const send = $("#modal [data-action=prompt-send]");
   if (send) send.disabled = m.busy || !promptAnswers(m);
@@ -1639,7 +1670,11 @@ async function answerAllRecommended() {
   const byTask = new Map();
   for (const [t, a] of asks) byTask.set(t.id, (byTask.get(t.id) || []).concat([a.id]));
   // One resolveAll per task: one message per session, and its toast's Undo reopens that task's.
-  for (const [tid, ids] of byTask) await resolveAll(tid, ids);
+  // A task's shared note goes only when every open ask of it goes with it.
+  for (const [tid, ids] of byTask) {
+    const t = taskById(tid);
+    await resolveAll(tid, ids, !t || openAsks(t).some((a) => !ids.includes(a.id)));
+  }
   if (n && !byTask.size) toast(T(`${n} question menu${n === 1 ? "" : "s"} answered — they carry on`, `交回了 ${n} 个终端里的提问——它们会接着干`));
   return refresh();
 }
@@ -2298,9 +2333,10 @@ function optChips(a, narrow, quick) {
 function quickNote(d) {
   const a = askById(d.id);
   if (!askOpts(a)) return "";
-  if (d.opt !== undefined) return optWords(a, [Number(d.opt)]);
-  const c = optChosen(a);
-  return d.optsel && !c.rec ? optWords(a, c.is) : "";
+  // The recommended option clicked is the plain "as suggested": the fewest words to send.
+  if (d.opt !== undefined) return (a.opts.options[Number(d.opt)] || {}).rec ? "" : optWords(a, [Number(d.opt)]);
+  // A several-choice Send: what the ask's card would send — its ticks, or None of these' words.
+  return d.optsel ? answerNote(d.id) : "";
 }
 // What an answered ask leaves behind of its picks, and putting it back on Undo.
 const OPT_KEYS = ["opt:", "optown:"];
@@ -5626,14 +5662,15 @@ const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, 
 
 // Record the answers to a task's asks (the ones shown: ids), then type them into their session as
 // one message. An ask with no pick is a Yes: its words, or "as you suggested" when it has none.
-async function resolveAll(taskId, ids) {
+// keepExtra: leave the task's shared note for later (All as recommended sends only some asks).
+async function resolveAll(taskId, ids, keepExtra) {
   const t = taskById(taskId);
   const asks = t ? openAsks(t).filter((a) => ids.includes(a.id) && !ui.resolving.has(a.id)) : [];
   if (!asks.length) return;
   // The note under the asks (extraBox) goes to the one session they all came from, ticked or not.
-  const shared = groupTarget(asks);
-  const extraK = shared ? extraKey(t) : "", extra = extraK ? takeExtra(extraK) : null;
   if (asks.some((a) => askVerdict(a.id) === "missing")) return;
+  const shared = groupTarget(asks);
+  const extraK = shared && !keepExtra ? extraKey(t) : "", extra = extraK ? takeExtra(extraK) : null;
   const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id),
     draft: ui.drafts["note:" + a.id], imgs: ui.atts["ask:" + a.id],
     // Taken now: a refresh during the awaits below can drop the session from ui.sessions.
@@ -6351,6 +6388,7 @@ document.addEventListener("click", async (ev) => {
       if (!m || m.type !== "prompt") return;
       const q = m.questions[Number(d.q)] || {};
       const cur = m.picks[d.q] || new Set();
+      qaSeed(m.ask, Number(d.q), q, cur);
       if (q.multiSelect) { cur.has(d.label) ? cur.delete(d.label) : cur.add(d.label); m.picks[d.q] = cur; }
       else {
         m.picks[d.q] = cur.has(d.label) ? new Set() : new Set([d.label]);
@@ -6370,6 +6408,7 @@ document.addEventListener("click", async (ev) => {
       const q = qs && qs[Number(d.q)];
       if (!q || (ui.qaBusy && ui.qaBusy.has(d.ask))) return;
       const cur = qaPicks(d.ask, qs.length)[d.q];
+      qaSeed(d.ask, Number(d.q), q, cur);
       if (q.multiSelect) cur.has(d.label) ? cur.delete(d.label) : cur.add(d.label);
       else {
         const had = cur.has(d.label);

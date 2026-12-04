@@ -278,7 +278,8 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
 
    `hq board --json` gives such an ask an `opts` field (`question`, `multi`, and `options` of
    `key`, `label`, `desc`, `rec`), and the board shows the options as buttons; with any other
-   text after the options the ask has no `opts` and shows as plain text. The rules ask Claude
+   text after the options, or with neither mark (a yes/no question may list what it does), the
+   ask has no `opts` and shows as plain text. A separator inside `code` doesn't split a label. The rules ask Claude
    for 2–4 options with the recommended one first.
 
    What is *not* an ask, as the protocol tells the session: something for you to do or try —

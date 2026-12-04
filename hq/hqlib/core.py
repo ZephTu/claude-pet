@@ -111,15 +111,24 @@ def block_items(body):
 
 ASK_OPTION_RE = re.compile(r"^\s*([a-h])[.)）]\s*(\S.*)$")
 ASK_REC_RE = re.compile(r"\s*[(（]\s*(?:recommended|推荐)\s*[)）]", re.I)
-ASK_MULTI_RE = re.compile(r"\s*[(（]\s*(?:pick any|可多选)\s*[)）]\s*$", re.I)
+ASK_MULTI_RE = re.compile(r"\s*[(（]\s*(?:pick any|可多选)\s*[)）]\s*$", re.I | re.M)
 ASK_DESC_RE = re.compile(r"：|: | — ")
+
+
+def _split_desc(body):
+    """`label: what it means` at the first separator outside `code` (`mode: fast` is one label)."""
+    for m in ASK_DESC_RE.finditer(body):
+        if body.count("`", 0, m.start()) % 2 == 0:
+            return body[:m.start()], body[m.end():]
+    return body, ""
 
 
 def ask_options(text):
     """An ask written as a choice — the question, then 2–6 option lines `a) <label>: <what it means>`,
     one marked (recommended) / （推荐）, the question ending in (pick any) / （可多选） when several may
     be picked — as {"question", "multi", "options": [{"key", "label", "desc", "rec"}]}, for the board
-    to show as buttons. None for any other ask: it is answered as before, Yes / No / in words."""
+    to show as buttons. None for any other ask: it is answered as before, Yes / No / in words —
+    and for a list with neither mark, which may be a yes/no question spelling out what it does."""
     head, opts = [], []
     for line in str(text).split("\n"):
         m = ASK_OPTION_RE.match(line)
@@ -135,11 +144,13 @@ def ask_options(text):
         return None
     question = "\n".join(head)
     multi = bool(ASK_MULTI_RE.search(question))
+    if not multi and not any(ASK_REC_RE.search(b) for _, b in opts):
+        return None
     out = []
     for key, body in opts:
         rec = bool(ASK_REC_RE.search(body))
         body = ASK_REC_RE.sub("", body).strip()
-        label, desc = (ASK_DESC_RE.split(body, 1) + [""])[:2]
+        label, desc = _split_desc(body)
         out.append({"key": key, "label": label.strip() or body, "desc": desc.strip(), "rec": rec})
     return {"question": ASK_MULTI_RE.sub("", question).strip(), "multi": multi, "options": out}
 

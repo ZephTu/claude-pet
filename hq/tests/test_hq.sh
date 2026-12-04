@@ -177,8 +177,14 @@ import sys; sys.path.insert(0, sys.argv[1])
 from hqlib.core import ask_options as f
 assert f("Ship it?") is None and f("Q\n a) only one") is None
 assert f("Q\n a) x\n b) y\nthen more words") is None and f("Q\n b) x\n c) y") is None
-o = f("Q\n  a) long option\n     wrapped\n  b) two — what it means")
+o = f("Q\n  a) long option\n     wrapped (recommended)\n  b) two — what it means")
 assert [x["label"] for x in o["options"]] == ["long option wrapped", "two"] and o["options"][1]["desc"] == "what it means", o
+# Neither mark: maybe a yes/no question listing what it does — not a forced choice.
+assert f("Merge PR #12 and release?\n  a) merges to main\n  b) tags v1.2") is None
+o = f("Which mode?\n  a) `mode: fast` (recommended)\n  b) `mode: safe`: slower")
+assert [x["label"] for x in o["options"]] == ["`mode: fast`", "`mode: safe`"] and o["options"][1]["desc"] == "slower", o
+o = f("Which ones? (pick any)\nthey all cost a run\n  a) x\n  b) y")
+assert o["multi"] and o["question"] == "Which ones?\nthey all cost a run", o
 PYT
 "$HQ" ask resolve T-001.1 do "go with v2" --via board
 ctx="$(hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"

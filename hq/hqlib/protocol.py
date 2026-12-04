@@ -53,8 +53,8 @@ project: <an existing project's name — only to move the task to it>
    When nothing left can move until someone else acts (a review, a merge, another team) — @me
    todos for afterwards included — write `status: blocked` and say in `next:` who or what it
    waits on; the todos stay @me todos.
-2. An ask is only for an answer you are blocked on and only the user can give: a choice with no
-   sensible default, a requirement you don't have, or a go-ahead for something outward-facing or
+2. An ask is only for an answer you are blocked on and only the user can give: a choice that is
+   the user's to make, a requirement you don't have, or a go-ahead for something outward-facing or
    hard to undo (merge, push, publish, an install that restarts what the user is using, money).
    End your reply with one self-contained question per item in this block (tracked until
    answered; the task then shows as waiting on the user, and the user has to answer each one).
