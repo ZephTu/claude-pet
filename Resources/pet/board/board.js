@@ -596,6 +596,16 @@ function pruneDrafts() {
   for (const k of Object.keys(ui.drafts)) if (/^(?:add)?grant:/.test(k)) delete ui.drafts[k];   // retired standing grants
   for (const k of Object.keys(ui.atts)) { const m = /^ask:(.+)$/.exec(k); if (m && gone(m[1])) delete ui.atts[k]; }
   for (const id of Object.keys(ui.picks)) if (gone(id)) delete ui.picks[id];
+  // A held prompt's own words and plan feedback go once no session is held on it any more
+  // (answered in its terminal, or it timed out). Only on a read that has the pet's dots: without
+  // the pet there is nothing to tell a held prompt by.
+  const dots = Object.values(ui.dots || {});
+  if (dots.length) {
+    const held = new Set(dots.map((p) => p.promptAsk).filter(Boolean));
+    if (ui.modal && ui.modal.ask) held.add(ui.modal.ask);
+    for (const k of Object.keys(ui.drafts)) { const m = /^(?:qother:(.+):\d+|planfb:(.+))$/.exec(k); if (m && !held.has(m[1] || m[2])) delete ui.drafts[k]; }
+    if (ui.qaOwn) for (const k of [...ui.qaOwn]) { const m = /^qother:(.+):\d+$/.exec(k); if (m && !held.has(m[1])) ui.qaOwn.delete(k); }
+  }
   // The note under a task's asks (extraBox) goes once the task has none open to send it with.
   const asking = new Set(tasks().filter((t) => openAsks(t).length).map((t) => t.id));
   for (const id of [...ui.extraOpen]) if (!asking.has(id)) ui.extraOpen.delete(id);
@@ -728,7 +738,7 @@ function promptBar(s, p, narrow) {
   const head = `<div class="ap-head"><span class="ap-k">${plan ? T("Plan", "计划") : n > 1 ? T(`Question · ${n}`, `提问 · ${n} 题`) : T("Question", "提问")}</span>
       <button class="btn small ${n ? "ghost" : "primary"}" data-action="open-prompt" data-session="${esc(s.sessionId)}"
         ${n ? `title="${T("Open it in a dialog, with every option's description", "在对话框里打开，看每个选项的说明")}"` : ""}>${plan ? T("Review plan…", "看计划…") : n ? T("Open…", "展开…") : T("Answer…", "回答…")}</button></div>`;
-  if (n) return `<div class="approve prompt qa" data-ask="${esc(p.promptAsk)}">${head}${qaBody(s.sessionId, p.promptAsk, qs, narrow)}</div>`;
+  if (n) return `<div class="approve prompt qbar" data-ask="${esc(p.promptAsk)}">${head}${qaBody(s.sessionId, p.promptAsk, qs, narrow)}</div>`;
   // A plan, or a question whose menu hasn't been read yet (promptPreview).
   const what = esc(s.waitingOn || (plan ? T("A plan is ready for your approval", "计划写好了，等你批准") : T("It asked you a question", "它问了你一个问题")));
   return `<div class="approve prompt">${head}<div class="ap-what">${what}</div></div>`;
@@ -795,10 +805,12 @@ function qaSync(el) {
     document.querySelectorAll(`.qchip[data-action="qa-pick"][data-ask="${CSS.escape(ask)}"][data-q="${i}"]`).forEach((b) => {
       b.classList.remove("on");
       b.firstChild.textContent = b.firstChild.textContent.replace("◉", "○");
+      const d = b.closest(".qa-q").querySelector(".qa-d");   // a narrow bar's line for the pick
+      if (d) d.remove();
     });
   }
   const left = qaLeft(ask, qs);
-  document.querySelectorAll(`.qa[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
+  document.querySelectorAll(`.qbar[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
     bar.querySelector(".qa-left").textContent = qaLeftText(left);
     bar.querySelector('[data-action="qa-send"]').disabled = Boolean(left) || Boolean(ui.qaBusy && ui.qaBusy.has(ask));
   });
@@ -834,6 +846,8 @@ function promptPreview(sid, ask) {
     seen.set(ask, d.questions.filter((q) => q && typeof q === "object"));
     ui.pendingRender = true;
     flushPending();
+    // Peek's bar too, when it shows this session: its own redraws follow its transcript.
+    if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary && ui.modal.sid === sid) redrawPeek(ui.modal);
   }, retry);
   return null;
 }
@@ -844,7 +858,7 @@ async function openPrompt(sid) {
   catch (e) { return toast(String(e.message || e), true); }
   const s = ui.sessions.find((x) => x.sessionId === sid);
   ui.modal = { type: "prompt", sid, title: (s && (s.title || s.project)) || sid.slice(0, 8), kind: d.kind, ask: d.ask,
-    plan: d.plan || "", questions: Array.isArray(d.questions) ? d.questions : [], busy: false };
+    plan: d.plan || "", questions: Array.isArray(d.questions) ? d.questions.filter((q) => q && typeof q === "object") : [], busy: false };
   // The same picks the bars on the page show (qaPicks): what was ticked there is ticked here.
   ui.modal.picks = qaPicks(d.ask, ui.modal.questions.length);
   drawPrompt();
@@ -1068,10 +1082,11 @@ async function readBoard(force) {
     takeSeen(pet.seenCards, readNo);
     absorbOwn(readNo);
     baselineSeen();
-    if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary && document.visibilityState === "visible") markPeekSeen(ui.modal.sid);
     if ($("#pairing")) $("#pairing").hidden = true;
     pruneDrafts();
     ui.sessions = mergeBackground(sessions, JSON.parse(agentsText || "[]"));
+    // (After the sessions: which task a session works on is this read's.)
+    if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary && document.visibilityState === "visible") markPeekSeen(ui.modal.sid);
     $("#error").hidden = true;
   } catch (e) {
     $("#error").textContent = String(e.message || e);
@@ -1768,7 +1783,7 @@ const boardInFront = () => document.visibilityState === "visible" && document.ha
 // the app (BoardSeen), one record for the Mac's board and every phone's: a card read on the phone
 // is read on the Mac too. What differs now marks the card ("updated"), its new asks ("new"), and,
 // in the drawer, each thing that changed, for as long as the drawer stays open. Opening the
-// drawer reads the card; a Peek reads the asks its session raised. A card the store doesn't know
+// drawer reads the card; so does a Peek of its session (markPeekSeen). A card the store doesn't know
 // yet (the first time, a new task) starts out read. What you change yourself, from this board, is
 // read as you make it (absorbOwn).
 const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
@@ -1920,14 +1935,22 @@ function markCardSeen(t, opened) {
 }
 // A Peek shows its session's conversation, asks and all: those asks are read, and so is the card
 // of the task it works on — what the card says it did is what you just read — so its "updated" tag
-// goes with the session's "new" one: on opening, and while it stays open with the board in front
-// (as the drawer's card is).
-function markPeekSeen(sid, opened) {
+// goes with the session's "new" one, on opening and while it stays open (on the same terms as the
+// pet's dot: the page showing). Not asks another session of that task raised: Peek didn't show
+// them, so they keep their "new". And not while the task's drawer is open under the Peek: the
+// drawer reads its card itself, and marks what changed (markCardSeen).
+function markPeekSeen(sid) {
   if (!ui.seenCards || !sid) return;
   const put = {};
   const s = ui.sessions.find((x) => x.sessionId === sid);
   const own = s && s.task ? taskById(s.task) : null;
-  if (own && own.id !== secId() && ui.seenCards[own.id] && (opened || document.hasFocus()) && (cardChanges(own) || NO_CHANGE).any) put[own.id] = cardSnap(own);
+  if (own && own.id !== secId() && ui.drawer !== own.id && ui.seenCards[own.id] && (cardChanges(own) || NO_CHANGE).any) {
+    const seenA = new Set(list(ui.seenCards[own.id].a));
+    const snap = cardSnap(own);
+    const other = new Set(pendingAsks(own).filter((a) => a.session && a.session !== sid).map((a) => a.id));
+    snap.a = snap.a.filter((id) => seenA.has(id) || !other.has(id));
+    put[own.id] = snap;
+  }
   for (const t of tasks()) {
     const seen = ui.seenCards[t.id];
     if (!seen || put[t.id]) continue;
@@ -2709,8 +2732,7 @@ function kcardSessions(t, opt) {
 // card doesn't drag then: a click on an option that moved a pixel would pick the card up instead.
 function kcPrompting(t) {
   const s = kcSession(t);
-  const p = s && (ui.dots || {})[s.sessionId];
-  return Boolean(p && p.state === "waiting" && (p.promptAsk || (p.asks === "permission" && p.askId)));
+  return Boolean(s && approveBar(s, true));   // (none once answered here: ui.qaSent)
 }
 // A reply box on the card, under its sessions line: the same message box as the drawer's row and
 // Peek's (one draft). The line's message button opens it for the session the line shows, and it
@@ -3774,7 +3796,7 @@ async function openPeek(sid, back, opt = {}) {
                fullTools: new Set(), todoOpen: false,
                // Just started from the board: not live yet, but not ended either — it is coming up.
                starting: Boolean(opt.starting) && !s, startedAt: Date.now() };
-  markPeekSeen(ui.modal.sid, true);
+  markPeekSeen(ui.modal.sid);
   drawPeek(true);
   await refreshPeek(true);
 }
@@ -3786,9 +3808,12 @@ function closePeek() {
     clearTimeout(ui.hlTimer);
     ui.hlTimer = setTimeout(() => { if (ui.hlSession === sid) { ui.hlSession = null; render(); } }, 4000);
   }
+  const was = ui.modal;
   ui.modal = null;
   $("#modal").hidden = true;
   $("#modal").innerHTML = "";
+  // What was picked or written in a question's dialog shows in the bars on the page.
+  if (was && was.type === "prompt") render();
 }
 async function refreshPeek(first) {
   const m = ui.modal;
@@ -3832,7 +3857,9 @@ async function refreshPeek(first) {
   // Two parts: the conversation (messages, tool rows: what a rebuild redraws) and the live lines
   // above it (status, todos). While Claude works, its token count changes on every poll; that
   // alone only redraws those lines, so the list you are reading or scrolling is left alone.
-  const bodySig = JSON.stringify([msgs, act.items, s ? liveState(s) : null]);
+  // So does the prompt it is held on (Peek's bar under the list: approveBar), and whether that
+  // question's options have arrived.
+  const bodySig = JSON.stringify([msgs, act.items, s ? liveState(s) : null, s ? peekPromptSig(s) : null]);
   // (The secretary's window shows neither tokens nor todos: only the turn ending counts there.)
   const sig = bodySig + "\u0001" + JSON.stringify(m.secretary ? [act.turn && act.turn.done] : [act.turn, act.todos, act.queued, s ? s.waitingOn || "" : null, s ? s.phase || "" : null]);
   if (sig === m.sig && !changed) return;
@@ -3850,6 +3877,12 @@ async function refreshPeek(first) {
   if (!first && !changed && peekScrolling()) { m.next = next; return holdPeek(m); }
   applyPeek(m, next);
   drawPeek(first);
+}
+function peekPromptSig(s) {
+  const p = (ui.dots || {})[s.sessionId];
+  if (!p || p.state !== "waiting") return null;
+  const qs = p.promptAsk && ui.promptPreview ? ui.promptPreview.get(p.promptAsk) : null;
+  return [p.asks || "", p.askId || "", p.promptAsk || "", p.askKind || "", Array.isArray(qs)];
 }
 function applyPeek(m, next) {
   m.next = null;
@@ -3933,13 +3966,20 @@ function drawPeek(toBottom) {
   const typing = active && box.contains(active) && active.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd, active.dataset.key] : null;
   const taScrolls = textScrolls(box);
   const scroll = peekScrollGrab(box, m);
+  // The question box under the list scrolls on its own (several questions on a phone): a pick
+  // redraws it, and it stays where you were.
+  const pp0 = box.querySelector(".pprompt"), ppScroll = pp0 ? pp0.scrollTop : 0;
   const s = ui.sessions.find((x) => x.sessionId === m.sid) || {};
   const key = m.sid;
   const prompt = m.live && canMessage(s) && onPrompt(s);
   // The prompt it is held on, answered here when the pet holds it (approveBar): then the box
   // under it says so instead of sending you to the terminal.
   const pbar = m.live ? approveBar(s) : "";
-  const onPromptText = pbar ? T("Answer the prompt above first, then message it", "先处理上面的提问，再给它发消息") : ON_PROMPT();
+  // Answered here, until the hook lets go of it: no bar, and nothing to answer in the terminal.
+  const pd = (ui.dots || {})[s.sessionId];
+  const sent = !pbar && pd && pd.promptAsk && ui.qaSent && ui.qaSent.has(pd.promptAsk);
+  const onPromptText = pbar ? T("Answer the prompt above first, then message it", "先处理上面的提问，再给它发消息")
+    : sent ? T("Answered — it carries on in a moment", "已回答——它马上接着干") : ON_PROMPT();
   const canSend = m.live && canMessage(s);
   const noSend = m.starting ? T("Starting the session — you can type here as soon as it is up", "session 正在启动——起来后就可以在这里输入") : !m.live ? T("This session has ended — history only", "这个 session 已结束——只能看历史") : T("Not supported in this terminal", "这个终端不支持");
   const msgs = m.msgs;
@@ -3990,6 +4030,8 @@ function drawPeek(toBottom) {
     if (ta) { ta.focus(); ta.setSelectionRange(typing[0], typing[1]); }
   }
   restoreTextScrolls(box, taScrolls);
+  const pp = box.querySelector(".pprompt");
+  if (pp && ppScroll) pp.scrollTop = ppScroll;
   slashPlace();
   peekScrollPut(box, m, scroll, toBottom);
 }
@@ -5763,8 +5805,9 @@ document.addEventListener("click", async (ev) => {
     case "decide": {
       if (d.behavior === "allow" && !(ui.allowArmed && ui.allowArmed.ask === d.ask)) {
         clearTimeout(ui.allowArmed && ui.allowArmed.timer);
-        ui.allowArmed = { ask: d.ask, timer: setTimeout(() => { ui.allowArmed = null; render(); }, 6000) };
-        return render();
+        // (Peek shows the box too: qaRedraw draws it there as well.)
+        ui.allowArmed = { ask: d.ask, timer: setTimeout(() => { ui.allowArmed = null; qaRedraw(); }, 6000) };
+        return qaRedraw();
       }
       clearTimeout(ui.allowArmed && ui.allowArmed.timer);
       ui.allowArmed = null;
@@ -6116,9 +6159,15 @@ document.addEventListener("click", async (ev) => {
       if (q.multiSelect) { cur.has(d.label) ? cur.delete(d.label) : cur.add(d.label); m.picks[d.q] = cur; }
       else {
         m.picks[d.q] = cur.has(d.label) ? new Set() : new Set([d.label]);
-        // A pick replaces your own words for a single-choice question.
-        if (m.picks[d.q].size) { delete ui.drafts[promptOtherKey(m, Number(d.q))]; saveDrafts(); }
+        // A pick replaces your own words for a single-choice question (and closes the bars' box).
+        if (m.picks[d.q].size) {
+          const key = promptOtherKey(m, Number(d.q));
+          delete ui.drafts[key];
+          if (ui.qaOwn) ui.qaOwn.delete(key);
+          saveDrafts();
+        }
       }
+      render();   // the bars on the page show the same picks
       return drawPrompt();
     }
     case "qa-pick": {
@@ -6160,7 +6209,8 @@ document.addEventListener("click", async (ev) => {
       const qs = ui.promptPreview && ui.promptPreview.get(d.ask);
       const answers = qs && promptAnswers({ questions: qs, ask: d.ask, picks: qaPicks(d.ask, qs.length) });
       const busy = ui.qaBusy || (ui.qaBusy = new Set());
-      if (!answers || busy.has(d.ask)) return;
+      // (Nor while its dialog is sending it.)
+      if (!answers || busy.has(d.ask) || (ui.modal && ui.modal.type === "prompt" && ui.modal.ask === d.ask && ui.modal.busy)) return;
       busy.add(d.ask);
       qaRedraw();
       try {
@@ -6176,7 +6226,7 @@ document.addEventListener("click", async (ev) => {
     }
     case "prompt-send": {
       const answers = ui.modal && promptAnswers(ui.modal);
-      if (!answers) return;
+      if (!answers || (ui.qaBusy && ui.qaBusy.has(ui.modal.ask))) return;   // a bar is sending it
       return promptSubmit("answer-question", { answers }, T("Answered — it carries on", "已回答——它会接着干"));
     }
     case "plan-approve": return promptSubmit("plan-approve", {}, T("Approved — pressed Enter in its terminal", "已批准——在它的终端里按了回车"));
@@ -6337,7 +6387,7 @@ document.addEventListener("input", (ev) => {
   if (el.id === "search") { ui.filter = el.value; return render(); }
   if (el.dataset.key) { ui.drafts[el.dataset.key] = el.value; saveDrafts(); }
   if (ui.modal && ui.modal.type === "prompt" && el.closest("#modal")) syncPromptButtons(el);
-  if (el.closest(".qa")) qaSync(el);
+  if (el.closest(".qbar")) qaSync(el);
   const note = /^note:(.+)$/.exec(el.dataset.key || "");
   if (note) noteFlip(note[1]);
   if (el.dataset.field) render();
@@ -6674,7 +6724,7 @@ document.addEventListener("scroll", (ev) => { if (ev.target.id !== "slash") slas
 // The button ⌘Enter presses for a text box, or null when it has none.
 function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
-  if (el.closest(".qa")) return near(".qa", "qa-send");   // your own words for a question: Send answers
+  if (el.closest(".qbar")) return near(".qbar", "qa-send");   // your own words for a question: Send answers
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
   if (el.classList.contains("logbox")) return near(".addbox", "add-log");
