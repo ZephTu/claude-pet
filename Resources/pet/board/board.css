@@ -1431,7 +1431,8 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .qa-b.res-do.on { background: var(--wash-teal); border-color: var(--teal); }
 .qa-b.res-drop.on { background: var(--wash-red); border-color: var(--red); }
 .kc.compact .kc-you .qa, .kc.compact .kc-send { display: none; }
-.kc.compact .kc-you .ask-q:hover .qa, .kc.compact .kc-you:hover .kc-send { display: flex; }
+.kc.compact .kc-you:hover .qa, .kc.compact .kc-you:hover .kc-send { display: flex; }
+.kc-you .qa-tag { align-self: center; font-size: 11px; color: var(--accent); white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
 .qa-b { font: inherit; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
 .qa-b:hover { border-color: var(--accent); }
 .qa-b.res-do:hover { background: var(--wash-teal); border-color: var(--teal); }

@@ -2931,18 +2931,30 @@ const kindIcon = (pr) => (pr && pr.kind ? `<i class="ki ${esc(pr.kind)}">${KIND_
 // Send, which answers all the task's asks in one message (cardSend). A Yes / No ask must be
 // picked there (or answered in words, or given an answer from ⋯): a card is too small a place to
 // let an untouched one go as Yes. Yes is kept as the pick "do" (askPick reads it as no pick).
-function quickAnswer(t, a) {
+function quickAnswer(t, a, sendable) {
   const busy = ui.resolving.has(a.id);
   const more = `<button class="qa-b" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}"
     title="${T("Answer with a note, Later, To todo… — opens the task at this question", "写说明、稍后、转待办……——打开任务，停在这个问题")}">…</button>`;
-  if (askOpts(a)) return `<span class="qa qa-opts">${optChips(a, true)}${more}</span>`;
+  // More asks than the card shows: no Send here, so no picks either — answered in Needs you.
+  if (!sendable) return `<span class="qa">${more}</span>`;
+  const tag = cardTag(a);
+  if (askOpts(a)) return `<span class="qa qa-opts">${optChips(a, true)}${tag}${more}</span>`;
   const btn = (r, label) => `<button class="qa-b res-${r} ${ui.picks[a.id] === r ? "on" : ""}" data-action="card-pick" data-id="${esc(a.id)}" data-res="${r}" ${busy ? "disabled" : ""}
     title="${esc((RESOLUTIONS.find((x) => x[0] === r) || [])[2] || "")}">${label}</button>`;
-  return `<span class="qa">${btn("do", T("Yes", "可以"))}${btn("drop", T("No", "不要"))}${more}</span>`;
+  return `<span class="qa">${btn("do", T("Yes", "可以"))}${btn("drop", T("No", "不要"))}${tag}${more}</span>`;
+}
+// What an ask was given in Needs you or the drawer that its buttons on the card don't show —
+// words, an image, ✕ No on a choice, an answer from ⋯ — so the card's Send sends nothing unseen.
+function cardTag(a) {
+  const pick = askPick(a.id);
+  const words = (ui.drafts["note:" + a.id] || "").trim(), imgs = (ui.atts["ask:" + a.id] || []).length;
+  const label = pick && (askOpts(a) || pick !== "drop") ? resInfo(pick)[1]
+    : words || imgs ? (askOpts(a) && !optOwn(a.id) ? T("＋ note", "＋ 补充") : T("✎ your words", "✎ 你写的")) : "";
+  return label ? `<span class="qa-tag" title="${esc(words || T("Given in Needs you — opens the task to see it", "在 Needs you 里给的——打开任务看"))}">${esc(label)}</span>` : "";
 }
 // Whether a card's ask has an answer to send: a choice with a pick (or its recommendation), a
 // Yes / No picked, words written for it, or an answer from ⋯.
-const cardReady = (a) => askOpts(a) ? !optMissing(a.id) : Boolean(ui.picks[a.id]) || Boolean(answerNote(a.id));
+const cardReady = (a) => askOpts(a) ? askVerdict(a.id) !== "missing" : ui.picks[a.id] === "do" || Boolean(askPick(a.id)) || Boolean(answerNote(a.id));
 // The card's Send, under its asks — only when every open ask is on the card: what isn't shown
 // isn't sent.
 function cardSend(t, asks) {
@@ -2950,7 +2962,7 @@ function cardSend(t, asks) {
   const left = asks.filter((a) => !cardReady(a)).length;
   const words = busy ? T("Sending…", "发送中…") : left ? T(`${left} to pick`, `还差 ${left} 个没选`)
     : asks.length > 1 ? T(`Send ${asks.length} answers`, `发送 ${asks.length} 个回答`) : T("Send answer", "发送回答");
-  return `<div class="kc-send"><button class="qa-b qa-go" data-action="card-send" data-task="${esc(t.id)}" ${busy || left ? "disabled" : ""}
+  return `<div class="kc-send"><button class="qa-b qa-go" data-action="card-send" data-task="${esc(t.id)}" data-ids="${esc(asks.map((a) => a.id).join(" "))}" ${busy || left ? "disabled" : ""}
     title="${T("Answer all of them in one message to the session; a choice left alone goes as recommended", "把这些回答合成一条消息发给 session；没动过的选择题按推荐")}">${words}</button></div>`;
 }
 
@@ -2961,13 +2973,13 @@ function kcard(t, opt = {}) {
   const ln = lane(t);
   const star = focusIds().includes(t.id);
   const asks = openAsks(t), mine = myTodos(t);
+  const max = opt.compact ? 1 : 2, sendable = asks.length <= max;
   const rows = [
-    ...asks.map((a) => `<div class="row ask-q"><span class="q">?</span>${askNewTag(t, a)}<span class="t" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}" title="${T("Answer it here or with a note — opens the task", "在详情里回答，可以写说明")}">${esc(askQ(a))}</span>${quickAnswer(t, a)}</div>`),
+    ...asks.map((a) => `<div class="row ask-q"><span class="q">?</span>${askNewTag(t, a)}<span class="t" data-action="ask-answer" data-task="${esc(t.id)}" data-id="${esc(a.id)}" title="${T("Answer it here or with a note — opens the task", "在详情里回答，可以写说明")}">${esc(askQ(a))}</span>${quickAnswer(t, a, sendable)}</div>`),
     ...(t.waiting_on_me ? [`<div class="row"><span class="q">!</span><span class="t">${esc(t.waiting_on_me)}</span></div>`] : []),
     ...mine.map((x) => `<div class="row"><span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span><span class="t">${esc(x.text)}</span></div>`),
   ];
-  const max = opt.compact ? 1 : 2;
-  const send = asks.length && asks.length <= max ? cardSend(t, asks) : "";
+  const send = asks.length && sendable ? cardSend(t, asks) : "";
   const you = rows.length ? `<div class="kc-you">${rows.slice(0, max).join("")}${send}${rows.length > max ? `<span class="more" data-action="ask-answer" data-task="${esc(t.id)}">${T(`${rows.length - max} more →`, `还有 ${rows.length - max} 件 →`)}</span>` : ""}</div>` : "";
   const next = t.next && ln !== "done" ? `<div class="kc-next"><b>${ln === "blocked" ? T("Waiting on", "在等") : T("Next", "下一步")}</b>${esc(t.next)}</div>` : "";
   const flags = list(ui.flags[t.id]);
@@ -5762,7 +5774,7 @@ async function resolveAll(taskId, ids, keepExtra) {
   if (asks.some((a) => askVerdict(a.id) === "missing")) return;
   const shared = groupTarget(asks);
   const extraK = shared && !keepExtra ? extraKey(t) : "", extra = extraK ? takeExtra(extraK) : null;
-  const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id),
+  const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id), pickWas: ui.picks[a.id],
     draft: ui.drafts["note:" + a.id], imgs: ui.atts["ask:" + a.id],
     // Taken now: a refresh during the awaits below can drop the session from ui.sessions.
     target: pushTarget(a), push: Boolean(pushTarget(a)) && (wantPush(a) || Boolean(extra)) }));
@@ -5816,7 +5828,7 @@ async function resolveAll(taskId, ids, keepExtra) {
       for (const x of done) {
         ui.drafts["note:" + x.a.id] = x.draft || "";
         if (x.imgs) ui.atts["ask:" + x.a.id] = x.imgs;
-        if (x.res !== "do") ui.picks[x.a.id] = x.res;
+        if (x.pickWas) ui.picks[x.a.id] = x.pickWas;
         putOpt(x.a.id, x.optWas);
       }
       toast(sent.length ? T("Reopened — the message already sent stays in the session", "已重新打开——已经发出的消息还留在 session 里") : T("Reopened", "已重新打开"));
@@ -5976,9 +5988,10 @@ document.addEventListener("click", async (ev) => {
       return render();
     }
     case "card-send": {
-      const t = taskById(d.task);
-      const asks = t ? openAsks(t) : [];
-      if (!asks.length || !asks.every(cardReady)) return;
+      // Exactly the asks the card drew: one that came in while the button was held isn't seen.
+      const t = taskById(d.task), ids = String(d.ids || "").split(" ").filter(Boolean);
+      const asks = t ? openAsks(t).filter((a) => ids.includes(a.id)) : [];
+      if (!asks.length || asks.length !== ids.length || !asks.every(cardReady)) return;
       // The task's shared note (Needs you's ＋ Add a note) isn't on the card: it stays there.
       return resolveAll(t.id, asks.map((a) => a.id), true);
     }
