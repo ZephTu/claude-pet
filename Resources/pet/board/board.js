@@ -699,9 +699,12 @@ function ctxTag(s) {
 // Allow takes two clicks, and the second must land on the same prompt: the board rebuilds every few
 // seconds and rows can move, so a first click only arms THIS askId ("Allow?"); a click on another
 // row's Allow arms that one instead of approving it.
-function approveBar(s) {
+// `narrow`: a Focus card's width — a question's options show without their descriptions.
+function approveBar(s, narrow) {
   const p = (ui.dots || {})[s.sessionId];
-  if (p && p.state === "waiting" && p.promptAsk) return ui.approvedPlans && ui.approvedPlans.has(p.promptAsk) ? "" : promptBar(s, p);
+  if (p && p.state === "waiting" && p.promptAsk) {
+    return (ui.approvedPlans && ui.approvedPlans.has(p.promptAsk)) || (ui.qaSent && ui.qaSent.has(p.promptAsk)) ? "" : promptBar(s, p, narrow);
+  }
   if (!p || p.state !== "waiting" || p.asks !== "permission" || !p.askId) return "";
   const armed = ui.allowArmed && ui.allowArmed.ask === p.askId;
   const data = `data-session="${esc(s.sessionId)}" data-ask="${esc(p.askId)}"`;
@@ -711,23 +714,104 @@ function approveBar(s) {
       <button class="btn small ghost" data-action="decide" data-behavior="deny" ${data}>${T("Deny", "拒绝")}</button></div>
     <code class="ap-what">${esc(p.approveText || s.waitingOn || T("this tool call", "这次工具调用"))}</code></div>`;
 }
-// A question menu (AskUserQuestion) or a plan (ExitPlanMode) the session has up in its terminal,
-// answered here in a dialog (openPrompt): the pet-emit holding the prompt hands the picks, or the
-// feedback, back to Claude Code; a plan is approved by pressing Enter in the terminal (a hook's
-// "allow" is ignored for it). Shown only while the pet is holding the prompt (`promptAsk`).
-function promptBar(s, p) {
+// A question menu (AskUserQuestion) or a plan (ExitPlanMode) the session has up in its terminal.
+// A question is answered right in the bar (qaBody): every question's options are buttons, and Send
+// answers is on once each has a pick or your own words; the dialog (openPrompt, "Open…") shows the
+// same picks with each option's description in full. A plan is reviewed in the dialog. The
+// pet-emit holding the prompt hands the picks, or the feedback, back to Claude Code; a plan is
+// approved by pressing Enter in the terminal (a hook's "allow" is ignored for it). Shown only
+// while the pet is holding the prompt (`promptAsk`).
+function promptBar(s, p, narrow) {
   const plan = p.askKind === "plan";
-  // A question's own words and choices, so it can be read here before opening the dialog.
   const qs = plan ? null : promptPreview(s.sessionId, p.promptAsk);
-  const what = qs && qs.length
-    ? qs.map((q) => {
-        const opts = (Array.isArray(q.options) ? q.options : []).map((o) => (o && o.label) || "").filter(Boolean);
-        return `<div class="ap-q">${esc(q.question || "")}</div>${opts.length ? `<div class="ap-opts">${opts.map(esc).join(" · ")}</div>` : ""}`;
-      }).join("")
-    : esc(s.waitingOn || (plan ? T("A plan is ready for your approval", "计划写好了，等你批准") : T("It asked you a question", "它问了你一个问题")));
-  return `<div class="approve prompt"><div class="ap-head"><span class="ap-k">${plan ? T("Plan", "计划") : T("Question", "提问")}</span>
-      <button class="btn small primary" data-action="open-prompt" data-session="${esc(s.sessionId)}">${plan ? T("Review plan…", "看计划…") : T("Answer…", "回答…")}</button></div>
-    <div class="ap-what">${what}</div></div>`;
+  const n = qs ? qs.length : 0;
+  const head = `<div class="ap-head"><span class="ap-k">${plan ? T("Plan", "计划") : n > 1 ? T(`Question · ${n}`, `提问 · ${n} 题`) : T("Question", "提问")}</span>
+      <button class="btn small ${n ? "ghost" : "primary"}" data-action="open-prompt" data-session="${esc(s.sessionId)}"
+        ${n ? `title="${T("Open it in a dialog, with every option's description", "在对话框里打开，看每个选项的说明")}"` : ""}>${plan ? T("Review plan…", "看计划…") : n ? T("Open…", "展开…") : T("Answer…", "回答…")}</button></div>`;
+  if (n) return `<div class="approve prompt qa" data-ask="${esc(p.promptAsk)}">${head}${qaBody(s.sessionId, p.promptAsk, qs, narrow)}</div>`;
+  // A plan, or a question whose menu hasn't been read yet (promptPreview).
+  const what = esc(s.waitingOn || (plan ? T("A plan is ready for your approval", "计划写好了，等你批准") : T("It asked you a question", "它问了你一个问题")));
+  return `<div class="approve prompt">${head}<div class="ap-what">${what}</div></div>`;
+}
+// The picks made for one prompt, by its id: one Set per question. The card's bar, the session
+// rows, Peek and the dialog all show the same prompt, so a pick made in one is in all of them.
+function qaPicks(ask, n) {
+  const all = ui.qaPicks || (ui.qaPicks = new Map());
+  if (!all.has(ask)) {
+    all.set(ask, Array.from({ length: n }, () => new Set()));
+    if (all.size > 20) all.delete(all.keys().next().value);
+  }
+  return all.get(ask);
+}
+// How many questions still have neither a pick nor your own words.
+const qaLeft = (ask, qs) => qs.filter((q, i) => !qaPicks(ask, qs.length)[i].size && !(draft(promptOtherKey({ ask }, i)) || "").trim()).length;
+const qaLeftText = (left) => left ? T(`${left} to go`, `还差 ${left} 题`) : T("All answered", "都答好了");
+// The questions as buttons: ○/◉ for one choice (a second click takes it back), ☐/☑ for several.
+// "Your own words" opens a box under them: for one choice it replaces the pick, for several it
+// goes with them. Narrow, the options leave their descriptions out, but for the one picked.
+function qaBody(sid, ask, qs, narrow) {
+  const picks = qaPicks(ask, qs.length);
+  const data = `data-session="${esc(sid)}" data-ask="${esc(ask)}"`;
+  const body = qs.map((q, i) => {
+    const opts = Array.isArray(q.options) ? q.options.filter((o) => o && o.label) : [];
+    const key = promptOtherKey({ ask }, i);
+    const own = draft(key);
+    const ownOpen = Boolean(own) || (ui.qaOwn && ui.qaOwn.has(key));
+    const chips = opts.map((o) => {
+      const on = picks[i].has(o.label);
+      return `<button class="qchip ${on ? "on" : ""}" data-action="qa-pick" ${data} data-q="${i}" data-label="${esc(o.label)}" ${o.description ? `title="${esc(o.description)}"` : ""}>
+        ${q.multiSelect ? (on ? "☑" : "☐") : on ? "◉" : "○"} ${esc(o.label)}${!narrow && o.description ? `<span class="qc-d">${esc(o.description)}</span>` : ""}</button>`;
+    }).join("");
+    const picked = narrow && !q.multiSelect ? opts.find((o) => picks[i].has(o.label) && o.description) : null;
+    return `<div class="qa-q">
+      <div class="qa-t">${q.header && qs.length > 1 ? `<span class="qa-h">${esc(q.header)}</span>` : ""}${esc(q.question || "")}${q.multiSelect ? `<small>${T("pick any", "可多选")}</small>` : ""}</div>
+      <div class="qchips">${chips}<button class="qchip own ${ownOpen ? "on" : ""}" data-action="qa-own" ${data} data-q="${i}">✎ ${T("Own words", "自己写")}</button></div>
+      ${picked ? `<div class="qa-d">${esc(picked.description)}</div>` : ""}
+      ${ownOpen ? `<textarea class="grow qa-own" rows="1" data-key="${esc(key)}" placeholder="${q.multiSelect ? T("Goes with the ones ticked", "和勾选的一起发") : T("Replaces the pick above", "写了就代替上面的选择")}">${esc(own)}</textarea>` : ""}
+    </div>`;
+  }).join("");
+  const left = qaLeft(ask, qs);
+  const busy = ui.qaBusy && ui.qaBusy.has(ask);
+  return `${body}<div class="qa-foot"><span class="qa-left">${qaLeftText(left)}</span>
+    <button class="btn small primary" data-action="qa-send" ${data} ${left || busy ? "disabled" : ""}>${T("Send answers", "发送回答")}</button></div>`;
+}
+// Draws again everything that shows a prompt: the page, and Peek or the dialog when open.
+function qaRedraw() {
+  render();
+  if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary) drawPeek(false);
+  else if (ui.modal && ui.modal.type === "prompt") drawPrompt();
+}
+// Typing your own words doesn't redraw (the cursor would jump): it only clears a one-choice
+// question's pick, and turns every copy of the bar's Send on or off.
+function qaSync(el) {
+  const m = /^qother:(.+):(\d+)$/.exec(el.dataset.key || "");
+  if (!m) return;
+  const [, ask, i] = m;
+  const qs = ui.promptPreview && ui.promptPreview.get(ask);
+  if (!qs) return;
+  const q = qs[Number(i)] || {};
+  if (el.value.trim() && !q.multiSelect && qaPicks(ask, qs.length)[i].size) {
+    qaPicks(ask, qs.length)[i].clear();
+    document.querySelectorAll(`.qchip[data-action="qa-pick"][data-ask="${CSS.escape(ask)}"][data-q="${i}"]`).forEach((b) => {
+      b.classList.remove("on");
+      b.firstChild.textContent = b.firstChild.textContent.replace("◉", "○");
+    });
+  }
+  const left = qaLeft(ask, qs);
+  document.querySelectorAll(`.qa[data-ask="${CSS.escape(ask)}"]`).forEach((bar) => {
+    bar.querySelector(".qa-left").textContent = qaLeftText(left);
+    bar.querySelector('[data-action="qa-send"]').disabled = Boolean(left) || Boolean(ui.qaBusy && ui.qaBusy.has(ask));
+  });
+}
+// A prompt answered from the board: its bars stay away until the pet's next read says it is gone
+// (as an approved plan's do), and what was picked or written for it is dropped.
+function qaAnswered(ask) {
+  (ui.qaSent ||= new Set()).add(ask);
+  if (ui.qaSent.size > 40) ui.qaSent.delete(ui.qaSent.values().next().value);
+  if (ui.qaPicks) ui.qaPicks.delete(ask);
+  if (ui.qaOwn) for (const k of [...ui.qaOwn]) if (k.includes(ask)) ui.qaOwn.delete(k);
+  for (const k of Object.keys(ui.drafts)) if (k.includes(ask)) delete ui.drafts[k];
+  saveDrafts();
 }
 // The questions of a held prompt, read once per prompt (the session's dot carries only its id):
 // null until they arrive. The redraw then waits like any timed one (holdTimed): a rebuild
@@ -760,7 +844,9 @@ async function openPrompt(sid) {
   catch (e) { return toast(String(e.message || e), true); }
   const s = ui.sessions.find((x) => x.sessionId === sid);
   ui.modal = { type: "prompt", sid, title: (s && (s.title || s.project)) || sid.slice(0, 8), kind: d.kind, ask: d.ask,
-    plan: d.plan || "", questions: Array.isArray(d.questions) ? d.questions : [], picks: {}, busy: false };
+    plan: d.plan || "", questions: Array.isArray(d.questions) ? d.questions : [], busy: false };
+  // The same picks the bars on the page show (qaPicks): what was ticked there is ticked here.
+  ui.modal.picks = qaPicks(d.ask, ui.modal.questions.length);
   drawPrompt();
 }
 const promptOtherKey = (m, i) => `qother:${m.ask}:${i}`;
@@ -855,8 +941,7 @@ async function promptSubmit(op, args, ok) {
     await api(op, { session: m.sid, ask: m.ask, bg: bgOf(m.sid), ...args });
     // An approved plan's box stays away until the next hook clears it: one Enter per plan.
     if (op === "plan-approve") (ui.approvedPlans ||= new Set()).add(m.ask);
-    for (const k of Object.keys(ui.drafts)) if (k.includes(m.ask)) delete ui.drafts[k];
-    saveDrafts();
+    qaAnswered(m.ask);
     closePeek();
     toast(ok);
   } catch (e) {
@@ -2574,7 +2659,7 @@ function kcard(t, opt = {}) {
   const dim = opt.dim && opt.dim(t);
   return `<div class="kc l-${ln} ${opt.compact ? "compact" : ""} ${ln === "done" ? "done" : ""} ${ui.drawer === t.id ? "sel" : ""} ${chg ? "chg" : ""} ${pj ? "has-p" : ""} ${dim ? "pdim" : ""}" id="kc-${esc(t.id)}"
       ${pj ? `style="--ph:${projHue(t.project)}"` : ""}
-      data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !kcReplyOn(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
+      data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !kcReplyOn(t) && !kcPrompting(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
       title="${T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
     <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
@@ -2609,7 +2694,14 @@ function kcardSessions(t, opt) {
     ${live.length > 1 ? `<span class="cnt">${live.length}</span>` : ""}
     <span class="line ${st === "busy" ? "" : "idle"}" title="${esc(s.title || "")}${last ? "\n" + esc(last) : ""}">${live.map((x) => outboxMark(x.sessionId)).join("")}${newTag(s.sessionId)}${line}</span>
     ${kcReplyable(t, s) || kcReplyOn(t) ? `<button class="go msgb ${kcReplyOn(t) ? "on" : ""}" data-action="kc-reply" data-task="${esc(t.id)}" data-session="${esc(s.sessionId)}" title="${kcReplyOn(t) ? T("Hide the reply box", "收起回复框") : T("Reply to it here, without opening its conversation", "在这里直接回复，不用打开对话")}">${ICON.message}</button>` : ""}
-    <button class="go peekb" data-action="peek" data-session="${esc(s.sessionId)}" title="${T("Peek its conversation", "Peek 它的对话")}">${ICON.peek}</button></div>${kcReplyBox(t)}`;
+    <button class="go peekb" data-action="peek" data-session="${esc(s.sessionId)}" title="${T("Peek its conversation", "Peek 它的对话")}">${ICON.peek}</button></div>${approveBar(s, true)}${kcReplyBox(t)}`;
+}
+// Is the session the card's line shows held on a prompt the board can answer (approveBar)? The
+// card doesn't drag then: a click on an option that moved a pixel would pick the card up instead.
+function kcPrompting(t) {
+  const s = kcSession(t);
+  const p = s && (ui.dots || {})[s.sessionId];
+  return Boolean(p && p.state === "waiting" && (p.promptAsk || (p.asks === "permission" && p.askId)));
 }
 // A reply box on the card, under its sessions line: the same message box as the drawer's row and
 // Peek's (one draft). The line's message button opens it for the session the line shows, and it
@@ -3835,6 +3927,10 @@ function drawPeek(toBottom) {
   const s = ui.sessions.find((x) => x.sessionId === m.sid) || {};
   const key = m.sid;
   const prompt = m.live && canMessage(s) && onPrompt(s);
+  // The prompt it is held on, answered here when the pet holds it (approveBar): then the box
+  // under it says so instead of sending you to the terminal.
+  const pbar = m.live ? approveBar(s) : "";
+  const onPromptText = pbar ? T("Answer the prompt above first, then message it", "先处理上面的提问，再给它发消息") : ON_PROMPT();
   const canSend = m.live && canMessage(s);
   const noSend = m.starting ? T("Starting the session — you can type here as soon as it is up", "session 正在启动——起来后就可以在这里输入") : !m.live ? T("This session has ended — history only", "这个 session 已结束——只能看历史") : T("Not supported in this terminal", "这个终端不支持");
   const msgs = m.msgs;
@@ -3871,11 +3967,12 @@ function drawPeek(toBottom) {
     <div class="peek-body">${list}</div>
     <div class="pqueue-slot" data-h="${esc(slotSig(queue))}">${queue}</div>
     ${outboxHtml(key)}
+    ${pbar ? `<div class="pprompt">${pbar}</div>` : ""}
     <div class="send pfoot ${canSend ? "" : "disabled"}" title="${canSend ? "" : m.starting ? T("Starting the session…", "session 正在启动…") : !m.live ? T("This session has ended.", "这个 session 已结束。") : T("Messaging isn't supported for this session's terminal yet — use Jump.", "还不支持给这个 session 的终端发消息——用 Jump。")}">
       <textarea class="grow" rows="1" data-key="msg:${esc(key)}" data-session="${esc(key)}" ${canSend ? "" : "disabled"}
-        placeholder="${prompt ? ON_PROMPT() : canSend ? T("Reply to this session — paste or drop images too", "回复这个 session——也可以粘贴或拖入图片") : noSend}">${esc(keepDraft ?? draft("msg:" + key))}</textarea>
+        placeholder="${prompt ? onPromptText : canSend ? T("Reply to this session — paste or drop images too", "回复这个 session——也可以粘贴或拖入图片") : noSend}">${esc(keepDraft ?? draft("msg:" + key))}</textarea>
       ${sendButton(key, canSend && !prompt)}
-    </div>${prompt ? `<div class="onprompt">${ON_PROMPT()}</div>` : ""}${canSend ? attachStrip(key) : ""}
+    </div>${prompt ? `<div class="onprompt">${onPromptText}</div>` : ""}${canSend ? attachStrip(key) : ""}
   </div>`;
   box.hidden = false;
   fitAllGrow(box);
@@ -5312,7 +5409,7 @@ async function saveField(el) {
   await act("set", { task: el.dataset.task, fields: [`${el.dataset.field}=${v}`] }, T("Saved", "已保存"));
 }
 
-const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, .atts, .kc-reply";
+const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, .atts, .kc-reply, .approve";
 
 // Record the answers to a task's asks (the ones shown: ids), then type them into their session as
 // one message. An ask with no pick is a Yes: its words, or "as you suggested" when it has none.
@@ -6015,6 +6112,59 @@ document.addEventListener("click", async (ev) => {
       }
       return drawPrompt();
     }
+    case "qa-pick": {
+      const qs = ui.promptPreview && ui.promptPreview.get(d.ask);
+      const q = qs && qs[Number(d.q)];
+      if (!q || (ui.qaBusy && ui.qaBusy.has(d.ask))) return;
+      const cur = qaPicks(d.ask, qs.length)[d.q];
+      if (q.multiSelect) cur.has(d.label) ? cur.delete(d.label) : cur.add(d.label);
+      else {
+        const had = cur.has(d.label);
+        cur.clear();
+        // A pick replaces your own words for a one-choice question.
+        if (!had) {
+          cur.add(d.label);
+          const key = promptOtherKey({ ask: d.ask }, Number(d.q));
+          delete ui.drafts[key];
+          if (ui.qaOwn) ui.qaOwn.delete(key);
+          saveDrafts();
+        }
+      }
+      return qaRedraw();
+    }
+    case "qa-own": {
+      const key = promptOtherKey({ ask: d.ask }, Number(d.q));
+      const own = ui.qaOwn || (ui.qaOwn = new Set());
+      // Closing the box drops what was written in it: what is not shown is not sent.
+      if (own.has(key) || draft(key)) { own.delete(key); delete ui.drafts[key]; saveDrafts(); }
+      else own.add(key);
+      const region = el.closest("#modal, #drawer");
+      qaRedraw();
+      if (own.has(key)) {
+        const box = [...document.querySelectorAll(`textarea[data-key="${CSS.escape(key)}"]`)]
+          .find((x) => x.closest("#modal, #drawer") === region);
+        if (box) box.focus({ preventScroll: true });
+      }
+      return;
+    }
+    case "qa-send": {
+      const qs = ui.promptPreview && ui.promptPreview.get(d.ask);
+      const answers = qs && promptAnswers({ questions: qs, ask: d.ask, picks: qaPicks(d.ask, qs.length) });
+      const busy = ui.qaBusy || (ui.qaBusy = new Set());
+      if (!answers || busy.has(d.ask)) return;
+      busy.add(d.ask);
+      qaRedraw();
+      try {
+        await api("answer-question", { session: d.session, ask: d.ask, bg: bgOf(d.session), answers });
+        qaAnswered(d.ask);
+        toast(T("Answered — it carries on", "已回答——它会接着干"));
+      } catch (e) {
+        toast(String(e.message || e), true);
+      }
+      busy.delete(d.ask);
+      qaRedraw();
+      return refresh();
+    }
     case "prompt-send": {
       const answers = ui.modal && promptAnswers(ui.modal);
       if (!answers) return;
@@ -6178,6 +6328,7 @@ document.addEventListener("input", (ev) => {
   if (el.id === "search") { ui.filter = el.value; return render(); }
   if (el.dataset.key) { ui.drafts[el.dataset.key] = el.value; saveDrafts(); }
   if (ui.modal && ui.modal.type === "prompt" && el.closest("#modal")) syncPromptButtons(el);
+  if (el.closest(".qa")) qaSync(el);
   const note = /^note:(.+)$/.exec(el.dataset.key || "");
   if (note) noteFlip(note[1]);
   if (el.dataset.field) render();
@@ -6514,6 +6665,7 @@ document.addEventListener("scroll", (ev) => { if (ev.target.id !== "slash") slas
 // The button ⌘Enter presses for a text box, or null when it has none.
 function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
+  if (el.closest(".qa")) return near(".qa", "qa-send");   // your own words for a question: Send answers
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
   if (el.classList.contains("logbox")) return near(".addbox", "add-log");

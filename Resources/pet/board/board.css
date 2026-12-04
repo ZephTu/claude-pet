@@ -203,9 +203,29 @@ select.bind.mini { max-width: 92px; padding: 0 2px; font-size: 11.5px; color: va
 .approve.prompt { border-left-color: var(--accent); }
 .approve.prompt .ap-k { color: var(--accent); }
 .approve.prompt .ap-what { font-size: 12px; color: var(--dim, var(--faint)); }
-.approve.prompt .ap-q { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.approve.prompt .ap-q + .ap-opts, .approve.prompt .ap-opts + .ap-q { margin-top: 3px; }
-.approve.prompt .ap-opts { color: var(--faint); }
+/* A question answered in its bar (qaBody): its options are buttons, one row of them per question. */
+.approve.qa { padding: 6px 9px 8px; }
+.qa-q { padding: 6px 0 2px; }
+.qa-q + .qa-q { border-top: 1px dashed var(--line); }
+.qa-t { font-size: 12.5px; color: var(--text); margin-bottom: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qa-t .qa-h { color: var(--faint); font-size: 11px; margin-right: 6px; }
+.qa-t small { color: var(--faint); font-size: 11px; margin-left: 6px; }
+.qchips { display: flex; flex-wrap: wrap; gap: 5px; }
+.qchip { font: inherit; font-size: 12px; line-height: 1.35; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 13px; padding: 3px 10px; cursor: pointer; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.qchip:hover { border-color: var(--accent); }
+.qchip.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.qchip.own { color: var(--faint); border-style: dashed; }
+.qchip .qc-d { display: block; font-size: 11px; color: var(--faint); }
+@media (pointer: coarse) { .qchip { min-height: 34px; } }
+.qa-d { font-size: 11.5px; color: var(--faint); margin-top: 4px; }
+textarea.qa-own { width: 100%; margin-top: 6px; box-sizing: border-box; }
+.qa-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.qa-left { font-size: 11.5px; color: var(--faint); margin-right: auto; }
+/* Peek: the prompt it is held on, over the message box; a long menu scrolls, the conversation stays. */
+.pprompt { padding: 8px 16px 0; border-top: 1px solid var(--line); max-height: 45vh; overflow-y: auto; flex: none; }
+.pprompt .approve { margin: 0 0 2px; }
+.pprompt + .pfoot { border-top: 0; }
 .prompt-panel .plan-md { padding: 10px 0; }
 .prompt-foot { border-top: 1px solid var(--line); padding: 10px 16px 12px; display: grid; gap: 8px; }
 .prompt-foot textarea { width: 100%; box-sizing: border-box; }
