@@ -2653,7 +2653,10 @@ function lane(t) {
 // By the day it was closed (hq stamps `closed`), not its last update: a note on a task finished
 // weeks ago doesn't bring it back. Cards closed before hq stamped it fall back to `updated`.
 const daysSince = (day) => { const d = Date.parse(String(day || "") + "T00:00:00"); return Number.isNaN(d) ? null : Math.floor((Date.now() - d) / 86400000); };
-const recentDone = (t) => t.status === "done" && (daysSince(t.closed) ?? t.age_days ?? 99) <= DONE_DAYS;
+// When a task was closed: `closed_at` to the second, else `closed` (a date: cards closed before
+// closed_at was kept), else `updated`. All read as "YYYY-MM-DD…", so they sort as strings.
+const doneAt = (t) => String(t.closed_at || t.closed || t.updated || "");
+const recentDone = (t) => t.status === "done" &&(daysSince(t.closed) ?? t.age_days ?? 99) <= DONE_DAYS;
 const laneCols = () => LANES.concat(ui.showDone ? ["done"] : []);
 const KIND_ICON = { goal: "◆", duty: "↻" };
 const kindIcon = (pr) => (pr && pr.kind ? `<i class="ki ${esc(pr.kind)}">${KIND_ICON[pr.kind] || ""}</i>` : "");
@@ -2882,9 +2885,10 @@ function renderToday() {
     const x = hotAct(taskActivity(a)), y = hotAct(taskActivity(b));
     return y - x || (x === HOT ? was(a, b) : 0);
   });
-  // Done: what was finished lately, Focus or not (a finished task leaves Focus by itself).
+  // Done: what was finished lately, Focus or not (a finished task leaves Focus by itself), the
+  // last finished on top — by when it was closed, not `updated`, which a later log line moves.
   by.done = listed().filter((t) => recentDone(t) && taskMatches(t) && !shown.includes(t)).concat(by.done)
-    .sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+    .sort((a, b) => doneAt(b).localeCompare(doneAt(a)));
   const cols = laneCols();
   const dim = focusDim(picked);
   return head + focusProjBar(picked) + filterNote(shown.length, picked.length) +
