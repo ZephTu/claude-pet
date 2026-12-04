@@ -17,8 +17,9 @@ import Foundation
 ///   resume-wt          {session, line, focus}
 ///     → {reused: "wt:<shell pid>"} | {none: true}
 ///   orca-asleep        {session}
-///     → {asleep: n}                      tabs Orca keeps the session in asleep (0 when it can't say):
-///                                         a Resume elsewhere would run it twice once they wake
+///     → {asleep: n, running: bool}       tabs Orca keeps the session in asleep (0 when it can't say):
+///                                         a Resume elsewhere would run it twice once they wake;
+///                                         running: it runs now (recorded live, or in an Orca tab)
 ///   orca-close         {session}
 ///     → {closed: n}                      those tabs woken and closed (BoardWindow.closeOrcaPlaces)
 ///
@@ -32,9 +33,10 @@ enum PetResume {
         let op = body["op"] as? String ?? ""
         switch op {
         case "orca-asleep":
-            return (["asleep": asleep(session).count], nil)
+            let hold = orcaHold(session)
+            return (["asleep": hold.asleep.count, "running": hold.running || isLive(session)], nil)
         case "orca-close":
-            let places = asleep(session)
+            let places = orcaHold(session).asleep
             if let err = close(places, session: session) { return (nil, err) }
             return (["closed": places.count], nil)
         default: break
@@ -192,16 +194,32 @@ enum PetResume {
         return (seen, nil)
     }
 
-    /// BoardWindow.orcaAsleepPlaces: the session's tabs asleep since Orca restarted; empty when
-    /// Orca isn't installed, doesn't know it or doesn't answer.
-    private static func asleep(_ session: String) -> [OrcaPlace.Place] {
+    /// BoardWindow.orcaHold: the session's tabs asleep since Orca restarted, and whether a tab runs
+    /// it now; nothing when Orca isn't installed, doesn't know it or doesn't answer.
+    private static func orcaHold(_ session: String) -> (asleep: [OrcaPlace.Place], running: Bool) {
         guard WindowsJump.orcaCLI() != nil, let places = places(of: session), !places.isEmpty,
-              let terms = terminals() else { return [] }
-        return OrcaPlace.asleep(places: places, terminals: terms)
+              let terms = terminals() else { return ([], false) }
+        let recorded = liveSessionsByHandle()
+        let running = places.contains {
+            if case .agent? = OrcaPlace.live(terminals: terms, place: $0, session: session, recorded: recorded) { return true }
+            return false
+        }
+        return (OrcaPlace.asleep(places: places, terminals: terms), running)
     }
 
-    /// BoardWindow.closeOrcaPlaces: each sleeping tab's workspace opened, and the tab closed once
-    /// it is live (the whole tab when the pane is alone in it). An error unless all are gone.
+    /// BoardWindow.isLive: the pet records the session live (its pid still a Claude Code process).
+    private static func isLive(_ session: String) -> Bool {
+        let file = HookEmit.sessionsDirectory.appending(path: session + ".json")
+        guard let data = try? Data(contentsOf: file),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let pid = (obj["pid"] as? NSNumber)?.int32Value, pid > 1 else { return false }
+        return ProcessProbe.isClaude(pid: pid)
+    }
+
+    /// BoardWindow.closeOrcaPlaces: each sleeping tab's workspace opened, and each place closed
+    /// once it has been live for two polls in a row (the whole tab only when the pane is alone in
+    /// it); 20 s in all. A close that timed out, or a terminal gone after it was seen, counts as
+    /// closed; an error unless Orca then keeps the session asleep nowhere.
     private static func close(_ places: [OrcaPlace.Place], session: String) -> String? {
         guard !places.isEmpty else { return nil }
         let failed = L("Couldn't close the session's sleeping tab in Orca — close it there (open its workspace, then close the tab), then try again",
@@ -210,19 +228,31 @@ enum PetResume {
             guard let r = WindowsJump.orca(["worktree", "activate", "--worktree", wt, "--json"], timeout: sendTimeout),
                   r.status == 0, TerminalTarget.orcaSwitchSucceeded(r.out) else { return failed }
         }
+        let deadline = Date().addingTimeInterval(20)
         var left = places
-        for _ in 0..<30 where !left.isEmpty {
+        var seen: [OrcaPlace.Place: (handle: String, wholeTab: Bool)] = [:]
+        while !left.isEmpty, Date() < deadline {
             Thread.sleep(forTimeInterval: 0.5)
             guard let terms = terminals() else { continue }
             for p in left {
-                guard let c = OrcaPlace.closing(p, terminals: terms), WindowsJump.isSafeToken(c.handle),
-                      let r = WindowsJump.orca(["terminal", "close", "--terminal", c.handle] + (c.wholeTab ? ["--tab"] : []) + ["--json"],
-                                               timeout: sendTimeout),
-                      r.status == 0, TerminalTarget.orcaSwitchSucceeded(r.out) else { continue }
-                left.removeAll { $0 == p }
+                guard let c = OrcaPlace.closing(p, terminals: terms) else {
+                    if seen[p] != nil { left.removeAll { $0 == p } }   // live before, gone now
+                    continue
+                }
+                guard let before = seen[p], before.handle == c.handle, before.wholeTab == c.wholeTab,
+                      WindowsJump.isSafeToken(c.handle) else { seen[p] = c; continue }
+                guard let r = WindowsJump.orca(["terminal", "close", "--terminal", c.handle] + (c.wholeTab ? ["--tab"] : []) + ["--json"],
+                                               timeout: sendTimeout) else { continue }
+                if r.timedOut || (r.status == 0 && TerminalTarget.orcaSwitchSucceeded(r.out)) { left.removeAll { $0 == p } }
             }
         }
-        return left.isEmpty && asleep(session).isEmpty ? nil : failed
+        guard left.isEmpty else { return failed }
+        for _ in 0..<6 {
+            let now = orcaHold(session)
+            if now.asleep.isEmpty, !now.running { return nil }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return failed
     }
 
     /// The places Orca has the session in (`orca agent show`, by Claude Code's id then Orca's):

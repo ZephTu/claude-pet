@@ -908,7 +908,7 @@ printf '%s\n' '{"type":"custom-title","customTitle":"perf run"}' '{"type":"assis
 "$HQ" history "$SID" --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin) if x["sessionId"]=="'"$HSID"'"][0]; assert r["cwd"]=="/tmp/repo" and r["title"]=="perf run" and r["lastText"]=="All done." and r["live"] is False and r["terminal"] is None, r' && ok "history lists a task's sessions with id, directory, name and last words"
 mkdir -p "$HOME/.claude/pet/terminals" && printf 'iterm2' > "$HOME/.claude/pet/terminals/$HSID"
 "$HQ" history "$SID" --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin) if x["sessionId"]=="'"$HSID"'"][0]; assert r["terminal"]=="iterm2", r' && ok "history says which terminal a session last ran in (the pet's record)" || fail "history terminal"
-rm -rf "$HOME/.claude/pet"
+rm "$HOME/.claude/pet/terminals/$HSID"
 
 # peek: a prompt typed while Claude was busy is stored as a queued_command attachment, not a user
 # entry; it is still the user's message. Queued task notifications and peer messages are not.

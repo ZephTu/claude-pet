@@ -1106,7 +1106,7 @@ main.single { grid-template-columns: 1fr; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 2px; }
 .menu .skipperm { color: var(--text); white-space: normal; }
 /* ↻ Resume · <terminal> ▾ — the terminal it opens in, and a menu of the others. */
-.rsplit { flex: none; }
+.rsplit { flex: none; position: relative; display: inline-flex; }
 .rsplit > :first-child { border-radius: 7px 0 0 7px; white-space: nowrap; }
 .rsplit > .caret-btn { border-radius: 0 7px 7px 0; border-left: 0; padding-left: 5px; padding-right: 5px; }
 .rsplit > .caret-btn.on { color: var(--accent); border-color: var(--accent); }

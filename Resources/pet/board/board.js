@@ -1296,8 +1296,8 @@ function resumeSplit(t, r, kind, extraTip = "") {
   const data = `data-task="${esc(t.id)}" data-session="${esc(r.sessionId)}" data-dir="${esc(r.cwd || "")}" data-name="${esc(r.title || "")}"`;
   const b = kind === "go" ? "go" : "btn small";
   const ran = KIND_PLACE[r.terminal];
-  return `<span class="launch rsplit">
-    <button class="${b}" data-action="resume" ${data} title="${esc(resumeTip(r) + extraTip)}" ${busy ? "disabled" : ""}>${kind === "go" ? "Resume" : "↻ Resume"}<span class="rwhere"> · ${esc(PLACES[place])}</span></button><button class="${b} caret-btn ${open ? "on" : ""}" data-action="resume-menu" data-key="${esc(key)}" title="${T("Resume it in another terminal", "换个终端续上")}" aria-haspopup="menu" aria-expanded="${open}" ${busy ? "disabled" : ""}>▾</button>
+  return `<span class="rsplit">
+    <button class="${b}" data-action="resume" ${data} data-place="${esc(place)}" title="${esc(resumeTip(r) + extraTip)}" ${busy ? "disabled" : ""}>${kind === "go" ? "Resume" : "↻ Resume"}<span class="rwhere"> · ${esc(PLACES[place])}</span></button><button class="${b} caret-btn ${open ? "on" : ""}" data-action="resume-menu" data-key="${esc(key)}" title="${T("Resume it in another terminal", "换个终端续上")}" aria-haspopup="menu" aria-expanded="${open}" ${busy ? "disabled" : ""}>▾</button>
     ${open ? `<div class="menu" role="menu"><div class="mh">${T("Resume it in", "在哪里续上")}</div>
       ${Object.entries(PLACES).filter(([k]) => k !== "bg").map(([k, v]) => `<button class="mitem" role="menuitem" data-action="resume" ${data} data-where="${k}" data-pick="1"><span class="tick">${k === place ? "✓" : ""}</span>${esc(v)}${k === ran ? `<span class="why">${T("last ran here", "上次跑在这里")}</span>` : ""}</button>`).join("")}
       <div class="mf">${T("It resumes there now, and opens there next time too", "选了就在那里续上，这个 session 以后也默认开在那里")}</div></div>` : ""}
@@ -1309,13 +1309,13 @@ function resumeSplit(t, r, kind, extraTip = "") {
 function drawOrcaAsk() {
   const box = $("#confirm");
   const a = ui.orcaAsk;
-  if (!a) { box.hidden = true; box.innerHTML = ""; delete box.dataset.ask; return; }
+  if (!a) return closeOrcaAsk();
   const data = `data-task="${esc(a.task)}" data-session="${esc(a.session)}" data-dir="${esc(a.dir || "")}" data-name="${esc(a.name || "")}"`;
   const to = esc(PLACES[a.where]);
   box.innerHTML = `<div class="panel" role="dialog" aria-label="${T("A sleeping tab in Orca", "Orca 里的休眠标签页")}">
     <div class="stitle">${T(`${esc(a.name || a.session.slice(0, 8))} still has a sleeping tab in Orca`, `「${esc(a.name || a.session.slice(0, 8))}」在 Orca 里还有一个休眠的标签页`)}</div>
-    <div class="meta">${T(`Once you open that workspace in Orca, Orca resumes the session there by itself — beside the one in ${to}, both writing the same conversation. Closing it wakes the tab for a moment first.`,
-      `改在 ${to} 续上后，下次在 Orca 里打开那个工作区，Orca 会在那里自己再续上一份，两份会同时写同一段对话。关掉它时会先叫醒那个标签页一下。`)}</div>
+    <div class="meta">${T(`Once you open that workspace in Orca, Orca resumes the session there by itself — beside the one in ${to}, both writing the same conversation. Closing it opens that workspace in Orca first (its other sleeping tabs wake up too), then closes this session's tab.`,
+      `改在 ${to} 续上后，下次在 Orca 里打开那个工作区，Orca 会在那里自己再续上一份，两份会同时写同一段对话。关掉它时会先在 Orca 里打开那个工作区（里面别的休眠标签页也会醒来），再关掉这个 session 的标签页。`)}</div>
     <div class="row cf-btns"><button class="btn ghost" data-action="orca-ask-cancel">${T("Cancel", "取消")}</button>
       <button class="btn" data-action="resume" ${data} data-where="orca" data-pick="1">${T("Resume in Orca instead", "回 Orca 续上")}</button>
       <button class="btn primary" data-action="resume" ${data} data-where="${esc(a.where)}" data-pick="${a.pick ? "1" : ""}" data-close-orca="1">${T(`Close it, resume in ${to}`, `关掉它，在 ${to} 续上`)}</button></div>
@@ -1324,7 +1324,12 @@ function drawOrcaAsk() {
   box.dataset.ask = "orca";
   box.querySelector("[data-action=orca-ask-cancel]").focus();
 }
-function closeOrcaAsk() { ui.orcaAsk = null; drawOrcaAsk(); }
+// The box is shared with the finish question (drawFinishAsk): only ever one of them is up.
+function closeOrcaAsk() {
+  ui.orcaAsk = null;
+  const box = $("#confirm");
+  if (box.dataset.ask === "orca") { box.hidden = true; box.innerHTML = ""; delete box.dataset.ask; }
+}
 function earlierList(t) {
   const rows = earlierSessions(t);
   if (!rows.length) return "";
@@ -3484,7 +3489,7 @@ async function setStatus(id, status) {
   toast(T("Status saved", "状态已保存"));
   // Asked as soon as the status is saved, from the sessions the board already has: on a phone over
   // a slow link, reading the whole board back first kept it from showing for many seconds.
-  if (live.length && finishStop() === "ask") { ui.finishAsk = { task: id, status }; drawFinishAsk(); }
+  if (live.length && finishStop() === "ask") { if (ui.orcaAsk) closeOrcaAsk(); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
   await refresh();
   if (ui.finishAsk && ui.finishAsk.task === id) drawFinishAsk();   // the sessions as they are now
   return true;
@@ -3559,7 +3564,7 @@ function sessionFinishes() {
   for (const [id, finishers] of byTask) {
     const t = taskById(id), live = liveFor(id), mode = finishStop();
     if (t && !isOpen(t) && live.length && mode === "ask") {
-      if (ui.finishAsk) continue;   // one question at a time; this one waits for the next refresh
+      if (ui.finishAsk || ui.orcaAsk) continue;   // one question at a time; this one waits for the next refresh
       ui.finishAsk = { task: id, status: t.status, auto: true };
       drawFinishAsk();
     } else if (t && !isOpen(t) && live.length && mode === "stop") {
@@ -5762,43 +5767,48 @@ document.addEventListener("click", async (ev) => {
       return refresh();
     }
     case "hist-all": ui.histAll.has(d.task) ? ui.histAll.delete(d.task) : ui.histAll.add(d.task); return render();
-    case "resume-menu": ui.resumeMenu = ui.resumeMenu === d.key ? null : d.key; return render();
+    case "resume-menu": ui.resumeMenu = ui.resumeMenu === d.key ? null : d.key; ui.launchMenu = null; return render();
     case "orca-ask-cancel": return closeOrcaAsk();
     case "resume": {
       // Locked while its request is out (waking an Orca tab can take seconds), so a second click
       // can't resume the session twice.
       if (ui.resuming.has(d.session)) return;
       const t = taskById(d.task);
-      // A terminal picked (▾, the Orca-failure toast, the sleeping-tab question) or the session's own.
-      const place = d.where && PLACES[d.where] && d.where !== "bg" ? d.where : resumePlace(historyRow(d.task, d.session) || { sessionId: d.session }).place;
+      // A terminal picked (▾, the Orca-failure toast, the sleeping-tab question), or the one the
+      // button showed.
+      const ok = (k) => k && PLACES[k] && k !== "bg";
+      const place = ok(d.where) ? d.where : ok(d.place) ? d.place : resumePlace(historyRow(d.task, d.session) || { sessionId: d.session }).place;
       ui.resumeMenu = null;
       if (ui.orcaAsk) closeOrcaAsk();
       if (el.closest("#toast")) $("#toast").hidden = true;
       ui.resuming.add(d.session);
       render();
+      let asked = false;
       try {
         const r = await apiObj("resume", { task: d.task, session: d.session, dir: d.dir || (t && launchDir(t)) || "", where: place, skip: skipPerms(), name: d.name || "", focus: !stayOnBoard(), closeOrca: d.closeOrca === "1" });
+        const data = `data-task="${esc(d.task)}" data-session="${esc(d.session)}" data-dir="${esc(d.dir || "")}" data-name="${esc(d.name || "")}"`;
         if (r.orcaAsleep) {
-          ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1" };
-          drawOrcaAsk();
+          asked = true;
+          // One question at a time: the finish question is up — this waits for it.
+          if (ui.finishAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true);
+          else { ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1" }; drawOrcaAsk(); }
+        } else if (r.orcaNoTab) {
+          // Orca made no tab, so nothing was typed anywhere: the same Resume in each other
+          // terminal, one click away. (Only for this failure: after one that may have typed the
+          // command into a tab, another terminal would run the session twice.)
+          toastWith(r.message || T("Orca couldn't open a tab", "Orca 开不了标签页"), `<span class="row">${Object.entries(PLACES).filter(([k]) => k !== "orca" && k !== "bg").map(([k, v]) =>
+            `<button class="btn small" data-action="resume" ${data} data-where="${k}" data-pick="1">${T(`Resume in ${esc(v)}`, `改在 ${esc(v)} 续上`)}</button>`).join("")}</span>`);
         } else {
           if (d.pick === "1") rememberResume(d.session, place);
           const tab = r.reused || r.woke ? T(`its old ${PLACES[place]} tab`, `原来的 ${PLACES[place]} 标签页`) : PLACES[place];
           toast(stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
           stayWith(d.session, d.name);
         }
-      } catch (e) {
-        const msg = String(e.message || e);
-        // Orca couldn't take it: the same Resume in each other terminal, one click away.
-        if (place === "orca") {
-          const data = `data-task="${esc(d.task)}" data-session="${esc(d.session)}" data-dir="${esc(d.dir || "")}" data-name="${esc(d.name || "")}"`;
-          toastWith(msg, `<span class="row">${Object.entries(PLACES).filter(([k]) => k !== "orca" && k !== "bg").map(([k, v]) =>
-            `<button class="btn small" data-action="resume" ${data} data-where="${k}" data-pick="1">${T(`Resume in ${esc(v)}`, `改在 ${esc(v)} 续上`)}</button>`).join("")}</span>`);
-        } else toast(msg, true);
-      } finally { ui.resuming.delete(d.session); }
-      delete ui.history[d.task];
+      } catch (e) { toast(String(e.message || e), true); } finally { ui.resuming.delete(d.session); }
+      // Nothing was done while a question is up: its row stays as it is behind it.
+      if (!asked) delete ui.history[d.task];
       render();
-      setTimeout(() => refresh(), 2500);
+      if (!asked) setTimeout(() => refresh(), 2500);
       return;
     }
     case "todo": return changeTodo(d.task, Number(d.i), d.state, d.from, d.text || "");
@@ -5855,7 +5865,7 @@ document.addEventListener("click", async (ev) => {
       return setStatus(d.task, d.s);
     }
     case "status-more": ui.statusMore = ui.statusMore === d.task ? null : d.task; return render();
-    case "launch-menu": ui.launchMenu = ui.launchMenu === d.task ? null : d.task; return render();
+    case "launch-menu": ui.launchMenu = ui.launchMenu === d.task ? null : d.task; ui.resumeMenu = null; return render();
     case "goto": return revealTask(d.task);
     case "sec-goto":
       // Checked before the window closes: a wrong id mustn't cost you the chat; its own card is this window.

@@ -11,7 +11,7 @@ import Foundation
 /// Pure so it can be tested without Orca.
 public enum OrcaPlace {
     /// A pane Orca has the session in: its workspace, its tab and the pane within the tab.
-    public struct Place: Equatable {
+    public struct Place: Hashable {
         public let worktreeID: String
         public let tabID: String
         public let leafID: String
