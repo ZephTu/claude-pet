@@ -1735,22 +1735,25 @@ function sessReply(t, s) {
   </div>`;
 }
 
-// Opening a task's drawer reads the last replies it shows: their "new" tags go, here and on the
-// pet, as a Peek's do. A session whose reply an open ask hides keeps its tag until the ask is
-// answered. Run by render(): on the drawer it opens, and again while it stays open with the board
-// in front with nothing over it (a turn that ends under your eyes is read too).
-// The reply is opened first, as sessReply would for a tagged one, so it doesn't fold as the tag goes.
+// Opening a task's drawer reads its sessions' last turns: their "new" tags go, here and on the
+// pet, as a Peek's do — the card and its sessions are read in one go. (A reply an open ask hides
+// is read too: the drawer shows the ask, which stays open until answered.) Run by render(): on the
+// drawer it opens, and again while it stays open with the board in front with nothing over it (a
+// turn that ends under your eyes is read too).
+// A shown reply is opened first, as sessReply would for a tagged one, so it doesn't fold as the tag goes.
 function markDrawerSeen() {
   const t = ui.drawer && ui.drawer !== "@sessions" ? taskById(ui.drawer) : null;
   const opened = ui.drawer !== ui.drawerSeen;
   ui.drawerSeen = ui.drawer;
   markCardSeen(t, opened);
   if (!t || !ui.unread || !(opened || boardInFront())) return;
-  const xs = liveFor(t.id).filter((s) => ui.unread[s.sessionId] && replyShown(t, s));
+  const xs = liveFor(t.id).filter((s) => ui.unread[s.sessionId]);
   if (!xs.length) return;
   for (const s of xs) {
-    const key = replyKey(s.lastReply.text);
-    if (!(key in sessReplyOpen)) setSessReply(key, true);
+    if (replyShown(t, s)) {
+      const key = replyKey(s.lastReply.text);
+      if (!(key in sessReplyOpen)) setSessReply(key, true);
+    }
     delete ui.unread[s.sessionId];
   }
   api("seen", { sessions: xs.map((s) => s.sessionId) }).catch(() => {});
@@ -1915,13 +1918,19 @@ function markCardSeen(t, opened) {
   }
   if (c.any) putSeen({ [t.id]: cardSnap(t) });
 }
-// A Peek shows its session's conversation, asks and all: those asks are read.
-function markPeekSeen(sid) {
+// A Peek shows its session's conversation, asks and all: those asks are read, and so is the card
+// of the task it works on — what the card says it did is what you just read — so its "updated" tag
+// goes with the session's "new" one: on opening, and while it stays open with the board in front
+// (as the drawer's card is).
+function markPeekSeen(sid, opened) {
   if (!ui.seenCards || !sid) return;
   const put = {};
+  const s = ui.sessions.find((x) => x.sessionId === sid);
+  const own = s && s.task ? taskById(s.task) : null;
+  if (own && own.id !== secId() && ui.seenCards[own.id] && (opened || document.hasFocus()) && (cardChanges(own) || NO_CHANGE).any) put[own.id] = cardSnap(own);
   for (const t of tasks()) {
     const seen = ui.seenCards[t.id];
-    if (!seen) continue;
+    if (!seen || put[t.id]) continue;
     const ids = pendingAsks(t).filter((a) => a.session === sid && !list(seen.a).includes(a.id)).map((a) => a.id);
     if (ids.length) put[t.id] = { a: list(seen.a).concat(ids) };
   }
@@ -3765,7 +3774,7 @@ async function openPeek(sid, back, opt = {}) {
                fullTools: new Set(), todoOpen: false,
                // Just started from the board: not live yet, but not ended either — it is coming up.
                starting: Boolean(opt.starting) && !s, startedAt: Date.now() };
-  markPeekSeen(ui.modal.sid);
+  markPeekSeen(ui.modal.sid, true);
   drawPeek(true);
   await refreshPeek(true);
 }
