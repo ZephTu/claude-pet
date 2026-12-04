@@ -111,7 +111,7 @@ enum PetBoard {
             #else
             return (nil, L("not supported here", "这里不支持"))
             #endif
-        case "resume-orca", "resume-orca-watch", "resume-wt":
+        case "resume-orca", "resume-orca-watch", "resume-wt", "orca-asleep", "orca-close":
             // Resume going back to the session's tab (PetResume).
             #if os(Windows)
             return PetResume.handle(body)

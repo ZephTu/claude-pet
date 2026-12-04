@@ -143,6 +143,23 @@ public enum OrcaPlace {
         }
     }
 
+    /// The places with no live terminal: tabs asleep since Orca restarted. Orca resumes the
+    /// session in such a tab by itself once its workspace is opened, so a Resume in another
+    /// terminal would end up running it twice — those tabs are closed first (see `closing`).
+    public static func asleep(places: [Place], terminals: [[String: Any]]) -> [Place] {
+        places.filter { terminal(terminals, $0) == nil }
+    }
+
+    /// How to close a place once it is live again (its workspace opened): its terminal's handle,
+    /// and whether the pane is alone in its tab — then the whole tab goes (`--tab`, which waits
+    /// until Orca has dropped its resume record); a pane beside others closes on its own. nil
+    /// while the place is still asleep.
+    public static func closing(_ place: Place, terminals: [[String: Any]]) -> (handle: String, wholeTab: Bool)? {
+        guard let t = terminal(terminals, place), let handle = t["handle"] as? String, !handle.isEmpty else { return nil }
+        let panes = terminals.filter { ($0["tabId"] as? String) == place.tabID && $0["orphaned"] as? Bool != true }
+        return (handle, panes.count <= 1)
+    }
+
     private static func terminal(_ terminals: [[String: Any]], _ place: Place) -> [String: Any]? {
         terminals.first {
             ($0["tabId"] as? String) == place.tabID && ($0["leafId"] as? String) == place.leafID

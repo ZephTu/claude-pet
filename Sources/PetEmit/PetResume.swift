@@ -16,6 +16,11 @@ import Foundation
 ///     → {reused: handle?}                 OrcaPlace.WakeWatch for up to 10 s
 ///   resume-wt          {session, line, focus}
 ///     → {reused: "wt:<shell pid>"} | {none: true}
+///   orca-asleep        {session}
+///     → {asleep: n}                      tabs Orca keeps the session in asleep (0 when it can't say):
+///                                         a Resume elsewhere would run it twice once they wake
+///   orca-close         {session}
+///     → {closed: n}                      those tabs woken and closed (BoardWindow.closeOrcaPlaces)
 ///
 /// An error means the board must not open another tab: the command may already be in one.
 enum PetResume {
@@ -24,8 +29,18 @@ enum PetResume {
         let session = str("session"), line = str("line"), focus = body["focus"] as? Bool ?? true
         guard session.range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#,
                             options: .regularExpression) != nil else { return (nil, L("not a session id", "不是有效的 session id")) }
+        let op = body["op"] as? String ?? ""
+        switch op {
+        case "orca-asleep":
+            return (["asleep": asleep(session).count], nil)
+        case "orca-close":
+            let places = asleep(session)
+            if let err = close(places, session: session) { return (nil, err) }
+            return (["closed": places.count], nil)
+        default: break
+        }
         guard !line.isEmpty, !line.contains(where: { $0.isNewline }) else { return (nil, "bad command line") }
-        switch body["op"] as? String ?? "" {
+        switch op {
         case "resume-orca":
             return resume(session: session, title: str("title"), line: line, focus: focus)
         case "resume-orca-watch":
@@ -175,6 +190,39 @@ enum PetResume {
             }
         }
         return (seen, nil)
+    }
+
+    /// BoardWindow.orcaAsleepPlaces: the session's tabs asleep since Orca restarted; empty when
+    /// Orca isn't installed, doesn't know it or doesn't answer.
+    private static func asleep(_ session: String) -> [OrcaPlace.Place] {
+        guard WindowsJump.orcaCLI() != nil, let places = places(of: session), !places.isEmpty,
+              let terms = terminals() else { return [] }
+        return OrcaPlace.asleep(places: places, terminals: terms)
+    }
+
+    /// BoardWindow.closeOrcaPlaces: each sleeping tab's workspace opened, and the tab closed once
+    /// it is live (the whole tab when the pane is alone in it). An error unless all are gone.
+    private static func close(_ places: [OrcaPlace.Place], session: String) -> String? {
+        guard !places.isEmpty else { return nil }
+        let failed = L("Couldn't close the session's sleeping tab in Orca — close it there (open its workspace, then close the tab), then try again",
+                       "没能关掉 Orca 里这个 session 休眠的标签页——请在 Orca 里打开它所在的工作区，关掉那个标签页，再试一次")
+        for wt in Set(places.map(OrcaPlace.worktreeSelector)) {
+            guard let r = WindowsJump.orca(["worktree", "activate", "--worktree", wt, "--json"], timeout: sendTimeout),
+                  r.status == 0, TerminalTarget.orcaSwitchSucceeded(r.out) else { return failed }
+        }
+        var left = places
+        for _ in 0..<30 where !left.isEmpty {
+            Thread.sleep(forTimeInterval: 0.5)
+            guard let terms = terminals() else { continue }
+            for p in left {
+                guard let c = OrcaPlace.closing(p, terminals: terms), WindowsJump.isSafeToken(c.handle),
+                      let r = WindowsJump.orca(["terminal", "close", "--terminal", c.handle] + (c.wholeTab ? ["--tab"] : []) + ["--json"],
+                                               timeout: sendTimeout),
+                      r.status == 0, TerminalTarget.orcaSwitchSucceeded(r.out) else { continue }
+                left.removeAll { $0 == p }
+            }
+        }
+        return left.isEmpty && asleep(session).isEmpty ? nil : failed
     }
 
     /// The places Orca has the session in (`orca agent show`, by Claude Code's id then Orca's):

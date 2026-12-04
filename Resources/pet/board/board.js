@@ -184,7 +184,7 @@ function startMode() {
 }
 const ui = {
   board: null, sessions: [], peekOpen: new Set(), peeks: {}, hlSession: null, hlTimer: 0,
-  drafts: {}, outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
+  drafts: {}, outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
   mode: startMode(),
   // The task open in the side drawer ("@sessions": the list of live sessions), and whether the
   // boards show a column of recently finished tasks.
@@ -526,6 +526,17 @@ function toast(msg, bad, undo) {
   t.hidden = false;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { t.hidden = true; ui.undoFn = null; }, undo ? 8000 : bad ? 6000 : 2200);
+}
+
+// A failure with ways on: buttons (data-action, handled like any other) after the message.
+function toastWith(msg, buttons) {
+  const t = $("#toast");
+  ui.undoFn = null;
+  t.innerHTML = `<span>${esc(msg)}</span>${buttons}`;
+  t.className = "bad with";
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 15000);
 }
 
 // Every one-click change that is easy to hit by accident can be taken back.
@@ -1245,8 +1256,75 @@ function earlierSessions(t) {
   }
   return rows.filter((r) => !live.has(r.sessionId));
 }
-const resumeTip = (r) => T(`Resume it: claude --resume in ${r.cwd || "its directory"}${skipPerms() ? " (skipping permissions)" : ""}, in ${PLACES[launchPlace() === "bg" ? "terminal" : launchPlace()]}`,
-  `续上它：在 ${r.cwd || "它原来的目录"} 里 claude --resume${skipPerms() ? "（跳过权限确认）" : ""}，开在 ${PLACES[launchPlace() === "bg" ? "terminal" : launchPlace()]}`);
+// ---- Resume opens a session in the terminal it last used (T-145): the one picked for it on the
+// board (▾), else the one it last ran in (the pet's hook records it; hq history's `terminal`), else
+// where new sessions open. Windows Terminal's kind is "wt".
+const KIND_PLACE = { orca: "orca", iterm2: "iterm2", terminal: "terminal", wt: "terminal" };
+function resumePicks() {
+  try { const m = JSON.parse(pref("hq-resume-term", "{}")); return m && typeof m === "object" && !Array.isArray(m) ? m : {}; } catch (e) { return {}; }
+}
+// Kept for the 300 sessions picked most recently.
+function rememberResume(sid, place) {
+  const m = resumePicks();
+  delete m[sid];
+  m[sid] = place;
+  const keys = Object.keys(m);
+  for (const k of keys.slice(0, Math.max(0, keys.length - 300))) delete m[k];
+  savePref("hq-resume-term", JSON.stringify(m));
+}
+function resumePlace(r) {
+  const picked = resumePicks()[r.sessionId];
+  if (picked && picked !== "bg" && PLACES[picked]) return { place: picked, why: T("picked for it last time", "上次给它选的") };
+  const ran = KIND_PLACE[r.terminal];
+  if (ran && PLACES[ran]) return { place: ran, why: T("where it last ran", "它上次跑在这里") };
+  const p = launchPlace();
+  return { place: p === "bg" ? "terminal" : p, why: T("where new sessions open", "新 session 默认开在这里") };
+}
+const historyRow = (task, sid) => (((ui.history[task] || {}).rows) || []).find((r) => r.sessionId === sid);
+const resumeTip = (r) => {
+  const { place, why } = resumePlace(r);
+  return T(`Resume it: claude --resume in ${r.cwd || "its directory"}${skipPerms() ? " (skipping permissions)" : ""}, in ${PLACES[place]} (${why}) — ▾ for another terminal`,
+    `续上它：在 ${r.cwd || "它原来的目录"} 里 claude --resume${skipPerms() ? "（跳过权限确认）" : ""}，开在 ${PLACES[place]}（${why}）——▾ 换个终端`);
+};
+// ↻ Resume · <terminal> ▾ — the menu resumes it in the terminal clicked and remembers that.
+// `go` is the small kind on a board card. Each drawing of a row gets its own menu key.
+function resumeSplit(t, r, kind, extraTip = "") {
+  const key = `${kind}|${t.id}|${r.sessionId}`;
+  const open = ui.resumeMenu === key;
+  const { place } = resumePlace(r);
+  const busy = ui.resuming.has(r.sessionId);
+  const data = `data-task="${esc(t.id)}" data-session="${esc(r.sessionId)}" data-dir="${esc(r.cwd || "")}" data-name="${esc(r.title || "")}"`;
+  const b = kind === "go" ? "go" : "btn small";
+  const ran = KIND_PLACE[r.terminal];
+  return `<span class="launch rsplit">
+    <button class="${b}" data-action="resume" ${data} title="${esc(resumeTip(r) + extraTip)}" ${busy ? "disabled" : ""}>${kind === "go" ? "Resume" : "↻ Resume"}<span class="rwhere"> · ${esc(PLACES[place])}</span></button><button class="${b} caret-btn ${open ? "on" : ""}" data-action="resume-menu" data-key="${esc(key)}" title="${T("Resume it in another terminal", "换个终端续上")}" aria-haspopup="menu" aria-expanded="${open}" ${busy ? "disabled" : ""}>▾</button>
+    ${open ? `<div class="menu" role="menu"><div class="mh">${T("Resume it in", "在哪里续上")}</div>
+      ${Object.entries(PLACES).filter(([k]) => k !== "bg").map(([k, v]) => `<button class="mitem" role="menuitem" data-action="resume" ${data} data-where="${k}" data-pick="1"><span class="tick">${k === place ? "✓" : ""}</span>${esc(v)}${k === ran ? `<span class="why">${T("last ran here", "上次跑在这里")}</span>` : ""}</button>`).join("")}
+      <div class="mf">${T("It resumes there now, and opens there next time too", "选了就在那里续上，这个 session 以后也默认开在那里")}</div></div>` : ""}
+  </span>`;
+}
+// Resuming elsewhere while Orca keeps the session in a sleeping tab: Orca would resume it there
+// too once that workspace opens. Asked in its own small window: close that tab first, or go back
+// to Orca.
+function drawOrcaAsk() {
+  const box = $("#confirm");
+  const a = ui.orcaAsk;
+  if (!a) { box.hidden = true; box.innerHTML = ""; delete box.dataset.ask; return; }
+  const data = `data-task="${esc(a.task)}" data-session="${esc(a.session)}" data-dir="${esc(a.dir || "")}" data-name="${esc(a.name || "")}"`;
+  const to = esc(PLACES[a.where]);
+  box.innerHTML = `<div class="panel" role="dialog" aria-label="${T("A sleeping tab in Orca", "Orca 里的休眠标签页")}">
+    <div class="stitle">${T(`${esc(a.name || a.session.slice(0, 8))} still has a sleeping tab in Orca`, `「${esc(a.name || a.session.slice(0, 8))}」在 Orca 里还有一个休眠的标签页`)}</div>
+    <div class="meta">${T(`Once you open that workspace in Orca, Orca resumes the session there by itself — beside the one in ${to}, both writing the same conversation. Closing it wakes the tab for a moment first.`,
+      `改在 ${to} 续上后，下次在 Orca 里打开那个工作区，Orca 会在那里自己再续上一份，两份会同时写同一段对话。关掉它时会先叫醒那个标签页一下。`)}</div>
+    <div class="row cf-btns"><button class="btn ghost" data-action="orca-ask-cancel">${T("Cancel", "取消")}</button>
+      <button class="btn" data-action="resume" ${data} data-where="orca" data-pick="1">${T("Resume in Orca instead", "回 Orca 续上")}</button>
+      <button class="btn primary" data-action="resume" ${data} data-where="${esc(a.where)}" data-pick="${a.pick ? "1" : ""}" data-close-orca="1">${T(`Close it, resume in ${to}`, `关掉它，在 ${to} 续上`)}</button></div>
+  </div>`;
+  box.hidden = false;
+  box.dataset.ask = "orca";
+  box.querySelector("[data-action=orca-ask-cancel]").focus();
+}
+function closeOrcaAsk() { ui.orcaAsk = null; drawOrcaAsk(); }
 function earlierList(t) {
   const rows = earlierSessions(t);
   if (!rows.length) return "";
@@ -1257,7 +1335,7 @@ function earlierList(t) {
         <div class="meta">${T("ended", "已结束")} · ${ago(r.lastAt)}${r.lastText ? " · " + esc(r.lastText.slice(0, 90)) : ""}</div></div>
       <div class="icons">
         <button class="icon" data-action="peek" data-session="${esc(r.sessionId)}" title="${T("Read its conversation", "看它的对话")}">${ICON.peek}</button>
-        <button class="btn small" data-action="resume" data-task="${esc(t.id)}" data-session="${esc(r.sessionId)}" data-dir="${esc(r.cwd || "")}" data-name="${esc(r.title || "")}" title="${esc(resumeTip(r))}" ${ui.resuming.has(r.sessionId) ? "disabled" : ""}>↻ Resume</button>
+        ${resumeSplit(t, r, "row")}
         <button class="icon" data-confirm="${T("Remove?", "移除？")}" data-action="forget-session" data-task="${esc(t.id)}" data-session="${esc(r.sessionId)}" title="${T("Remove it from this task's sessions (the conversation itself is kept)", "从这个任务的 session 列表里去掉（对话本身保留）")}">✕</button>
       </div></div>`).join("") +
     (rows.length > 3 ? `<button class="btn small ghost" data-action="hist-all" data-task="${esc(t.id)}">${ui.histAll.has(t.id) ? T("Show fewer", "收起") : T(`Show all ${rows.length}`, `显示全部 ${rows.length} 个`)}</button>` : "");
@@ -2715,7 +2793,7 @@ function kcardSessions(t, opt) {
     if (opt.compact) return "";
     const r = earlierSessions(t)[0];
     return `<div class="kc-sess"><span class="line idle">${T("No session", "没有 session")}</span>
-      ${r ? `<button class="go" data-action="resume" data-task="${esc(t.id)}" data-session="${esc(r.sessionId)}" data-dir="${esc(r.cwd || "")}" data-name="${esc(r.title || "")}" title="${esc(resumeTip(r) + " — " + (r.title || r.sessionId.slice(0, 8)) + ", " + ago(r.lastAt))}" ${ui.resuming.has(r.sessionId) ? "disabled" : ""}>Resume</button>` : ""}
+      ${r ? resumeSplit(t, r, "go", " · " + (r.title || r.sessionId.slice(0, 8)) + ", " + ago(r.lastAt)) : ""}
       <button class="go" data-action="launch" data-task="${esc(t.id)}" title="${T(`Start a session on this task (${PLACES[launchPlace()]})`, `为这个任务新开 session（${PLACES[launchPlace()]}）`)}">${T("New", "新开")}</button></div>`;
   }
   const order = { waiting: 0, busy: 1 };
@@ -3672,7 +3750,7 @@ function openPhraseSettings() {
 function renderSessionSettings() {
   const row = (title, tip, ctl) => `<div class="set-row"><div><b>${title}</b><div class="meta">${tip}</div></div>${ctl}</div>`;
   return `<div class="set-list">
-    ${row(T("New sessions open in", "新 session 开在"), T("Where ▶ New session, ↻ Resume and ▶ Do it open a session", "▶ 新 session、↻ Resume 和 ▶ 去做 在哪里开 session"),
+    ${row(T("New sessions open in", "新 session 开在"), T("Where ▶ New session and ▶ Do it open a session — and ↻ Resume, for a session with no terminal of its own yet", "▶ 新 session 和 ▶ 去做 在哪里开 session；↻ Resume 只在 session 自己没有记下终端时用它"),
       `<select class="bind" data-action="launch-place">${Object.entries(PLACES).map(([k, v]) => `<option value="${k}" ${launchPlace() === k ? "selected" : ""}>${v}</option>`).join("")}</select>`)}
     ${row(T("Skip permissions", "跳过权限确认 (skip permissions)"), T("Start and resume sessions with --dangerously-skip-permissions: Claude won't stop to ask before running commands or editing files", "新开和续上的 session 带 --dangerously-skip-permissions：Claude 跑命令、改文件前不再停下来问"),
       `<input type="checkbox" data-action="skip-perms" ${skipPerms() ? "checked" : ""}>`)}
@@ -4717,6 +4795,7 @@ setInterval(() => {
 document.addEventListener("mousedown", (ev) => {
   // Backdrop only: a drag that starts inside the panel (selecting text) must not close it.
   if (ui.finishAsk && ev.target === $("#confirm")) return answerFinishAsk(null);
+  if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
   if (ui.modal && ev.target === $("#modal")) closePeek();
   if (ui.settings && ev.target === $("#settings")) closeSettings();
 });
@@ -5562,6 +5641,7 @@ document.addEventListener("pointerdown", (ev) => {
 document.addEventListener("click", async (ev) => {
   // The "New session ▾" menu closes on any click outside it.
   if (ui.launchMenu && !ev.target.closest(".launch")) { ui.launchMenu = null; render(); }
+  if (ui.resumeMenu && !ev.target.closest(".rsplit")) { ui.resumeMenu = null; render(); }
   const el = ev.target.closest("[data-action]");
   // The task drawer closes on a click anywhere outside it — but not one in a dialog or toast over
   // it, one that ends a text selection, or one on a card or button that opens a drawer itself
@@ -5682,20 +5762,40 @@ document.addEventListener("click", async (ev) => {
       return refresh();
     }
     case "hist-all": ui.histAll.has(d.task) ? ui.histAll.delete(d.task) : ui.histAll.add(d.task); return render();
+    case "resume-menu": ui.resumeMenu = ui.resumeMenu === d.key ? null : d.key; return render();
+    case "orca-ask-cancel": return closeOrcaAsk();
     case "resume": {
       // Locked while its request is out (waking an Orca tab can take seconds), so a second click
       // can't resume the session twice.
       if (ui.resuming.has(d.session)) return;
       const t = taskById(d.task);
-      const place = launchPlace() === "bg" ? "terminal" : launchPlace();
+      // A terminal picked (▾, the Orca-failure toast, the sleeping-tab question) or the session's own.
+      const place = d.where && PLACES[d.where] && d.where !== "bg" ? d.where : resumePlace(historyRow(d.task, d.session) || { sessionId: d.session }).place;
+      ui.resumeMenu = null;
+      if (ui.orcaAsk) closeOrcaAsk();
+      if (el.closest("#toast")) $("#toast").hidden = true;
       ui.resuming.add(d.session);
       render();
       try {
-        const r = await apiObj("resume", { task: d.task, session: d.session, dir: d.dir || (t && launchDir(t)) || "", where: place, skip: skipPerms(), name: d.name || "", focus: !stayOnBoard() });
-        const tab = r.reused || r.woke ? T(`its old ${PLACES[place]} tab`, `原来的 ${PLACES[place]} 标签页`) : PLACES[place];
-        toast(stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
-        stayWith(d.session, d.name);
-      } catch (e) { toast(String(e.message || e), true); } finally { ui.resuming.delete(d.session); }
+        const r = await apiObj("resume", { task: d.task, session: d.session, dir: d.dir || (t && launchDir(t)) || "", where: place, skip: skipPerms(), name: d.name || "", focus: !stayOnBoard(), closeOrca: d.closeOrca === "1" });
+        if (r.orcaAsleep) {
+          ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1" };
+          drawOrcaAsk();
+        } else {
+          if (d.pick === "1") rememberResume(d.session, place);
+          const tab = r.reused || r.woke ? T(`its old ${PLACES[place]} tab`, `原来的 ${PLACES[place]} 标签页`) : PLACES[place];
+          toast(stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
+          stayWith(d.session, d.name);
+        }
+      } catch (e) {
+        const msg = String(e.message || e);
+        // Orca couldn't take it: the same Resume in each other terminal, one click away.
+        if (place === "orca") {
+          const data = `data-task="${esc(d.task)}" data-session="${esc(d.session)}" data-dir="${esc(d.dir || "")}" data-name="${esc(d.name || "")}"`;
+          toastWith(msg, `<span class="row">${Object.entries(PLACES).filter(([k]) => k !== "orca" && k !== "bg").map(([k, v]) =>
+            `<button class="btn small" data-action="resume" ${data} data-where="${k}" data-pick="1">${T(`Resume in ${esc(v)}`, `改在 ${esc(v)} 续上`)}</button>`).join("")}</span>`);
+        } else toast(msg, true);
+      } finally { ui.resuming.delete(d.session); }
       delete ui.history[d.task];
       render();
       setTimeout(() => refresh(), 2500);
@@ -6748,6 +6848,8 @@ document.addEventListener("keydown", async (ev) => {
   const el = ev.target;
   if (ev.key === "Escape" && ui.finishAsk) { ev.preventDefault(); return answerFinishAsk(null); }
   if (ev.key === "Escape" && ui.launchMenu) { ev.preventDefault(); ui.launchMenu = null; return render(); }
+  if (ev.key === "Escape" && ui.orcaAsk) { ev.preventDefault(); return closeOrcaAsk(); }
+  if (ev.key === "Escape" && ui.resumeMenu) { ev.preventDefault(); ui.resumeMenu = null; return render(); }
   if (ev.key === "Escape" && ui.unreadPop) { ev.preventDefault(); ui.unreadPop = false; return render(); }
   // Reading a document (last clicked in the reading area): Esc leaves the window beside it open.
   if (ev.key === "Escape" && rdFocused()) return;

@@ -30,6 +30,13 @@ enum HookEmit {
     /// saw is the one thing this project is supposed to not do.
     static var eventsDirectory: URL { baseDirectory.appending(path: "events") }
 
+    /// One small file per session, its name the session id, holding the kind of terminal it last
+    /// ran in ("orca", "iterm2", "terminal", "wt"…). Kept after the session ends — the session
+    /// file goes with it — so the board's Resume can open it where it last was (`hq history`
+    /// reads it). Aged out after `terminalsKeptFor`.
+    static var terminalsDirectory: URL { baseDirectory.appending(path: "terminals") }
+    static let terminalsKeptFor: TimeInterval = 90 * 24 * 3600
+
     /// Appends the raw payload to `$PET_DUMP` when that variable is set.
     ///
     /// Off unless you ask for it, and it is the only thing here that writes a
@@ -191,6 +198,10 @@ enum HookEmit {
                 document["background"] = true
             } else if let terminal {
                 document["terminal"] = terminal
+                // Only when it changed: the hook runs on every event.
+                if let kind = terminal["kind"], (old?["terminal"] as? [String: Any])?["kind"] as? String != kind {
+                    rememberTerminal(kind, of: sessionID)
+                }
             }
 
             // The prompt shown first, in the fields the app and the board read: which prompt it
@@ -932,6 +943,24 @@ enum HookEmit {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         writeAtomically(ActivityLog.encode(entry),
                         to: directory.appending(path: sanitise(sessionID) + ".jsonl"))
+    }
+
+    /// Records the terminal a session runs in (`terminalsDirectory`). A new session's first write
+    /// also ages out the records nobody has resumed for `terminalsKeptFor`.
+    private static func rememberTerminal(_ kind: String, of sessionID: String) {
+        let dir = terminalsDirectory
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appending(path: sanitise(sessionID))
+        let fresh = !fm.fileExists(atPath: file.path)
+        writeAtomically(Data(kind.utf8), to: file)
+        guard fresh else { return }
+        let now = Date()
+        for f in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            guard let at = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(at) > terminalsKeptFor else { continue }
+            try? fm.removeItem(at: f)
+        }
     }
 
     /// A session id is a uuid, but it arrives from outside and is about to

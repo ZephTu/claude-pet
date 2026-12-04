@@ -905,7 +905,10 @@ HSID=0a1b2c3d-1111-2222-3333-444455556666
 mkdir -p "$HOME/.claude/projects/-tmp-repo"
 printf '%s\n' '{"type":"custom-title","customTitle":"perf run"}' '{"type":"assistant","cwd":"/tmp/repo","message":{"content":[{"type":"text","text":"All done."}]}}' > "$HOME/.claude/projects/-tmp-repo/$HSID.jsonl"
 "$HQ" bind "$SID" --session "$HSID" >/dev/null
-"$HQ" history "$SID" --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin) if x["sessionId"]=="'"$HSID"'"][0]; assert r["cwd"]=="/tmp/repo" and r["title"]=="perf run" and r["lastText"]=="All done." and r["live"] is False, r' && ok "history lists a task's sessions with id, directory, name and last words"
+"$HQ" history "$SID" --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin) if x["sessionId"]=="'"$HSID"'"][0]; assert r["cwd"]=="/tmp/repo" and r["title"]=="perf run" and r["lastText"]=="All done." and r["live"] is False and r["terminal"] is None, r' && ok "history lists a task's sessions with id, directory, name and last words"
+mkdir -p "$HOME/.claude/pet/terminals" && printf 'iterm2' > "$HOME/.claude/pet/terminals/$HSID"
+"$HQ" history "$SID" --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin) if x["sessionId"]=="'"$HSID"'"][0]; assert r["terminal"]=="iterm2", r' && ok "history says which terminal a session last ran in (the pet's record)" || fail "history terminal"
+rm -rf "$HOME/.claude/pet"
 
 # peek: a prompt typed while Claude was busy is stored as a queued_command attachment, not a user
 # entry; it is still the user's message. Queued task notifications and peer messages are not.

@@ -253,7 +253,13 @@ async function openInOrca(line, dir, title, focus) {
   // In the Orca workspace for that folder when there is one, else in the current one.
   let r = await exec(ORCA_CLI, ["terminal", "create", "--worktree", "path:" + dir.replace(/\\/g, "/")].concat(rest), { timeout: 30000, env: CLAUDE_ENV });
   if (r.status !== 0) r = await exec(ORCA_CLI, ["terminal", "create"].concat(rest), { timeout: 30000, env: CLAUDE_ENV });
-  if (r.status !== 0) return { error: "orca: " + (r.err || r.out).trim().slice(0, 300) };
+  if (r.status !== 0) {
+    // Orca's own words, out of its JSON when it answered with one (BoardWindow.openInTerminal).
+    let said = (r.err || r.out).trim().slice(0, 300);
+    try { const j = JSON.parse(r.out); if (j && j.ok !== true && j.error && j.error.message) said = String(j.error.message).replace(/\s+/g, " ").slice(0, 200); } catch (e) { /* not JSON */ }
+    return { error: L(`Orca couldn't open a tab for it — ${said}. Open its folder as a workspace in Orca, or resume it in another terminal`,
+      `Orca 开不了标签页——${said}。在 Orca 里把它的目录开成工作区，或者改在别的终端续上`) };
+  }
   // --focus only switches the tab inside Orca; the Mac activates Orca too.
   if (focus) await exec(petEmit, ["--raise-orca"], { timeout: 5000, env: petEnv() });
   return { result: { ok: true } };
@@ -316,7 +322,9 @@ async function launchBackground(claude, task, name, dir, prompt, skip) {
 
 /** BoardWindow.resume: `claude --resume <id>` in the folder it ran in (Claude Code keeps a
  * conversation under that folder), bound to the task again. It goes back to the tab Orca has the
- * session in, or a tab it ended in (resumeInOrca, resumeInWT); otherwise it opens a new tab. A background place opens a terminal instead: there is nothing to attach to. */
+ * session in, or a tab it ended in (resumeInOrca, resumeInWT); otherwise it opens a new tab. A background place opens a terminal instead: there is nothing to attach to.
+ * In Windows Terminal it first answers `orcaAsleep` when Orca still keeps the session in a sleeping
+ * tab, and with `closeOrca` closes those tabs (PetResume's orca-asleep / orca-close). */
 async function resume(body, win) {
   const sid = str(body, "session");
   if (!UUID.test(sid)) return { error: L("not a session id", "不是有效的 session id") };
@@ -331,6 +339,16 @@ async function resume(body, win) {
     const bound = await hq(["bind", task, `--session=${sid}`]);
     if (bound.error) return bound;
     const into = str(body, "where") === "bg" ? "terminal" : str(body, "where");
+    // A tab Orca keeps the session in, asleep since a restart, would resume it a second time in
+    // another terminal once its workspace opens: the board asks first, then sends closeOrca.
+    if (into !== "orca" && fs.existsSync(ORCA_CLI)) {
+      const a = await board({ op: "orca-asleep", session: sid }, 20000);
+      if (!a.error && a.result && a.result.asleep > 0) {
+        if (body.closeOrca !== true) return { result: { ok: false, session: sid, orcaAsleep: true } };
+        const c = await board({ op: "orca-close", session: sid }, 60000);
+        if (c.error) return c;
+      }
+    }
     // The tab keeps the session's own name, as the pet and the board show it.
     const title = str(body, "name") ? str(body, "name").slice(0, 60) : `${task} ${sid.slice(0, 8)}`;
     const command = [claude, "--resume", sid].concat(body.skip === true ? [SKIP_FLAG] : []);
