@@ -343,19 +343,25 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // An open conversation shows the newest reply: that is reading it.
             let r = await hq(["peek", str("session"), "-n", "30", "--json", "--meta"], timeout: Self.readTimeout)
             if r.1 == nil {
-                Self.onSeen?(str("session"))
+                // (Unless it says nobody is looking: a task's window left open behind something else.)
+                if body["seen"] as? Bool != false { Self.onSeen?(str("session")) }
                 // Opening it, not the refreshes every few seconds while it stays open.
                 if body["opened"] as? Bool == true { Self.onPeek?(str("session")) }
             }
             return r
         case "seen":
-            // A task's drawer was opened on these sessions (their last replies, or the asks hiding them):
+            // A task's window showed this session's conversation:
             // that is reading them, as a Peek is.
             for sid in body["sessions"] as? [String] ?? [] where !sid.isEmpty { Self.onSeen?(sid) }
             return (["ok": true], nil)
         case "commands":
             // The skills this session can run as slash commands, for the message box's completion.
             return await hq(["peek", str("session"), "--commands", "--json"])
+        case "find-file":
+            // Which file a path in a reply means: often only a name, in a folder the session has left.
+            // (`=`, and `--` before the path: a value starting with "-" is no option.)
+            return await hq(["find-file", "--json", "--session=" + str("session"), "--task=" + str("task"),
+                             "--cwd=" + str("cwd"), "--", str("path")], timeout: Self.readTimeout)
         case "peek-tool":
             // One tool call's full input and output, for a Peek row that was opened.
             return await hq(["peek", str("session"), "--tool", str("id"), "--json"])
@@ -376,7 +382,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             BoardPrefs.save(body["prefs"] as? [String: Any] ?? [:])
             return (["ok": true], nil)
         case "card-seen":
-            // Cards just read in a drawer or a Peek of their session (or new to the board): what they
+            // Cards just read in their task's window (or new to the board): what they
             // look like now — see BoardSeen.
             BoardSeen.save(body["cards"] as? [String: Any] ?? [:])
             return (["ok": true], nil)

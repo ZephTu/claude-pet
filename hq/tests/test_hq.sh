@@ -1119,6 +1119,32 @@ assert [m["text"] for m in d["messages"]]==["fix the board","Edited; agent check
 ' && ok "peek --meta pairs tool calls with results (errors, edits, background agents, MCP), reads Claude's todos and the open turn" || fail "peek --meta tool calls / todos / turn"
 "$HQ" peek "$ASID" --tool tB --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["output"].splitlines()==["@@ -1,2 +1,3 @@"," x","-a","+b","+c"] and d["input"]=="/tmp/repo/board.js" and d["done"], d' && ok "peek --tool shows an edit as its diff" || fail "peek --tool edit diff"
 "$HQ" peek "$ASID" --tool tC --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["output"].endswith("— completed —\nLooks right.") and d["input"].startswith("Review the fix"), d' && ok "peek --tool shows a background agent's result once it finished" || fail "peek --tool background result"
+# --- find-file: a name in a reply → the file the session means
+FD="$(mktemp -d)"; FD="$(cd "$FD" && pwd -P)"; mkdir -p "$FD/main/docs" "$FD/main/sub" "$FD/wt/docs" "$FD/tmp" "$FD/sp ace"
+touch "$FD/main/README.md" "$FD/wt/README.md" "$FD/main/docs/a.md" "$FD/wt/docs/报告.md" "$FD/tmp/note.md" "$FD/wt/docs/a.md" "$FD/tmp/out.csv" "$FD/main/sub/x.md" "$FD/sp ace/n.md"
+FSID=f11ef11e-0000-4000-8000-000000000001; mkdir -p "$HOME/.claude/projects/-find"
+python3 - "$FD" "$HOME/.claude/projects/-find/$FSID.jsonl" <<'PY'
+import json, sys
+d, out = sys.argv[1:]
+def use(name, inp):
+    return {"type": "assistant", "cwd": d + "/main", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "x", "name": name, "input": inp}]}}
+rows = [use("Edit", {"file_path": d + "/wt/README.md"}), use("Write", {"file_path": d + "/wt/docs/报告.md"}),
+        use("Write", {"file_path": d + "/tmp/lost.md"}), use("Bash", {"command": f"cd {d}/tmp && echo hi > note.md; cat never.md"}),
+        use("Bash", {"command": f"diff docs/a.md {d}/wt/docs/a.md; cd {d} && cd main/sub && touch x.md; touch '{d}/sp ace/n.md'"}),
+        {"type": "user", "cwd": d + "/main", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": f"wrote {d}/tmp/out.csv " + "A" * 200000}]}},
+        {"type": "assistant", "cwd": d + "/main", "message": {"role": "assistant", "content": [{"type": "text", "text": "see lost.md, never.md"}]}}]
+open(out, "w", encoding="utf-8").write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+PY
+ff() { "$HQ" find-file --json --session="$FSID" "--cwd=$FD/main" -- "$1" | python3 -c 'import json,os,sys; d=json.load(sys.stdin); r=sys.argv[1]; f=lambda p: os.path.relpath(p, r).replace(os.sep, "/") if p else "-"; print(f(d["path"]), f(d["gone"]))' "$FD"; }
+[[ "$(ff README.md)" == "wt/README.md -" ]] && ok "find-file: the copy the session edited, not the one in its start folder" || fail "find-file edited copy: $(ff README.md)"
+[[ "$(ff docs/a.md:12)" == "main/docs/a.md -" ]] && ok "find-file: a path from the session's folder, its line number dropped" || fail "find-file cwd: $(ff docs/a.md:12)"
+[[ "$(PYTHONIOENCODING=utf-8 ff 报告.md)" == "wt/docs/报告.md -" ]] && ok "find-file: a name in Chinese" || fail "find-file Chinese"
+[[ "$(ff note.md)" == "tmp/note.md -" ]] && ok "find-file: a file a command made after a cd" || fail "find-file cd: $(ff note.md)"
+[[ "$(ff lost.md)" == "- tmp/lost.md" && "$(ff never.md)" == "- -" ]] && ok "find-file: a deleted file says where it was, a file never written doesn't" || fail "find-file gone: $(ff lost.md) $(ff never.md)"
+[[ "$(ff ./README.md)" == "main/README.md -" ]] && ok "find-file: ./name goes by the session's folder" || fail "find-file ./: $(ff ./README.md)"
+[[ "$(ff out.csv)" == "tmp/out.csv -" ]] && ok "find-file: a file only a command's output named" || fail "find-file output: $(ff out.csv)"
+[[ "$(ff x.md)" == "main/sub/x.md -" && "$(ff n.md)" == "sp ace/n.md -" ]] && ok "find-file: one cd after another, a quoted path with a space" || fail "find-file cd cd: $(ff x.md) $(ff n.md)"
+rm -rf "$FD" "$HOME/.claude/projects/-find"
 "$HQ" peek "$ASID" --tool nope --json >/dev/null 2>&1 && fail "peek --tool accepted an unknown id" || ok "peek --tool refuses an unknown id"
 
 # A finished turn (turn_duration logged after it): its length; TaskCreate / TaskUpdate build the

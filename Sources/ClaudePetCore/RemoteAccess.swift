@@ -468,7 +468,7 @@ public enum RemoteAccess {
     public static let phoneOps: Set<String> = [
         // Reading the board, sessions and conversations.
         "board", "sessions", "status", "peek", "seen", "commands", "peek-tool", "pet", "history",
-        "agents", "prompt", "read-doc",
+        "agents", "prompt", "read-doc", "find-file",
         // Settings every board shares.
         "board-prefs", "phrases", "phrase-suggest", "card-seen",
         // Asks, todos and the cards themselves.
