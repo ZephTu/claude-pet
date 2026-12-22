@@ -1234,6 +1234,158 @@ def locate_file(raw, sessions=(), folders=()):
     return None, None
 
 
+# What the board's reading area shows (reader.js): documents, pages and pictures.
+VIEWABLE = {".md", ".markdown", ".mdown", ".mkd", ".txt", ".text", ".html", ".htm",
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
+SKIP_DIRS = {"node_modules", "__pycache__", "venv", "DerivedData", "Library"}
+viewable = lambda p: os.path.splitext(p)[1].lower() in VIEWABLE
+
+
+def file_row(p):
+    st = os.stat(p)
+    return {"path": p, "mtime": st.st_mtime, "size": st.st_size}
+
+
+def session_files(path):
+    """The documents and pictures a session made, newest first — those its file tools wrote, and
+    those its commands named that have changed since it began — and the folders it worked in."""
+    wrote, named, cwds, began = {}, {}, {}, None
+    word = re.compile(r"""[^\s"'`<>|;&()=,:\[\]{}]+""")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"tool_use"' not in line and began is not None:
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            if began is None and o.get("timestamp"):
+                began = entry_ts(o)
+            cwd = o.get("cwd") or ""
+            if cwd:
+                cwds.pop(cwd, None)
+                cwds[cwd] = 1
+            msg = o.get("message") if isinstance(o.get("message"), dict) else {}
+            for c in msg.get("content") if isinstance(msg.get("content"), list) else []:
+                if not isinstance(c, dict) or c.get("type") != "tool_use" or not isinstance(c.get("input"), dict):
+                    continue
+                p, cmd = c["input"].get("file_path"), c["input"].get("command")
+                if c.get("name") in WRITE_TOOLS and isinstance(p, str) and viewable(p):
+                    wrote[os.path.normpath(os.path.join(cwd, os.path.expanduser(p)))] = 1
+                if isinstance(cmd, str):
+                    dirs = [(0, cwd)]
+                    for m in CD_RE.finditer(cmd):
+                        d = os.path.expanduser(m.group(1).strip("\"'"))
+                        base = dirs[-1][1]
+                        dirs.append((m.end(), "" if "$" in d or not (base or os.path.isabs(d)) else os.path.join(base, d)))
+                    for m in word.finditer(cmd):
+                        p = m.group(0)
+                        if not viewable(p) or "$" in p or "*" in p:
+                            continue
+                        base = next(d for at, d in reversed(dirs) if at <= m.start())
+                        p = os.path.expanduser(p)
+                        if base or os.path.isabs(p):
+                            named[os.path.normpath(os.path.join(base, p))] = 1
+    since = dt.datetime.fromisoformat(began.replace("Z", "+00:00")).timestamp() if began else 0
+    rows = []
+    for p in {**wrote, **named}:
+        try:
+            if on_disk(p) and os.path.isfile(p):
+                r = file_row(p)
+                if p in wrote or r["mtime"] >= since:
+                    rows.append(r)
+        except OSError:
+            pass
+    rows.sort(key=lambda r: r["mtime"], reverse=True)
+    dirs = [d for d in reversed(list(cwds)) if on_disk(d)]
+    # And the repositories it wrote in: it may work in a worktree without ever moving there.
+    tops = {}
+    for d in dict.fromkeys(os.path.dirname(r["path"]) for r in rows):
+        while os.path.dirname(d) != d:
+            if os.path.exists(os.path.join(d, ".git")):
+                tops[d] = 1
+                break
+            d = os.path.dirname(d)
+    return rows[:200], dirs + list(tops)
+
+
+def inside(p, roots):
+    p = os.path.realpath(p)
+    return any(p == r or p.startswith(r.rstrip(os.sep) + os.sep) for r in map(os.path.realpath, roots))
+
+
+def list_dir(d):
+    """A folder's subfolders and the files the reading area shows; `other` counts the rest."""
+    dirs, files, other = [], [], 0
+    with os.scandir(d) as it:
+        for e in it:
+            if e.name.startswith("."):
+                continue
+            try:
+                if e.is_dir():
+                    dirs.append(e.path)
+                elif viewable(e.name) and e.is_file():
+                    files.append(file_row(e.path))
+                else:
+                    other += 1
+            except OSError:
+                pass
+    return {"dir": d, "dirs": sorted(dirs, key=str.lower), "files": sorted(files, key=lambda r: r["path"].lower()), "other": other}
+
+
+def search_dirs(roots, q, hits=100, most=40_000):
+    """Files the reading area shows whose name holds `q`, newest first; gives up after `most` files."""
+    rows, seen, q = {}, 0, q.lower()
+    for root in roots:
+        for d, dirs, names in os.walk(root):
+            dirs[:] = [x for x in dirs if not x.startswith(".") and x not in SKIP_DIRS]
+            seen += len(names)
+            for n in names:
+                if q in n.lower() and viewable(n) and not n.startswith("."):
+                    try:
+                        rows[os.path.join(d, n)] = file_row(os.path.join(d, n))
+                    except OSError:
+                        pass
+            if seen > most:
+                break
+    found = sorted(rows.values(), key=lambda r: r["mtime"], reverse=True)
+    return {"files": found[:hits], "more": len(found) > hits or seen > most}
+
+
+def cmd_files(args):
+    """For the reading area's file list: what a session made, or a folder of its (or its task's)."""
+    path = find_transcript(args.session)[0] if args.session else None
+    files, roots = session_files(path) if path else ([], [])
+    if args.task:
+        roots += [d for d in map(os.path.expanduser, parse_card(find_card(args.task)).get("workdirs") or []) if on_disk(d)]
+    # A folder inside another is reached through it.
+    tops = []
+    for d in dict.fromkeys(map(os.path.normpath, roots)):
+        if not inside(d, [r for r in roots if os.path.realpath(r) != os.path.realpath(d)]) and not (tops and inside(d, tops)):
+            tops.append(d)
+    if args.dir:
+        d = os.path.normpath(os.path.expanduser(args.dir))
+        if not inside(d, tops):
+            die(f"not a folder of this session or its task: {d}")
+        try:
+            out = list_dir(d)
+        except OSError as e:
+            die(f"can't read {d}: {e.strerror}")
+    elif args.find:
+        out = search_dirs(tops, args.find)
+    else:
+        out = {"files": files, "roots": tops}
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False))
+        return
+    for p in out.get("dirs", []):
+        print(p + os.sep)
+    for r in out["files"]:
+        print(r["path"])
+
+
 def cmd_find_file(args):
     """Which file on disk a path in a session's reply (or on a task's card) means."""
     ids, folders = [args.session] if args.session else [], [args.cwd] if args.cwd else []

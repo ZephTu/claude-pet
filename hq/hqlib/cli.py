@@ -145,6 +145,11 @@ def main():
     p.add_argument("--commands", action="store_true",
                    help="the skills this session can run as slash commands, as Claude Code listed them")
     p.set_defaults(fn="peek.cmd_peek")
+    p = sub.add_parser("files", help="documents, pages and pictures a session made, or in its folders")
+    p.add_argument("--session", default=""); p.add_argument("--task", default="")
+    p.add_argument("--dir", default="", help="list this folder (one of the session's or the task's, or inside one)")
+    p.add_argument("--find", default="", help="search those folders by file name"); p.add_argument("--json", action="store_true")
+    p.set_defaults(fn="peek.cmd_files")
     p = sub.add_parser("find-file", help="the file on disk a path in a session's reply means")
     p.add_argument("path"); p.add_argument("--session", default=""); p.add_argument("--task", default="")
     p.add_argument("--cwd", default=""); p.add_argument("--json", action="store_true")

@@ -1,10 +1,10 @@
 import Foundation
 
-/// The board's reading area: a Markdown or plain-text file named in a conversation, on a card or in
+/// The board's reading area: a Markdown, HTML or plain-text file named in a conversation, on a card or in
 /// another document, read so the board can show it itself instead of handing it to another app.
 /// Only text documents, and only so much of one: anything else still opens with its own app.
 public enum DocReader {
-    public static let extensions: Set<String> = ["md", "markdown", "mdown", "mkd", "txt", "text"]
+    public static let extensions: Set<String> = ["md", "markdown", "mdown", "mkd", "txt", "text", "html", "htm"]
     public static let maxBytes = 4 << 20
 
     public enum Failure: Error, Equatable {
@@ -72,5 +72,54 @@ public enum DocReader {
         guard let data = fm.contents(atPath: target), data.count <= maxBytes else { return .failure(.unreadable(path)) }
         // Not UTF-8 throughout (a stray Latin-1 byte): shown with replacement marks, not refused.
         return .success(.text(path: path, text: String(decoding: data, as: UTF8.self), mtime: mtime, size: data.count))
+    }
+
+    // MARK: - Pictures, and what an HTML page loads from beside it
+
+    /// By extension, as the browser needs them named. Nothing else is handed over.
+    static let assetTypes: [String: String] = [
+        "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
+        "svg": "image/svg+xml", "bmp": "image/bmp", "ico": "image/x-icon",
+        "css": "text/css", "js": "text/javascript", "mjs": "text/javascript",
+        "woff": "font/woff", "woff2": "font/woff2", "ttf": "font/ttf", "otf": "font/otf",
+    ]
+    public static let maxAssetBytes = 12 << 20
+
+    public enum Asset: Equatable {
+        case data(path: String, type: String, base64: String, mtime: Double, size: Int)
+        case unchanged(path: String, mtime: Double)
+    }
+
+    public static func asset(_ raw: String, since: Double? = nil, home: String = NSHomeDirectory()) -> Result<Asset, Failure> {
+        guard let path = resolve(raw, cwd: "", home: home) else { return .failure(.relativeWithoutDir) }
+        guard let type = assetTypes[URL(fileURLWithPath: path).pathExtension.lowercased()] else { return .failure(.notDocument(path)) }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path) else { return .failure(.notFound(path)) }
+        // The file a link points to must be one of these too: x.png → id_rsa is not a picture.
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard assetTypes[target.pathExtension.lowercased()] != nil else { return .failure(.notDocument(path)) }
+        let attrs = (try? fm.attributesOfItem(atPath: target.path)) ?? [:]
+        guard attrs[.type] as? FileAttributeType == .typeRegular else { return .failure(.notDocument(path)) }
+        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        guard size <= maxAssetBytes else { return .failure(.tooBig(path)) }
+        if let since, since == mtime { return .success(.unchanged(path: path, mtime: mtime)) }
+        guard let data = fm.contents(atPath: target.path), data.count <= maxAssetBytes else { return .failure(.unreadable(path)) }
+        return .success(.data(path: path, type: type, base64: data.base64EncodedString(), mtime: mtime, size: data.count))
+    }
+
+    /// The board's "read-asset" answer, the same on the Mac and on Windows.
+    public static func assetReply(_ raw: String, since: Double?) -> (Any?, String?) {
+        switch asset(raw, since: since) {
+        case .success(.data(let path, let type, let base64, let mtime, let size)):
+            return (["path": path, "url": "data:\(type);base64,\(base64)", "mtime": mtime, "size": size], nil)
+        case .success(.unchanged(let path, let mtime)):
+            return (["path": path, "mtime": mtime, "unchanged": true], nil)
+        case .failure(.notFound(let p)): return (nil, L("not found: \(p)", "找不到：\(p)"))
+        case .failure(.tooBig(let p)): return (nil, L("too big to show here (over 12 MB): \(p)", "太大了，这里不显示（超过 12 MB）：\(p)"))
+        case .failure(.unreadable(let p)): return (nil, L("can't read \(p)", "读不了 \(p)"))
+        case .failure(.notDocument(let p)): return (nil, L("not a picture: \(p)", "不是图片：\(p)"))
+        case .failure(.relativeWithoutDir): return (nil, L("no full path", "不是完整路径"))
+        }
     }
 }

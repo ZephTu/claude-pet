@@ -44,6 +44,16 @@ enum DocReaderTests {
         }
         if case .failure(.notDocument) = DocReader.read(sh.path, cwd: "") { t.check("a script is not read", true) } else { t.check("a script is not read", false) }
         if case .failure(.notDocument) = DocReader.read(dir.path, cwd: "") { t.check("a folder is not read", true) } else { t.check("a folder is not read", false) }
+        t.check("an HTML page is a document", DocReader.isDocument("/a/report.HTML"))
+        let png = dir.appendingPathComponent("p.png"), key = dir.appendingPathComponent("id_rsa"), fake = dir.appendingPathComponent("fake.png")
+        try? Data([1, 2, 3]).write(to: png); try? Data([4]).write(to: key)
+        try? FileManager.default.createSymbolicLink(at: fake, withDestinationURL: key)
+        if case .success(.data(_, "image/png", "AQID", let m, 3)) = DocReader.asset(png.path) {
+            t.check("a picture is read", true)
+            t.check("and not again while it is the same", { if case .success(.unchanged) = DocReader.asset(png.path, since: m) { return true }; return false }())
+        } else { t.check("a picture is read", false) }
+        t.check("no other file is handed over as one", [key.path, fake.path, dir.path].allSatisfy {
+            if case .failure(.notDocument) = DocReader.asset($0) { return true }; return false })
         if case .failure(.notFound) = DocReader.read("nope.md", cwd: dir.path) { t.check("a missing file is not found", true) } else { t.check("a missing file is not found", false) }
 
         // A link: read through to its target, which sets the mtime and the size limit.

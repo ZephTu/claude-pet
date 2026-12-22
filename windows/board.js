@@ -44,7 +44,7 @@ const SORT_TIMEOUT = 180000;
 // shared for a moment; anything else drops what is kept, before it runs and after.
 const TTL = { board: 2000, sessions: 2000, status: 2000 };
 const READ_ONLY = new Set(["board", "sessions", "status", "agents", "pet", "peek", "seen", "card-seen", "commands",
-  "peek-tool", "history", "prompt", "read-doc", "find-file", "remote", "phrase-suggest", "jobs", "job-detail", "job-preview",
+  "peek-tool", "history", "prompt", "read-doc", "find-file", "files", "read-asset", "remote", "phrase-suggest", "jobs", "job-detail", "job-preview",
   "secretary", "intake-job"]);
 // Not starting with "-": an id is passed as an argument, and must not read as an option.
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -584,6 +584,8 @@ async function perform(body, win) {
       return r;
     }
     case "commands": return hq(["peek", str(body, "session"), "--commands", "--json"]);
+    case "files": return hq(["files", "--json", `--session=${str(body, "session")}`, `--task=${str(body, "task")}`,
+      `--dir=${str(body, "dir")}`, `--find=${str(body, "find")}`]);
     case "find-file": return hq(["find-file", "--json", `--session=${str(body, "session")}`, `--task=${str(body, "task")}`,
       `--cwd=${str(body, "cwd")}`, "--", str(body, "path")]);
     case "peek-tool": return hq(["peek", str(body, "session"), "--tool", str(body, "id"), "--json"]);
@@ -653,7 +655,7 @@ async function perform(body, win) {
       const r = await exec(claude, ["stop", id], { env: CLAUDE_ENV, timeout: 30000 });
       return r.status === 0 ? { result: { ok: true } } : { error: (r.err || r.out).trim() || "claude stop failed" };
     }
-    case "board-prefs": case "card-seen": case "phrases": case "phrase-suggest": case "read-doc":
+    case "board-prefs": case "card-seen": case "phrases": case "phrase-suggest": case "read-doc": case "read-asset":
       return board(body);
     case "agents": return agents();
     case "resolve":

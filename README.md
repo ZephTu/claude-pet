@@ -95,7 +95,7 @@ Each one has a page: its goal, what is out of scope, the criteria that say it's 
 
 <img src="docs/images/board-peek.png" width="900" alt="The conversation window: the last messages of a session, rendered, with a reply box at the bottom">
 
-👁 opens a session's recent conversation — in its task's window, or in one of its own when it has no task; reply from the box at the bottom (paste or drop images too). It arrives exactly as if you had typed it in the terminal — queued if the session is busy.
+👁 opens a session's recent conversation — in its task's window, or in one of its own when it has no task; reply from the box at the bottom (paste or drop images too). Files it names open beside it, in the reading area: Markdown, HTML pages and pictures, two side by side if you like, with a list of everything the session made. A reply arrives exactly as if you had typed it in the terminal — queued if the session is busy.
 
 ### The secretary
 

@@ -30,6 +30,11 @@ public enum BoardNavigation {
             return url.host?.lowercased() == host ? .allow : .cancel
         case "http", "https", "mailto":
             return mainFrame ? .openOutside : .cancel
+        case "about":
+            // The reading area's preview of an HTML file: a sandboxed frame, which the bridge
+            // turns away (`trusted`). Its links are handed to the board's page (reader.js).
+            let page = url.absoluteString.lowercased()
+            return !mainFrame && (page == "about:blank" || page.hasPrefix("about:srcdoc")) ? .allow : .cancel
         default:
             return .cancel
         }

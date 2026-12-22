@@ -241,7 +241,9 @@ final class BoardWindow: NSWindow {
         orderFrontRegardless()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
             webView.evaluateJavaScript(script.isEmpty ? "null" : script) { _, _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                // RENDER_WAIT: seconds to give a script that goes on for longer.
+                let wait = Double(ProcessInfo.processInfo.environment["RENDER_WAIT"] ?? "") ?? 1.5
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [self] in
                     webView.takeSnapshot(with: nil) { image, _ in
                         MainActor.assumeIsolated {
                             guard let tiff = image?.tiffRepresentation,
@@ -357,6 +359,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "commands":
             // The skills this session can run as slash commands, for the message box's completion.
             return await hq(["peek", str("session"), "--commands", "--json"])
+        case "files":
+            // The reading area's file list: what a session made, a folder of its, or a search in them.
+            return await hq(["files", "--json", "--session=" + str("session"), "--task=" + str("task"),
+                             "--dir=" + str("dir"), "--find=" + str("find")], timeout: Self.readTimeout)
         case "find-file":
             // Which file a path in a reply means: often only a name, in a folder the session has left.
             // (`=`, and `--` before the path: a value starting with "-" is no option.)
@@ -576,6 +582,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             return (["ok": true], nil)
         case "openPath": return openPath(str("path"), cwd: str("cwd"))
         // The board's reading area: a Markdown or text file shown on the board itself.
+        case "read-asset":
+            return DocReader.assetReply(str("path"), since: (body["since"] as? NSNumber)?.doubleValue)
         case "read-doc": return readDoc(str("path"), cwd: str("cwd"), since: (body["since"] as? NSNumber)?.doubleValue)
 
         // Scheduled jobs — see JobsController.
@@ -1264,7 +1272,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case .failure(.relativeWithoutDir):
             return (nil, L("relative path and no working directory", "是相对路径，但没有工作目录"))
         case .failure(.notFound(let p)): return (nil, L("not found: \(p)", "找不到：\(p)"))
-        case .failure(.notDocument(let p)): return (nil, L("not a Markdown or text file: \(p)", "不是 Markdown 或文本文件：\(p)"))
+        case .failure(.notDocument(let p)): return (nil, L("not a document the reading area shows: \(p)", "阅读区不能显示这种文件：\(p)"))
         case .failure(.tooBig(let p)): return (nil, L("too big to show here (over 4 MB): \(p)", "太大了，这里不显示（超过 4 MB）：\(p)"))
         case .failure(.unreadable(let p)): return (nil, L("can't read \(p)", "读不了 \(p)"))
         }

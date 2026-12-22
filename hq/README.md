@@ -74,6 +74,10 @@ Code's queue — sent while it was busy, not taken in yet — from the transcrip
 holds it, or once a turn has ended and another prompt began; `[{text, ts}]`, oldest first, task
 notifications left out); `hq peek <sid> --tool <tool_use id>`
 prints one call's full input and output (an Edit's diff), `--json` for the fields.
+`hq files [--session SID] [--task T-012] [--dir DIR | --find NAME] [--json]` lists what the board's
+reading area can show (Markdown, text, HTML, pictures): what the session made, newest first, with
+`roots`, its folders and the task's workdirs (`{files: [{path, mtime, size}], roots}`); with `--dir` one
+folder inside those (`{dirs, files, other}`); with `--find` the files in them by name;
 `hq find-file <path> [--session SID] [--task T-012] [--cwd DIR] [--json]` says which file on disk a
 path in a reply means (`{path, gone}`): the session's own tool calls first (the file it wrote last
 by that name), then the folders it worked in, then the task's workdirs, up to the top of their

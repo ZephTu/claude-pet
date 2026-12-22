@@ -265,6 +265,10 @@ enum RemoteAccessTests {
 
         print("\n-- the board window: only its own pages, and only they reach the bridge")
         let board = URL(string: "pet://app/board/board.html")
+        t.check("a preview's frame loads, only as a frame",
+                BoardNavigation.decide(url: URL(string: "about:srcdoc"), mainFrame: false) == .allow
+                && BoardNavigation.decide(url: URL(string: "about:srcdoc"), mainFrame: true) == .cancel
+                && !BoardNavigation.trusted(mainFrame: false, scheme: "", host: ""))
         t.check("the board's pages load", BoardNavigation.decide(url: board, mainFrame: true) == .allow
                 && BoardNavigation.decide(url: URL(string: "pet://app/board/guide.html#zh-start"), mainFrame: true) == .allow
                 && BoardNavigation.decide(url: URL(string: "PET://APP/board/board.html"), mainFrame: true) == .allow)
