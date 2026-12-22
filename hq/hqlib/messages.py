@@ -28,7 +28,9 @@ from .feeds import (
 # keeps each conversation; what is to be sent is a draft: written by the user, by one model call they
 # asked for, or by a session (a ```draft block with `via: Zulip` in its reply, taken by the Stop hook).
 # A session's draft may also be a comment (`via: Jira`, `via: Confluence`): its "ch" says so, and it goes
-# out once its issue or page has been looked up, so that the card shows the title (comments.py).
+# out once its issue or page has been looked up, so that the card shows the title (comments.py). Or an
+# email (`via: Email`), which nothing here sends: the board opens it in Gmail, filled in, and the user
+# says when it has gone out.
 #
 # Sending is the user's alone. `queue` starts a countdown and `send` posts, only once it has run out;
 # both refuse inside a Claude Code session. That keeps a session from sending by mistake. It is no
@@ -57,6 +59,8 @@ MSG_UPLOAD_RE = re.compile(r"\[([^\]\n]*)\]\((?:https?://[^/\s)]+)?/?(user_uploa
 MSG_PR_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 MSG_DRAFT_KEYS = {"to": "to", "收件人": "to", "发给": "to", "via": "via", "channel": "via", "渠道": "via",
                   "subject": "subject", "主题": "subject", "标题": "subject", "cc": "cc", "抄送": "cc"}   # board.js, DRAFT_KEYS
+MSG_VIA = {"zulip": None, "email": "email", "e-mail": "email", "mail": "email", "gmail": "email", "邮件": "email",
+           **{ch: ch for ch in COMMENT_NAMES}}      # a draft's "ch"
 MSG_DEFAULT_MODEL = "sonnet"
 MSG_SCHEMA = {"type": "object", "properties": {"reply": {"type": "string"}}, "required": ["reply"],
               "additionalProperties": False}
@@ -217,7 +221,8 @@ def msg_view(st):
                           msgs=[msg_shown(m) for i, m in enumerate(c["msgs"], MSG_SHOW_MSGS - len(c["msgs"])) if i >= 0 or m["id"] > cut], prs=msg_prs(c)))
     drafts, sent = [], []
     for d in sorted(st["drafts"], key=lambda d: d["n"], reverse=True):
-        row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link")
+        row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link",
+                                   "subject", "cc", "opened")
                if d.get(k) is not None}
         if d["state"] == "sent":
             sent.append(dict(row, body=clip(d["body"], 200)))
@@ -227,7 +232,7 @@ def msg_view(st):
             if late:
                 row["late"] = {"n": len(late), "text": clip(late[-1]["text"], 200)}
             drafts.append(row)
-    return {"on": st.get("on") is True, "site": st.get("site"), "last_scan": st.get("last_scan"), "error": st.get("error"),
+    return {"on": st.get("on") is True, "site": st.get("site"), "email": st.get("email"), "last_scan": st.get("last_scan"), "error": st.get("error"),
             "convs": convs, "handled": handled[:MSG_SHOW_HANDLED], "drafts": drafts, "sent": sent}
 
 
@@ -461,7 +466,7 @@ def msg_resolve_open(conf, only=None):
 def msg_look_up(only=None):
     """Looks up the issues and pages of the comments that don't have theirs yet (`only`: this one, and a
     lookup that fails is an error)."""
-    todo = [d for d in msg_state()["drafts"] if d.get("ch") and d["state"] == "draft" and not d.get("to")
+    todo = [d for d in msg_state()["drafts"] if d.get("ch") in COMMENT_NAMES and d["state"] == "draft" and not d.get("to")
             and (d["id"] == only if only else not d.get("err"))]
     if not todo:
         return
@@ -488,7 +493,7 @@ def msg_look_up(only=None):
 
 
 def msg_address(st, d, name, people=None):
-    if d.get("ch"):         # looked up at the next fetch, or when it is sent
+    if d.get("ch"):         # a comment is looked up at the next fetch, or when it is sent; an email's is as written
         d.update(to=None, key=None, name=" ".join(str(name).split()), err=None)
         return
     # A review's reply goes to the conversation that asked for it, whoever else has that name.
@@ -542,24 +547,28 @@ def draft_parse(code):
 
 
 def take_drafts(text, task, sid):
-    """The drafts in a session's reply (Zulip, Jira, Confluence) go to the Messages page. The same text again is not a
+    """The drafts in a session's reply (Zulip, Jira, Confluence, email) go to the Messages page. The same text again is not a
     second draft; a new version takes the place of the one before, unless the user changed, sent or
     dropped that, or it isn't clear which one it is a version of. Returns how many went in."""
     found = []
     for b in hq_blocks(text, ("draft",)):
         meta, body = draft_parse(b["body"])
-        ch = meta.get("via", "").casefold()
-        if body and meta.get("to") and (ch == "zulip" or ch in COMMENT_NAMES and site_setting("jira")):
-            found.append((None if ch == "zulip" else ch, meta["to"], body))
+        via = meta.get("via", "").casefold()
+        ch = MSG_VIA.get(via)
+        if body and meta.get("to") and via in MSG_VIA and (ch not in COMMENT_NAMES or site_setting("jira")):
+            mail = {k: meta.get(k) for k in ("subject", "cc")} if ch == "email" else {}
+            found.append((ch, meta["to"], body, mail))
     if not found:
         return 0
-    def asked(ch, to):      # a short link to a page means another one in other letters
-        return to if ch == "confluence" else msg_norm(to)
+    def asked(ch, to, mail):    # a short link to a page means another one in other letters; an email is one by its subject too
+        return to if ch == "confluence" else (msg_norm(to), msg_norm(mail.get("subject"))) if ch == "email" else msg_norm(to)
     n = 0
     with msg_edit() as st:
-        for ch, who in dict.fromkeys((ch, asked(ch, to)) for ch, to, _ in found):
-            said = list(dict.fromkeys((to, body) for c, to, body in found if (c, asked(c, to)) == (ch, who)))
-            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and asked(ch, d.get("asked")) == who]
+        for ch, who in dict.fromkeys((ch, asked(ch, to, mail)) for ch, to, _, mail in found):
+            mine = [f for f in found if (f[0], asked(f[0], f[1], f[3])) == (ch, who)]
+            mail = mine[-1][3]
+            said = list(dict.fromkeys((to, body) for _, to, body, _ in mine))
+            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and asked(ch, d.get("asked"), {"subject": d.get("first_subject")}) == who]
             fresh = [(to, body) for to, body in said if not any(body in (d["body"], d.get("first")) for d in mine)]
             old = [d for d in mine if d["state"] == "draft" and not d.get("edited") and (d.get("err") or {}).get("kind") != "unsure"
                    and not any(body in (d["body"], d.get("first")) for _, body in said)]
@@ -567,11 +576,12 @@ def take_drafts(text, task, sid):
                 old = []            # which is a version of which can't be told: keep them all
             for i, (to, body) in enumerate(fresh):
                 if old:
-                    old[i].update(body=body, first=body, at=now_iso())
+                    old[i].update(body=body, first=body, at=now_iso(), **mail)
                     if (old[i].get("err") or {}).get("kind") != "who":
                         old[i]["err"] = None
                 else:
-                    draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid, **({"ch": ch} if ch else {}))
+                    draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid, **({"ch": ch} if ch else {}),
+                              **mail, **({"first_subject": mail["subject"]} if mail else {}))
                 n += 1
     return n
 
@@ -585,7 +595,7 @@ def msg_reply(key):
         return d or draft_add(st, "", "me", conv=c)
 
 
-def msg_change(did, text=None, to=None):
+def msg_change(did, text=None, to=None, subject=None):
     with msg_edit() as st:
         d = msg_draft(st, did)
         if d["state"] != "draft":
@@ -595,6 +605,8 @@ def msg_change(did, text=None, to=None):
         if to is not None and msg_norm(to) != msg_norm(d.get("name")):
             d.pop("seen", None)
             msg_address(st, d, to)
+        if subject is not None and d.get("ch") == "email":
+            d["subject"] = " ".join(subject.split())
         return d
 
 
@@ -616,6 +628,8 @@ def msg_queue(did, text=None, to=None, shown=None):
     msg_not_inside()
     st = msg_state()
     ch = msg_draft(st, did).get("ch")
+    if ch == "email":
+        die("an email isn't sent from here: the board opens it in Gmail")
     try:
         conf = atlassian_conf() if ch else zulip_conf()
     except FeedError as e:
@@ -898,9 +912,26 @@ def msg_end(did, drop):
         return d
 
 
+def msg_mail(did, what, text=None, to=None, subject=None):
+    """An email the board `opened` in Gmail, as it was then; or one the user says was `mailed`."""
+    if what == "opened":
+        msg_change(did, text, to, subject)
+    with msg_edit() as st:
+        d = msg_draft(st, did)
+        if d.get("ch") != "email":
+            die(f"{d['id']} is no email")
+        if d["state"] != "draft":
+            die(f"{d['id']} is {d['state']}")
+        if what == "opened":
+            d.update(opened=now_iso(), edited=True)     # the user's from here on, as in msg_queue
+        else:
+            d.update(state="sent", ended=now_iso())
+        return d
+
+
 def cmd_messages(args):
     a, what = args.action, args.id
-    if a in ("done", "back", "reply", "ai", "review", "edit", "drop", "restore", "queue", "unqueue", "send") and not what:
+    if a in ("done", "back", "reply", "ai", "review", "edit", "drop", "restore", "queue", "unqueue", "send", "opened", "mailed") and not what:
         die(f"hq messages {a}: which one?")
     if a in ("on", "off"):
         msg_set(a == "on")
@@ -928,7 +959,9 @@ def cmd_messages(args):
     elif a == "review":
         out = msg_review(what, args.url, args.claude, args.lang)
     elif a == "edit":
-        out = msg_change(what, args.text, args.to)
+        out = msg_change(what, args.text, args.to, args.subject)
+    elif a in ("opened", "mailed"):
+        out = msg_mail(what, a, args.text, args.to, args.subject)
     elif a in ("drop", "restore"):
         out = msg_end(what, a == "drop")
     elif a == "queue":
@@ -953,4 +986,4 @@ def msg_print(v):
     for c in v["convs"]:
         print(f"  {c['key']}  {c['name']}" + (f"  ({c['new']} new)" if c["new"] else "") + f": {clip(c['msgs'][-1].get('text') or '', 80)}")
     for d in v["drafts"]:
-        print(f"  {d['id']}  → {COMMENT_NAMES[d['ch']] + ' ' if d.get('ch') else ''}{d['name']} [{d['state']}]: {clip(d['body'], 80)}")
+        print(f"  {d['id']}  → {COMMENT_NAMES.get(d['ch'], 'email') + ' ' if d.get('ch') else ''}{d['name']} [{d['state']}]: {clip(d['body'], 80)}")

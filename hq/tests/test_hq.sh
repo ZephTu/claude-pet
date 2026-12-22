@@ -3310,7 +3310,7 @@ PY
 msg fetch >/dev/null; msg --json | mj 'assert not v["convs"], v["convs"]' && ok "messages: an answer given in Zulip itself deals with it" || fail "messages own answer after send"
 # Drafts from a session's replies.
 say() { python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"hook_event_name":"Stop","last_assistant_message":sys.stdin.read()}))' "$1" | "$HQ" hook; }
-printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: email\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft on the Messages page" \
+printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: Slack\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft on the Messages page" \
   && msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="Hi Alice,\n\nmerged." and d[0]["task"]=="'"$ITA"'" and d[0]["by"]=="session" and d[0]["to"]=={"type":"dm","ids":[7]}, d' && ok "a session's Zulip draft goes to the Messages page; other channels and quoted examples don't" || fail "messages hook: $(msg --json)"
 draft() { printf '```draft\nto: %s\nvia: Zulip\n\n%s\n```\n' "$1" "$2" | say sess-m1 >/dev/null; }
 draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v2"
@@ -3471,6 +3471,20 @@ for ch, text, want in [("jira", "qa-1", "QA-1"), ("jira", S + "/browse/QA-1?focu
                        ("confluence", S + "/wiki/spaces/A/pages/edit-v2/88", "88"), ("confluence", S + "/wiki/x/CQA", "9"), ("confluence", "Test plan", None)]:
     assert t(ch, text, S) == want, (ch, text, t(ch, text, S))
 PY
+# An email: nothing here sends it. The board opens it in Gmail, and the user says when it is sent.
+mdraft() { printf '```draft\nto: %s\nvia: %s\nsubject: %s\n%s\n%b\n```\n' "$1" "$2" "$3" "$4" "$5" | say sess-m1 >/dev/null; }
+"$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Email" && ok "messages on: bound sessions are told how to hand over an email" || fail "email protocol"
+mdraft 'Chen <chen@example.com>, Bob' Email 'Weekly update' 'cc: dana@example.com' 'Hi Chen,\n\nAll done.'
+E1="$(msg --json | mj 'd=v["drafts"][0]; assert (d["ch"], d["name"], d["subject"], d["cc"], d["body"])==("email", "Chen <chen@example.com>, Bob", "Weekly update", "dana@example.com", "Hi Chen,\n\nAll done.") and v["email"]=="me@example.com", (d, v.get("email")); print(d["id"])')" \
+  && msg lookup >/dev/null && msg fetch >/dev/null && msg --json | mj 'd=v["drafts"][0]; assert not d.get("err") and not d.get("to"), d' && ok "an email waits under To send, and nobody looks its address up" || fail "email draft"
+mdraft 'Chen <chen@example.com>, Bob' gmail 'Weekly update' '' 'Hi Chen,\n\nVersion two.'; mdraft 'Chen <chen@example.com>, Bob' 邮件 'Another matter' '' 'Hello.'
+msg --json | mj 'b=[(d["subject"], d.get("cc"), d["body"]) for d in v["drafts"] if d.get("ch")=="email"]; assert b==[("Another matter", None, "Hello."), ("Weekly update", None, "Hi Chen,\n\nVersion two.")], b' \
+  && ok "an email's new version takes the old one's place; one on another subject is another email" || fail "email versions"
+{ msg queue "$E1" 2>&1 || true; } | grep -q "isn't sent from here" && msg opened "$E1" --text 'Mine.' --to chen@example.com --subject 'New  subject' --json | mj 'assert v["state"]=="draft" and v["opened"] and (v["name"], v["subject"], v["body"])==("chen@example.com", "New subject", "Mine."), v' \
+  && mdraft 'Chen <chen@example.com>, Bob' Email 'Weekly update' '' 'Version three.' && msg --json | mj 'b=[d["body"] for d in v["drafts"] if d.get("ch")=="email"]; assert "Mine." in b and "Version three." in b, b' && ok "an email opened in Gmail keeps what the user made of it" || fail "email opened"
+msg mailed "$E1" --json | mj 'assert v["state"]=="sent", v' && msg --json | mj 'd=next(d for d in v["sent"] if d["id"]=="'"$E1"'"); assert d["ch"]=="email", d' && msg | grep -q "→ email Chen" && { msg mailed "$E1" 2>&1 || true; } | grep -q "is sent" && ok "an email is put away as sent when the user says so" || fail "email mailed"
+Z="$(printf '```draft\nto: Bob Li\nvia: Zulip\n\nnot an email\n```\n' | say sess-m1 >/dev/null; msg --json | mj 'print(v["drafts"][0]["id"])')"; { msg mailed "$Z" 2>&1 || true; } | grep -q "is no email" || fail "a Zulip draft put away as an email"
+for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if d.get("ch")=="email"])') "$Z"; do msg drop "$d" >/dev/null; done
 # Another account: ids are other people there. Neither the click nor a countdown under way sends.
 rm -f "$ZM/posted"; D6="$(msg --json | mj 'print([d["id"] for d in v["drafts"] if d["body"]=="Looks good."][0])')"; msg queue "$D6" >/dev/null; ripe
 cp "$HOME/.zuliprc" "$ZM/rc"; sed 's/^email=.*/email=other@example.com/' "$ZM/rc" > "$HOME/.zuliprc"

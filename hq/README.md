@@ -954,7 +954,7 @@ likely skip 2 ($0.02)`; for `all`, `zulip 4 · jira 2 → to review 2, likely sk
 ### Messages: `hq messages`
 
 The board's Messages page: Zulip direct messages in, drafts of replies (and of Jira and Confluence
-comments) out. Off until `hq messages
+comments, and emails) out. Off until `hq messages
 on` (the page's **Turn on**). It reads the same account as `hq feed zulip` and is separate from it:
 nothing here is sorted or jotted, and no model is called except by `ai`. With both on, a message shows
 up in both.
@@ -984,6 +984,13 @@ title; `queue` never sends one whose title wasn't there to see. The text is Mark
 Atlassian's document format when it is posted: `POST /rest/api/3/issue/KEY/comment`, or
 `/wiki/api/v2/footer-comments`. `@**Full Name**` becomes a mention, and the name must fit exactly one
 person. Issues in a service desk project are refused, since customers see their comments.
+
+**Email.** A draft whose `via:` is `Email` (with `to:`, `subject:` and maybe `cc:`) is one hq never sends:
+`queue` refuses it. The board opens it as a new message in Gmail
+(`https://mail.google.com/mail/?view=cm&…`, in the account with the Zulip address), and the user sends it
+there. Gmail refuses a link of more than about 8,000 characters, so a longer text is copied, to be pasted.
+`opened D-3 [--text …] [--to …] [--subject …]` records that it was opened, as it was then, and
+`mailed D-3` that the user says it is sent.
 
 Only the board sends: `queue` and `send` refuse to run inside a Claude session. This guards against
 mistakes and is not a security boundary, since a program that can read the zuliprc can post anyway. A
