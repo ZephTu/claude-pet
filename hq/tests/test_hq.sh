@@ -3017,7 +3017,7 @@ assert len(t) == 1 and t[0]["session"] == "'$WS'" and t[0]["live"], t
 assert "perf #33 还没跑完" in t[0]["text"] and "#32" not in t[0]["text"] and "#5" not in t[0]["text"] and "#31" not in t[0]["text"], t
 open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'
 ok "watch run: a build past twice its estimate is told; a build finished before HQ watched is not; a todo that waits for nothing isn't watched"
-wsent() { while IFS= read -r i; do [ -z "$i" ] || acq watch sent "$i" --session "$WS" >/dev/null; done < <(cat "$AC/w.json.id"; echo); }
+wsent() { while IFS= read -r i; do [ -z "$i" ] || acq watch sent "$i" --session "$WS" >/dev/null; done < <(tr -d '\r' < "$AC/w.json.id"; echo); }
 wsent; wtell 'assert t == [], t'; ok "watch: a result is told once"
 acst "job/perf/31={\"result\":\"FAILURE\",\"timestamp\":$(msnow 6),\"duration\":22320000}"
 sed -i.bak 's#pull/9 OPEN#pull/9 MERGED#' "$AC/prs"
@@ -3075,7 +3075,7 @@ import json, sys
 t = [x for x in json.load(open(sys.argv[1]))["tell"] if x["task"] == sys.argv[2]]
 exec(sys.argv[3])' "$AC/w.json" "$1" "$2" || fail "watch run for $1: $(cat "$AC/w.json")"; }
 ctell "$C1" 'assert t == [], t'; acst "job/perf/41=SUCCESS"; ctell "$C1" 'assert "#41" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
-C2="$(acq continue "$C1" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("id") or d.get("task") or d.get("to"))')"
+C2="$(acq continue "$C1" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("id") or d.get("task") or d.get("to"))' | tr -d '\r')"
 grep -q "perf/40/ => 看结果" "$T"/root/tasks/"$C2"-*/TASK.md && ! grep -q "^watch:" "$T"/root/tasks/"$C1"-*/TASK.md && ctell "$C2" 'assert t == [], t' \
   && ok "hq continue: watched links go along; a result told already isn't told again" || fail "continue watch ($C2)"
 "$HQ" set "$C2" status=done >/dev/null; "$HQ" bind "$W1" --session "$WS" >/dev/null
@@ -3087,7 +3087,7 @@ grep -q "perf/40/ => 看结果" "$T"/root/tasks/"$C2"-*/TASK.md && ! grep -q "^w
 "$HQ" addtodo "$W1" "@me 同一句" >/dev/null; "$HQ" addtodo "$W1" "@claude 同一句" >/dev/null
 "$HQ" finish "$W1" --status done --move "没有这条" >/dev/null 2>&1 && fail "finish took an unknown todo" || true
 [ "$(ls "$T/root/tasks" | grep -c 后续)" = 0 ] && ! grep -q "^status: done" "$WCARD" && ok "hq finish with a todo that changed does nothing" || fail "finish half done"
-N="$(acq finish "$W1" --status done --move "对照看一眼" --move "合并 https://github.com/o/r/pull/9 后安装" --drop "清理集群" --done "看看 https://github.com/o/r/pull/5 的描述" --done "@claude 同一句" --drop "@me 同一句" --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert (r["moved"],r["dropped"],r["done"])==(2,2,2), r; print(r["to"])')"
+N="$(acq finish "$W1" --status done --move "对照看一眼" --move "合并 https://github.com/o/r/pull/9 后安装" --drop "清理集群" --done "看看 https://github.com/o/r/pull/5 的描述" --done "@claude 同一句" --drop "@me 同一句" --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert (r["moved"],r["dropped"],r["done"])==(2,2,2), r; print(r["to"])' | tr -d '\r')"
 NCARD="$(ls "$T"/root/tasks/"$N"-*/TASK.md)"
 grep -q '^title: "盯着构建（后续）"' "$NCARD" && grep -q "\[ \] @me 对照看一眼 <!--t:" "$NCARD" && grep -q "example.com/design" "$NCARD" && grep -q "follow-up of $W1" "$NCARD" \
   && ! grep -q "\[ \] \.\.\." "$NCARD" && ok "hq finish: a follow-up card with the moved todos as they were, and the links" || fail "finish new card: $(cat "$NCARD")"
