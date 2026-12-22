@@ -8,7 +8,7 @@ import sys
 import time
 
 from .core import (
-    block_items, gist, hq_blocks, now_iso, OPEN_STATUSES, resolved_items, RESOLVED_RE,
+    block_items, gist, hq_blocks, now_iso, OPEN_STATUSES, resolved_items, RESOLVED_RE, ts_seconds,
     WRITEBACK_MIN_TURN_SECONDS,
 )
 from .sessions import load_state, save_reply, update_session
@@ -65,6 +65,39 @@ def update_problems_text(meta, problems, now=True):
 def stale_text(meta):
     return (f"HQ: your last turn did work on {meta['id']} but did not update the task card. Bring it up to "
             "date in this reply's hq-update block.")
+
+
+def cut_off_at(payload, since):
+    """When the turn begun at `since` was cut off — the user interrupted it, or an API error ended it —
+    from the transcript's tail, else None. Neither fires the Stop hook."""
+    path = payload.get("transcript_path")
+    if not path or not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - 400_000))
+        tail = f.read().decode("utf-8", "ignore").splitlines()
+    for line in reversed(tail):
+        if "[Request interrupted by user" not in line and '"isApiErrorMessage"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(o, dict) or o.get("isSidechain"):
+            continue
+        c = (o.get("message") or {}).get("content")
+        first = c[0].get("text") if isinstance(c, list) and c and isinstance(c[0], dict) else c
+        if o.get("isApiErrorMessage") or (o.get("type") == "user" and isinstance(first, str)
+                                          and first.startswith("[Request interrupted by user")):
+            at = ts_seconds(o.get("timestamp"))
+            return at if at and at >= since else None
+    return None
+
+
+def cut_off_text(meta):
+    return (f"HQ: your last turn on {meta['id']} was cut off (interrupted, or an API error) before it could "
+            "update the task card. Put what it got done in this reply's hq-update block.")
 
 
 def resolved_problems_text(problems):
@@ -197,13 +230,17 @@ def _hook_main():
         add_ask, answered_as, append_event, await_answer, close_ready, CLOSED_STATUSES, current_ask, read_asks, release_close,
         resolve_ask, settle_status, snooze_until, WITHDRAWN_VIA,
     )
-    from .protocol import answer_text, ask_key, open_asks_text, owned_elsewhere, start_context
+    from .protocol import (
+        answer_text, ask_key, card_changes_text, card_snapshot, open_asks_text, owned_elsewhere, seen_after_turn,
+        start_context,
+    )
     from .update import apply_update
     try:
         card = find_card(s["task"])
     except SystemExit:
         return
     meta = parse_card(card)
+    snap = card_snapshot(meta)      # the card as this hook found it
 
     if event == "SessionStart":
         # Every source — startup, resume, clear, compact — gets the open @claude todos: after a
@@ -213,7 +250,8 @@ def _hook_main():
         asks = open_asks_text(meta, sid=sid, state=state, shown=seen)
 
         def note_start(e):
-            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen)
+            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen,
+                     card_seen=snap)
             for k in ("grants", "grants_task"):     # what retired standing grants kept
                 e.pop(k, None)
         update_session(sid, note_start)
@@ -250,6 +288,15 @@ def _hook_main():
             lines.append(resolved_problems_text(s["resolved_problems"]))
         if s.get("stale_card"):
             lines.append(stale_text(meta))
+        elif s.get("turn_open") and s.get("turn_start") and os.path.getmtime(card) < s["turn_start"]:
+            # No Stop since that turn began: cut off, or still going (a message sent meanwhile).
+            cut = cut_off_at(payload, s["turn_start"])
+            if cut and cut - s["turn_start"] > WRITEBACK_MIN_TURN_SECONDS:
+                lines.append(cut_off_text(meta))
+        if announced:
+            changes = card_changes_text(meta, s.get("card_seen"), snap)
+            if changes:
+                lines.append(changes)
         # An answer goes to the session that asked, once. Another session on the same task
         # doesn't get it — it would act on it too. Only when the asker has left the task (or
         # ended) does the next session on it take the answer over.
@@ -276,8 +323,8 @@ def _hook_main():
         seen = sorted({k for k in (was or []) if k in now_open} | set(shown))
 
         def note_turn(entry):
-            entry.update(turn_start=turn_start, announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs),
-                         asks_seen=seen)
+            entry.update(turn_start=turn_start, turn_open=True, announced=True, brief=brief_hash(brief),
+                         prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap)
             for k in ("update_problems", "resolved_problems", "stale_card", "grants", "grants_task"):  # the last two: retired standing grants
                 entry.pop(k, None)
             entry.pop("continued_from", None)
@@ -458,9 +505,14 @@ def _hook_main():
             later["resolved_problems"] = unresolved
         if stale:
             later["stale_card"] = True
-        if later or not stale:
-            # Not stale now: a reminder an earlier Stop of this turn stored is out of date.
-            update_session(sid, lambda e: (e.update(later), None if stale else e.pop("stale_card", None)))
+        after = card_snapshot(parse_card(card))
+
+        def note_stop(e):
+            e.update(later, card_seen=seen_after_turn(e.get("card_seen"), snap, after))
+            e.pop("turn_open", None)
+            if not stale:       # a reminder an earlier Stop of this turn stored is out of date
+                e.pop("stale_card", None)
+        update_session(sid, note_stop)
         out = {}
         line = safe_echo(meta, stale=stale, sent_back=urgent, **echo)
         if line:

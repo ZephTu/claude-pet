@@ -228,7 +228,23 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    If another Stop hook ends the turn
    first, everything waits for the next prompt. Card writes from hooks, the board and the CLI
    hold a per-card lock (`~/.claude/hq/state/locks/`). A turn that runs longer than two minutes
-   without touching the card is reminded at the next prompt to bring the card up to date.
+   without touching the card is reminded at the next prompt to bring the card up to date. So is
+   one cut off that late by an interrupt or an API error, which fire no Stop hook: the entry in
+   `sessions.json` still says `turn_open`, and the transcript's tail says when it was cut off.
+
+   `state:` lines replace the section together, so none is refused beside a good one (sent again on
+   its own it would wipe the others): a heading or checkbox mark is taken off and the words kept,
+   an empty or placeholder line is skipped. `state: #3346 in review` is not a heading. A session's
+   `todo:` with no `@owner` becomes `@claude`'s; one already open with that text, whoever's, is not
+   added again.
+
+   **What changes on the card meanwhile reaches the session.** Its entry keeps the card as it last
+   knew it (`card_seen`: status, next, a hash of the status section, the open todos). At its next
+   prompt it is told, once, what differs: a todo ticked, dropped, added, reworded or given to
+   someone else, a new status, next or status section — by you on the board, another session, or
+   HQ itself (autoclose). At most 10 lines. What its own `hq-update` changed is not repeated; what
+   you changed while its turn ran is. The move from `waiting-on-me` to `active` is left out: your
+   answer says it.
 
    **The turn's echo.** The Stop hook also shows the user one line (a `systemMessage`, which
    the session does not see) of what the turn's blocks did: the status change (including the
@@ -407,7 +423,7 @@ HQ no longer has standing grants ("Yes, always" on an ask, `hq grant`). What the
 tolerated: an ask a session still ends with `[grant: …]` (or `[授权：…]`) is recorded without it, and
 an old `## Grants` / `## 授权` section on a card or in `PROJECT.md` is left as it is and not read
 (in `PROJECT.md` its heading still ends the section above it). A `state:` line that is a heading
-is refused, so an `hq-update` can't open a section of its own.
+loses its `#` marks, so an `hq-update` can't open a section of its own.
 
 ### Todos
 
