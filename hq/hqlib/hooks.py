@@ -120,7 +120,7 @@ def resolved_problems_text(problems):
 ECHO_WORDS = {
     "zh": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} 条 todo 完成",
            "drop": "{n} 条 todo 不做", "change": "{n} 条 todo 改写", "log": "+{n} log", "ref": "+{n} ref",
-           "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "workdir": "+{n} workdir", "project": "换了项目", "sep": "，", "status": "状态 {a} → {b}",
+           "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "workdir": "+{n} workdir", "project": "换了项目", "draft": "{n} 条草稿放进「消息」页", "sep": "，", "status": "状态 {a} → {b}",
            "asked": "ask {ids}", "answered": "记下回答 {ids}", "touch": "卡片没有新内容",
            "held": "{s} 暂缓：等 {n} 个问题答完", "refused": "hq-update 没写进卡片：{why}",
            "refused_lines": "hq-update 有 {n} 行没写进卡片：{why}",
@@ -129,7 +129,7 @@ ECHO_WORDS = {
            "not_end": "hq-update 块不在回复末尾，当成了示例", "lead": "HQ {id}："},
     "en": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} todo done",
            "drop": "{n} todo dropped", "change": "{n} todo reworded", "log": "+{n} log", "ref": "+{n} ref",
-           "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "workdir": "+{n} workdir", "project": "moved project", "sep": ", ", "status": "status {a} → {b}",
+           "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "workdir": "+{n} workdir", "project": "moved project", "draft": "{n} draft on the Messages page", "sep": ", ", "status": "status {a} → {b}",
            "asked": "ask {ids}", "answered": "answer {ids} recorded", "touch": "nothing new on the card",
            "held": "{s} held: waiting on {n} question(s)", "refused": "hq-update NOT applied: {why}",
            "refused_lines": "{n} hq-update line(s) NOT applied: {why}",
@@ -138,7 +138,7 @@ ECHO_WORDS = {
            "not_end": "the hq-update block isn't at the end of the reply, so it was taken for an example",
            "lead": "HQ {id}: "},
 }
-ECHO_ORDER = ("next", "state", "todo", "done", "drop", "change", "log", "ref", "ref_updated", "watch", "unwatch", "workdir", "project")
+ECHO_ORDER = ("next", "state", "todo", "done", "drop", "change", "log", "ref", "ref_updated", "watch", "unwatch", "workdir", "project", "draft")
 
 
 def echo_lang(meta):
@@ -512,6 +512,19 @@ def _hook_main():
                 own(lambda: settle_status(card, "session"))
         for c in resolved - {card}:
             settle_status(c, "session")
+        if "```draft" in text:
+            # A message to a colleague on Zulip: it waits on the board's Messages page.
+            try:
+                from .protocol import msg_on
+                if msg_on():
+                    from .messages import take_drafts
+                    n = take_drafts(text, meta["id"], sid)
+                else:
+                    n = 0
+                if n:
+                    wrote["draft"] = n
+            except Exception as e:  # noqa: BLE001 — must not cost the reply the rest
+                print(f"hq hook: drafts: {type(e).__name__}: {e}", file=sys.stderr)
         echo = dict(had_blocks=any(b["kind"] != "hq-update" or b["trailing"] for b in blocks), status=(status_before, parse_card(card).get("status")), wrote=wrote,
                     held=held_now, asked=new_asks, answered=answered, problems=problems, unresolved=unresolved)
         if new_asks:

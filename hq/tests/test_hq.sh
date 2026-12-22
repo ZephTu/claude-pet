@@ -35,7 +35,7 @@ clean_up() { rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T"; } || true; }
 [ "$WINDOWS" = 1 ] && T="$(cygpath -m "$T")"
 export HOME="$T/home"; mkdir -p "$HOME/.claude"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}' > "$HOME/.claude/settings.json"
-unset CLAUDE_CODE_SESSION_ID HQ_ROOT HQ_HOOK_CHILD
+unset CLAUDECODE CLAUDE_CODE_SESSION_ID HQ_ROOT HQ_HOOK_CHILD
 HQ="$HOME/.claude/hq/bin/hq"
 HQPY="$HQ"; [ "$WINDOWS" = 1 ] && HQPY="$HQ.py"   # the python entry itself (on Windows bin/hq runs it)
 ME=$$; [ "$WINDOWS" = 1 ] && ME="$(cat /proc/$$/winpid)"   # a live pid, as python sees pids
@@ -2300,10 +2300,19 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         u = urllib.parse.urlparse(self.path); q = dict(urllib.parse.parse_qsl(u.query))
+        if u.path.startswith("/temp/"):
+            b = b"\x89PNG\r\n\x1a\nxx" if u.path.endswith("shot.png") else b"<html>not a picture"
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); return self.wfile.write(b)
         if self.headers.get("Authorization") != "Basic bWVAZXhhbXBsZS5jb206c2VjcmV0":
             return self.reply(401, {"result": "error", "msg": "bad key"})
         if u.path == "/api/v1/users/me":
             return self.reply(200, {"result": "success", "user_id": 1})
+        if u.path == "/api/v1/users":
+            return self.reply(200, {"result": "success", "members": [
+                {"user_id": i, "full_name": n, "is_active": True, "is_bot": b} for i, n, b in
+                ((1, "Me", False), (7, "Alice Wu", False), (9, "Bob Li", False), (12, "Bob Chen", False), (13, "Dana Roy", False), (50, "QA-Kevin", True))]})
+        if u.path.startswith("/api/v1/user_uploads/"):
+            return self.reply(200, {"result": "success", "url": "/temp/" + u.path.rsplit("/", 1)[1]})
         if u.path.startswith("/api/v1/users/"):
             uid = int(u.path.rsplit("/", 1)[1])
             open(os.path.join(D, "lookups"), "a").write(f"{uid}\n")
@@ -2329,6 +2338,17 @@ class H(http.server.BaseHTTPRequestHandler):
                 json.dump(allm, open(os.path.join(D, "messages.json"), "w")); os.remove(inj)
         newest = not msgs or not out or out[-1]["id"] == msgs[-1]["id"]
         self.reply(200, {"result": "success", "messages": out, "found_newest": newest})
+    def do_POST(self):
+        q = dict(urllib.parse.parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
+        how = os.path.join(D, "how"); how = open(how).read().strip() if os.path.exists(how) else ""
+        if how == "refuse":
+            return self.reply(400, {"result": "error", "msg": "Invalid user ID"})
+        if how == "away":
+            self.send_response(302); self.send_header("Location", "/api/v1/users/me"); self.send_header("Content-Length", "0"); return self.end_headers()
+        open(os.path.join(D, "posted"), "a").write(json.dumps(dict(q, auth=self.headers.get("Authorization"))) + "\n")
+        if how == "drop":          # taken, and the answer lost
+            return self.connection.close()
+        self.reply(200, {"result": "success", "id": 5000})
     def reply(self, code, d):
         b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -3206,6 +3226,108 @@ printf '### github-review\nrepos: *\nworkdir: %s\nrun: yes\npermissions: review\
   && rm -f "$IK/claude-args" && ! ik intake --claude "$IKC" >/dev/null 2>&1 && [ ! -f "$IK/claude-args" ] \
   && grep -q 'repos: \* with permissions: review' "$(grep -l '^intake_key: zed/x#31' "$T"/root/tasks/*/TASK.md)" \
   && ok "intake: repos: * with permissions: review is flagged, and no session starts — anyone could start one" || fail "intake any repo review"
+# ---- messages: Zulip conversations on the board, and replies sent from it. On a server of its own.
+ZM="$T/zulip2"; mkdir -p "$ZM"
+msg() { env IK="$IK" PATH="$(pd "$IK/bin"):$PATH" "$HQ" messages "$@"; }
+mj() { python3 -c 'import json,sys; v=json.load(sys.stdin); '"$1"; }      # v: the JSON on stdin
+ripe() { python3 - "$T/root/secretary/messages/state.json" "${1:-1}" <<'PY'
+import json, sys, time       # the countdowns ran out $1 seconds ago
+p = sys.argv[1]; s = json.load(open(p))
+for d in s["drafts"]:
+    if d["state"] == "queued": d["send_at"] = time.time() - float(sys.argv[2])
+json.dump(s, open(p, "w"))
+PY
+}
+{ msg on 2>&1 || true; } | grep -q "no zuliprc" && [ ! -e "$T/root/secretary/messages" ] && ok "messages: nothing to turn on without a zuliprc" || fail "messages on without zuliprc"
+export ZFILE="$ZM/messages.json"
+zmsg 200 dm 7 "Alice Wu" "Please review https://github.com/acme/web/pull/40 and see [shot.png](/user_uploads/2/ab/shot.png) [bad.png](/user_uploads/2/ab/bad.png)"
+zmsg 201 dm 50 "QA-Kevin" "MIT#1 passed"
+python3 "$ZS/server.py" "$ZM" & ZPID=$!; SERVERS="$SERVERS $ZM"
+for _ in $(seq 50); do [ -s "$ZM/port" ] && break; sleep 0.1; done
+printf '[api]\nemail=me@example.com\nkey=secret\nsite=http://127.0.0.1:%s\n' "$(cat "$ZM/port")" > "$HOME/.zuliprc"
+{ msg fetch 2>&1 || true; } | grep -q "is off" && ok "messages: off until turned on" || fail "messages off"
+CTXOFF="$("$HQ" bind "$ITA" --session sess-m1)"; echo "$CTXOFF" | grep -q "via: Zulip" && fail "protocol names drafts while messages is off"
+msg on >/dev/null; "$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Zulip" && ok "messages on: bound sessions are told how to hand over a Zulip message" || fail "messages protocol"
+msg fetch --json | mj 'assert v=={"new":1}, v' && msg --json | mj '
+c=v["convs"]; assert len(c)==1 and c[0]["key"]=="dm:7" and c[0]["name"]=="Alice Wu" and c[0]["new"]==1 and c[0]["kind"]=="dm", v
+m=c[0]["msgs"]; assert len(m)==1 and len(m[0]["images"])==1 and m[0]["images"][0].endswith("200-0.png"), m
+assert c[0]["prs"]==[{"key":"acme/web#40","n":40,"url":"https://github.com/acme/web/pull/40","task":None}], c
+assert v["error"] is None and v["last_scan"]' && ok "messages fetch: people's messages, a PR link, pictures (only what is one); bots left out" || fail "messages fetch: $(msg --json)"
+cmp -s <(msg --json | python3 -c 'import json,sys; print(json.load(sys.stdin))') <(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])))' "$T/root/secretary/messages/view.json") && ok "messages: view.json is what list prints" || fail "messages view.json"
+[ "$WINDOWS" = 1 ] || { [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T/root/secretary/messages/state.json")" = 0o600 ] && [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T/root/secretary/messages")" = 0o700 ] && ! grep -rqE "secret([^a]|$)" "$T/root/secretary/messages/" && ok "messages: files only the user reads, without the key" || fail "messages file mode"; }
+# Answered in Zulip itself: dealt with. News brings it back, what came before folded.
+zmsg 202 dm 1 "Me" "will do"; msg fetch >/dev/null
+msg --json | mj 'assert not v["convs"] and v["handled"][0]["key"]=="dm:7" and v["handled"][0]["text"]=="will do" and v["handled"][0]["me"], v' && ok "messages: a conversation answered in Zulip is dealt with" || fail "messages answered elsewhere"
+zmsg 203 dm 7 "Alice Wu" "Is the restore failure known?"; msg fetch >/dev/null
+msg --json | mj 'c=v["convs"][0]; assert c["cut"]==202 and c["new"]==1 and [m["id"] for m in c["msgs"]]==[200,202,203] and not c["prs"], c' && ok "messages: news brings it back; what was dealt with is folded" || fail "messages back with news"
+msg done dm:7 >/dev/null; msg --json | mj 'assert not v["convs"] and v["handled"], v' && msg back dm:7 >/dev/null && msg --json | mj 'c=v["convs"][0]; assert c["cut"]==202 and c["new"]==0, c' && ok "messages done / back" || fail "messages done back"
+# A reply of the user's own: a countdown, taken back or sent.
+D1="$(msg reply dm:7 --json | mj 'assert v["body"]=="" and v["by"]=="me" and v["name"]=="Alice Wu", v; print(v["id"])')"
+[ "$(msg reply dm:7 --json | mj 'print(v["id"])')" = "$D1" ] && ok "messages reply: one draft a conversation" || fail "messages reply twice"
+{ msg queue "$D1" --text "  " 2>&1 || true; } | grep -q "is empty" && ok "messages: an empty message isn't sent" || fail "messages empty"
+{ CLAUDECODE=1 msg queue "$D1" --text hi 2>&1 || true; } | grep -q "a session can't send" && { CLAUDE_CODE_SESSION_ID=x msg send "$D1" 2>&1 || true; } | grep -q "a session can't send" && ok "messages: a session can neither queue nor send" || fail "messages session guard"
+msg queue "$D1" --text "-n Yes, it is known: 重试即可 & more" --json | mj 'import time; assert v["state"]=="queued" and 6 < v["send_at"]-time.time() <= 8, v' && { msg send "$D1" 2>&1 || true; } | grep -q "goes out in" && [ ! -e "$ZM/posted" ] && ok "messages queue: nothing goes out before the countdown ends" || fail "messages queue"
+msg unqueue "$D1" --json | mj 'assert v["state"]=="draft" and v["body"].startswith("-n Yes"), v' && msg send "$D1" --json | mj 'assert v["state"]=="draft", v' && [ ! -e "$ZM/posted" ] && ok "messages: taken back, it stays a draft and isn't sent" || fail "messages unqueue"
+msg queue "$D1" >/dev/null; ripe 300; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="stopped", v' && [ ! -e "$ZM/posted" ] && ok "messages: a countdown nobody finished (the pet quit) sends nothing later" || fail "messages stale countdown"
+msg queue "$D1" >/dev/null
+python3 - "$T/root/secretary/messages/state.json" <<'PY'
+import json, sys             # the pet went away while Zulip was being called
+p = sys.argv[1]; s = json.load(open(p))
+for d in s["drafts"]:
+    if d["state"] == "queued": d.update(state="sending", send_at=None, sending="2026-01-01T00:00:00+00:00")
+json.dump(s, open(p, "w"))
+PY
+{ msg unqueue "$D1" >/dev/null 2>&1 || true; }; msg --json | mj 'd=v["drafts"][0]; assert d["state"]=="draft" and d["err"]["kind"]=="unsure", d' && ok "messages: a send cut off half-way is a draft again that may have gone out" || fail "messages stuck sending: $(msg --json)"
+for how in refuse away; do echo $how > "$ZM/how"; msg queue "$D1" >/dev/null; ripe; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="refused" and v["body"], v' || fail "messages $how"; done; ok "messages: refused by Zulip (or redirected), the draft stays and says so"
+echo drop > "$ZM/how"; msg queue "$D1" >/dev/null; ripe; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="unsure", v' && [ "$(wc -l <"$ZM/posted" | tr -d ' ')" = 1 ] && ok "messages: when the answer was lost it says the message may have gone out, and doesn't send again" || fail "messages unsure"
+rm -f "$ZM/how" "$ZM/posted"; zmsg 204 dm 7 "Alice Wu" "Also, before 5pm please"; msg fetch >/dev/null
+msg --json | mj 'd=v["drafts"][0]; assert d["late"]=={"n":1,"text":"Also, before 5pm please"}, d' && ok "messages: a draft says what came in after it was written" || fail "messages late"
+msg queue "$D1" >/dev/null; ripe; msg send "$D1" --json | mj 'assert v["state"]=="sent", v' && msg send "$D1" >/dev/null && python3 - "$ZM/posted" <<'PY' && msg --json | mj 'assert not v["convs"] and not v["drafts"] and v["sent"][0]["id"] and v["handled"][0]["me"], v' && ok "messages send: posted once, as the user, to the right person; the conversation is dealt with" || fail "messages send"
+import json, sys
+p = [json.loads(x) for x in open(sys.argv[1])]
+assert len(p) == 1 and p[0]["type"] == "private" and json.loads(p[0]["to"]) == [7] and p[0]["content"] == "-n Yes, it is known: 重试即可 & more", p
+PY
+# Drafts from a session's replies.
+say() { python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"hook_event_name":"Stop","last_assistant_message":sys.stdin.read()}))' "$1" | "$HQ" hook; }
+printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: email\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft on the Messages page" \
+  && msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="Hi Alice,\n\nmerged." and d[0]["task"]=="'"$ITA"'" and d[0]["by"]=="session" and d[0]["to"]=={"type":"dm","ids":[7]}, d' && ok "a session's Zulip draft goes to the Messages page; other channels and quoted examples don't" || fail "messages hook: $(msg --json)"
+draft() { printf '```draft\nto: %s\nvia: Zulip\n\n%s\n```\n' "$1" "$2" | say sess-m1 >/dev/null; }
+draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v2"
+D2="$(msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="merged, v2", d; print(d[0]["id"])')" && ok "a new version takes the place of the old; the same one again adds nothing" || fail "messages draft versions"
+msg edit "$D2" --text "my words" >/dev/null; draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v3"
+msg --json | mj 'assert sorted(d["body"] for d in v["drafts"])==["merged, v3","my words"], v["drafts"]' && ok "a draft the user edited is never overwritten" || fail "messages edited draft"
+msg drop "$D2" >/dev/null; msg --json | mj 'assert len(v["drafts"])==1' && msg restore "$D2" >/dev/null && msg --json | mj 'assert len(v["drafts"])==2' && ok "messages drop / restore" || fail "messages drop"
+draft "bob" "hello bob"; msg --json | mj 'd=v["drafts"][0]; assert not d.get("to") and not d.get("err") and d["name"]=="bob", d'
+msg fetch >/dev/null; D3="$(msg --json | mj 'd=v["drafts"][0]; assert d["err"]["kind"]=="who" and "Bob Li" in d["err"]["text"] and "Bob Chen" in d["err"]["text"], d; print(d["id"])')" && ok "a name that fits two people is asked about, not guessed" || fail "messages ambiguous"
+msg queue "$D3" --json | mj 'assert v["state"]=="draft"' && msg queue "$D3" --to "Bob Li" --json | mj 'assert v["state"]=="queued" and v["to"]["ids"]==[9], v' && ok "messages: no countdown until it is known who it goes to" || fail "messages who"
+draft "Dana, Alice Wu" "both of you"; draft "#QE team > release 4.2.7" "to the topic"; msg fetch >/dev/null
+msg --json | mj 'a,b=v["drafts"][:2]; assert b["to"]=={"type":"dm","ids":[7,13]} and a["to"]=={"type":"channel","name":"QE team","topic":"release 4.2.7"}, v["drafts"]' && ok "messages: drafts to a group, and to a channel's topic" || fail "messages group"
+D4="$(msg --json | mj 'print(v["drafts"][0]["id"])')"; rm -f "$ZM/posted"; msg queue "$D4" >/dev/null; ripe; msg send "$D4" >/dev/null; grep -q '"to": "QE team"' "$ZM/posted" && grep -q '"topic": "release 4.2.7"' "$ZM/posted" && ok "messages send: to a channel's topic" || fail "messages channel"
+# Claude's draft, one call, only when asked for.
+rm -f "$FAKE_DIR/args"; zmsg 205 dm 13 "Dana Roy" "x"; python3 - "$ZM/messages.json" <<'PY'
+import json, sys
+ms = json.load(open(sys.argv[1])); ms[-1]["display_recipient"][1] = {"id": 13, "full_name": "Dana Roy"}; ms[-1]["content"] = "Is 4.2.7 out?"; json.dump(ms, open(sys.argv[1], "w"))
+PY
+msg fetch >/dev/null; [ ! -e "$FAKE_DIR/args" ] && ok "messages fetch runs no model" || fail "messages fetch ran a model"
+answer '{"reply":"Not yet, [date]."}'
+msg ai dm:13 --claude "$FAKE" --json | mj 'assert v["body"]=="Not yet, [date]." and v["by"]=="claude" and v["name"]=="Dana Roy", v' && grep -qx sonnet "$FAKE_DIR/args" && grep -q "Is 4.2.7 out?" "$FAKE_DIR/stdin" && ok "messages ai: one model call drafts a reply" || fail "messages ai"
+{ msg ai dm:13 --claude "$FAKE" 2>&1 || true; } | grep -q "a draft for this conversation already" && ok "messages ai: not over a draft" || fail "messages ai twice"
+# A review from a message: a task and a session told of the conversation, or the open task there is.
+zmsg 5006 dm 7 "Alice Wu" "ready again: https://github.com/acme/web/pull/40 {title}"; msg fetch >/dev/null
+printf '### github-review\nrepos: acme/web\nworkdir: %s\nprompt: Review {url}.\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
+rm -f "$IK/claude-args"; RT="$(msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["session"] and not v.get("error"), v; print(v["task"])')"
+grep -q "Review https://github.com/acme/web/pull/40\." "$IK/claude-args" && grep -q "ready again: .* {title}" "$IK/claude-args" && grep -q "^to: Alice Wu" "$IK/claude-args" && grep -q '^intake_key: acme/web#40' "$T"/root/tasks/$RT-*/TASK.md \
+  && msg --json | mj 'c=[c for c in v["convs"] if c["key"]=="dm:7"][0]; assert c["prs"][0]["task"]=="'"$RT"'" and c["new"]==0, c' && ok "messages review: a task by the duty's rules, its session told of the conversation and to draft the reply" || fail "messages review: $(cat "$IK/claude-args")"
+rm -f "$IK/claude-args"; msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v=={"task":"'"$RT"'","existing":True}, v' && [ ! -e "$IK/claude-args" ] && ok "messages review: an open task for the PR is used, no second one" || fail "messages review twice"
+zmsg 5007 dm 7 "Alice Wu" "one more commit"; msg fetch >/dev/null; "$HQ" bind "$RT" --session sess-m2 >/dev/null
+printf '```draft\nto: Alice Wu\nvia: Zulip\n\nLooks good.\n```\n' | say sess-m2 >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert d["body"]=="Looks good." and d["late"]["text"]=="one more commit", d' && ok "messages: a review's reply says what came in since the review began" || fail "messages review late"
+{ msg review dm:7 --url "https://evil.example/acme/web/pull/40" 2>&1 || true; } | grep -q "not a GitHub PR link" && ok "messages review: GitHub PRs only" || fail "messages review url"
+printf '[api]\nemail=me@example.com\nkey=wrong\nsite=http://127.0.0.1:%s\n' "$(cat "$ZM/port")" > "$HOME/.zuliprc"
+! msg fetch >/dev/null 2>&1 && msg --json | mj 'assert "401" in v["error"] and v["convs"] and v["drafts"], v' && ok "messages: a failed fetch is shown, and loses nothing" || fail "messages fetch error"
+msg off >/dev/null; draft "Alice Wu" "while off"; msg --json | mj 'assert v["on"] is False and all(d["body"]!="while off" for d in v["drafts"])' && ok "messages off: drafts stay in the session" || fail "messages off again"
+"$HQ" unbind --session sess-m1 >/dev/null; "$HQ" unbind --session sess-m2 >/dev/null
+stop_server "$ZM" "$ZPID"; rm -f "$HOME/.zuliprc"; unset ZFILE
+
 "$HQ" project set rev auto= >/dev/null
 
 

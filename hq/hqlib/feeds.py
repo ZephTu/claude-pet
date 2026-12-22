@@ -240,9 +240,10 @@ def cmd_site(args):
         print(f"{name}: {site_setting(name) or '-'}")
 
 
-def feed_open(url, user, secret, **headers):
-    """GET with Basic auth. The credentials follow a redirect only to the same host (and never
-    from https to http): urllib would otherwise send them wherever the redirect points."""
+def feed_open(url, user, secret, data=None, **headers):
+    """GET (or, with `data`, POST) with Basic auth. The credentials follow a redirect only to the same
+    host (and never from https to http): urllib would otherwise send them wherever the redirect points.
+    A POST follows none: urllib would turn it into a GET, which answers without having posted."""
     import base64
     import urllib.parse
     import urllib.request
@@ -250,12 +251,14 @@ def feed_open(url, user, secret, **headers):
 
     class SameHost(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            if data is not None:
+                return None
             new = super().redirect_request(req, fp, code, msg, hdrs, newurl)
             a, b = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
             if new is not None and a.netloc == b.netloc and (b.scheme == a.scheme or b.scheme == "https"):
                 new.add_unredirected_header("Authorization", auth)
             return new
-    req = urllib.request.Request(url, headers=dict(headers, **{"User-Agent": "hq-feed"}))
+    req = urllib.request.Request(url, data=data, headers=dict(headers, **{"User-Agent": "hq-feed"}))
     req.add_unredirected_header("Authorization", auth)
     return urllib.request.build_opener(SameHost).open(req, timeout=30)
 
@@ -324,6 +327,25 @@ def zulip_fetch(conf, narrow, after, since, top):
         if d.get("found_newest", True) or not ms or ms[-1]["id"] >= top:
             return out, top
         anchor = ms[-1]["id"]
+
+
+def zulip_read(conf, me, after, since, known):
+    """What came in after message id `after` (None: since `since`), oldest first, bots left out
+    (`known`: see zulip_bots), and the id the next read starts after."""
+    narrows = [[{"operator": "is", "operand": op}] for op in zulip_narrows()]
+    # One upper bound for both narrows, read before either: a message that comes in while the
+    # first one is read is left to the next scan, not skipped by a cursor the second one moved.
+    top = max((x for x in (zulip_newest(conf, n) for n in narrows) if x is not None), default=None)
+    msgs = {}
+    if top is not None and (after is None or top > after):
+        got = [zulip_fetch(conf, n, after, since, top) for n in narrows]
+        top = min(t for _, t in got)
+        msgs = {m["id"]: m for ms, _ in got for m in ms if m["id"] <= top}
+    msgs = sorted(msgs.values(), key=lambda m: m["id"])
+    if feed_config("zulip").get("bots") is not True:
+        bots = zulip_bots(conf, {m.get("sender_id") for m in msgs if m.get("sender_id") not in (None, me)}, known)
+        msgs = [m for m in msgs if m.get("sender_id") not in bots]
+    return msgs, max((x for x in (top, after) if x is not None), default=None)
 
 
 def zulip_conversations(conf, msgs, me):
@@ -477,26 +499,13 @@ def feed_zulip(since_hours=None, sort=True, claude=None, dry=False):
         same = zs.get("me") == me and zs.get("site") == conf["site"] and isinstance(zs.get("last_id"), int)
         after = zs["last_id"] if same else None
         since = feed_since(since_hours)
-        narrows = [[{"operator": "is", "operand": op}] for op in zulip_narrows()]
-        # One upper bound for both narrows, read before either: a message that comes in while the
-        # first one is read is left to the next scan, not skipped by a cursor the second one moved.
-        top = max((x for x in (zulip_newest(conf, n) for n in narrows) if x is not None), default=None)
-        msgs = {}
-        if top is not None and (after is None or top > after):
-            got = [zulip_fetch(conf, n, after, since, top) for n in narrows]
-            top = min(t for _, t in got)
-            msgs = {m["id"]: m for ms, _ in got for m in ms if m["id"] <= top}
-        msgs = sorted(msgs.values(), key=lambda m: m["id"])
         known = zs.get("users") if zs.get("site") == conf["site"] and isinstance(zs.get("users"), dict) else {}
-        if feed_config("zulip").get("bots") is not True:
-            bots = zulip_bots(conf, {m.get("sender_id") for m in msgs if m.get("sender_id") not in (None, me)}, known)
-            msgs = [m for m in msgs if m.get("sender_id") not in bots]
+        msgs, last = zulip_read(conf, me, after, since, known)
         # Conversations with something from someone else; the user's own lines are only context.
         convs = [c for c in zulip_conversations(conf, msgs, me) if any(m.get("sender_id") != me for m in c["msgs"])]
         texts = [zulip_item_text(c, me) for c in convs]
         if dry:
             return {"source": "zulip", "messages": len(msgs), "conversations": len(convs), "texts": texts, "dry": True}
-        last = max(x for x in (top, after) if x is not None) if (top, after) != (None, None) else None
         r = feed_file("zulip", msgs, [(t, {"conv": c["key"], "msgs": [m["id"] for m in c["msgs"]]}) for c, t in zip(convs, texts)],
                       {"me": me, "site": conf["site"], "last_id": last, "users": known}, sort, claude)
     return feed_record("zulip", dict(r, source="zulip", messages=len(msgs), conversations=len(convs)))

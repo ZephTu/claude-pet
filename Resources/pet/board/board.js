@@ -1143,8 +1143,9 @@ async function readBoard(force) {
   }
   const readNo = ++ui.readNo;
   try {
-    const [boardText, sessionsText, agentsText, unreadText, jobsSig] = await Promise.all([api("board"), api("sessions"), api("agents"),
-      api("pet").catch(() => "{}"), (ui.mode === "jobs" || ui.mode === "projects") && typeof loadJobs === "function" ? loadJobs() : ""]);
+    const [boardText, sessionsText, agentsText, unreadText, jobsSig, msgsText] = await Promise.all([api("board"), api("sessions"), api("agents"),
+      api("pet").catch(() => "{}"), (ui.mode === "jobs" || ui.mode === "projects") && typeof loadJobs === "function" ? loadJobs() : "",
+      api("messages").catch(() => "{}")]);   // (Windows, or an older pet: no Messages page)
     // Reads overlap (a timer's, one after a save); an older one finishing last must not put back
     // what a newer one has already shown.
     if (readNo < ui.readDone) { if (force !== "timer") render(); return; }
@@ -1153,9 +1154,10 @@ async function readBoard(force) {
     // What only a session's dot and status words show (what it is running, its context) changes
     // with every tool call: that repaints those words in place (paintLive), not the whole page.
     const sessions = JSON.parse(sessionsText);
-    sig = boardText + "\u0001" + shapeOfSessions(sessions) + "\u0001" + agentsText + "\u0001" + JSON.stringify(Object.assign({}, pet, { dots: shapeOfDots(pet.dots) })) + "\u0001" + jobsSig
+    sig = boardText + "\u0001" + shapeOfSessions(sessions) + "\u0001" + agentsText + "\u0001" + JSON.stringify(Object.assign({}, pet, { dots: shapeOfDots(pet.dots) })) + "\u0001" + jobsSig + "\u0001" + msgsText
       + "\u0001" + dayIn(0);   // a new day brings back what was put off until it
     ui.board = JSON.parse(boardText);
+    if (typeof takeMessages === "function") takeMessages(msgsText);   // see messages.js
     for (const [id, p] of Object.entries(ui.statusPending)) {
       if (p.after !== undefined && readNo > p.after) delete ui.statusPending[id];   // read after the save: hq has it
       else { const t = taskById(id); if (t) t.status = p.status; }
@@ -1613,17 +1615,20 @@ function render() {
   // Four pages: Focus (the tasks you keep in view), Projects & duties (projects.js: every project,
   // with what is running and waiting on you in each), Needs you (every unanswered ask and your
   // todos) with its count on the tab, and Scheduled (jobs.js).
-  if (!["today", "projects", "needs", "jobs"].includes(ui.mode)) ui.mode = "today";
+  const withMsgs = typeof messagesTab === "function" && messagesTab();
+  if (!["today", "projects", "needs", "jobs"].includes(ui.mode) && !(ui.mode === "messages" && (withMsgs || !ui.board))) ui.mode = "today";
   const need = needCount();
   // Each tab carries its count; only Needs you's is lit, because only it asks something of you.
   // (Scheduled has none: its jobs are only read while that page is showing.)
   // Projects & duties counts the open tasks, as All did.
-  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need };
-  $("#mode").innerHTML = [["today", "Focus"], ["projects", T("Projects & duties", "项目与职责")], ["needs", "Needs you"], ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
+  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0 };
+  $("#mode").innerHTML = [["today", "Focus"], ["projects", T("Projects & duties", "项目与职责")], ["needs", "Needs you"], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
   $("#needs").hidden = ui.mode !== "needs";
   $("#jobs").hidden = ui.mode !== "jobs";
+  $("#msgs").hidden = ui.mode !== "messages";
+  if (typeof renderMessages === "function") renderMessages(ui.mode === "messages");   // see messages.js
   $("#projects").hidden = ui.mode !== "projects";
   if (ui.mode === "jobs" && typeof renderJobsView === "function") renderJobsView();   // see jobs.js
   // Only the page on show holds cards: a hidden page's leftovers would double ids like kc-<id>,
@@ -4175,6 +4180,7 @@ function renderSessionSettings() {
       `<select class="bind" data-action="click-target">${[["terminal", T("Its terminal", "它的终端")], ["board", T("Its task on the board", "看板上它的任务")]].map(([k, v]) => `<option value="${k}" ${ui.clickTarget === k ? "selected" : ""}>${v}</option>`).join("")}</select>`) : ""}
     ${row(T("Watch builds and PRs", "自动盯构建和 PR"), T("Every few minutes, look at the PRs, Jenkins builds and Jira issues your tasks wait for, and tell the task's session when one has a result, fails or runs far too long. A session that has ended is not resumed by itself: its card gets a button", "每隔几分钟看一次任务在等的 PR、Jenkins 构建和 Jira 单，有结果、失败或跑得太久时告诉它的 session。已结束的 session 不会自动恢复，卡片上会出现按钮"),
       `<input type="checkbox" data-action="watch-pref" ${pref("hq-watch", "1") !== "0" ? "checked" : ""}>`)}
+    ${typeof messagesSetting === "function" ? messagesSetting(row) : ""}
     ${row(T("Finishing a task", "结束任务时"), T("When you set a task to done or abandoned here and it still has live sessions", "在看板上把任务改成 done 或 abandoned、它还有 session 在跑时"),
       `<select class="bind" data-action="finish-stop-pref">${[["ask", T("Ask each time", "每次问")], ["stop", T("Stop its sessions", "停掉它的 session")], ["keep", T("Leave them running", "不停")]].map(([k, v]) => `<option value="${k}" ${finishStop() === k ? "selected" : ""}>${v}</option>`).join("")}</select>`)}
     ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane (Focus and a project's page), the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；每一列里（Focus 和项目页），session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
@@ -7074,6 +7080,7 @@ document.addEventListener("click", async (ev) => {
     case "proj-auto": return act("project", { action: "auto" }, T("Tasks assigned by directory", "已按目录归属任务"));
     // The Projects & duties page and the ＋ New window (projects.js).
     default:
+      if (d.action.startsWith("mx-") && typeof messagesAction === "function") return messagesAction(d, el);
       if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
       // Project icons: the Focus filter and the icon window (icons.js).
       if (d.action.startsWith("pi-") && typeof iconAction === "function") return iconAction(d, el, ev);
@@ -7087,6 +7094,7 @@ document.addEventListener("change", (ev) => {
   if (d.action === "push-group") { for (const id of d.ids.split(" ")) ui.drafts["push:" + id] = el.checked; saveDrafts(); return; }
   if (el.type === "checkbox" && d.key) { ui.drafts[d.key] = el.checked; saveDrafts(); return; }
   if (d.action === "launch-place") { savePref("hq-launch", el.value); return render(); }
+  if (d.action === "mx-pref") return messagesSwitch(el.checked);
   if (d.action === "watch-pref") { savePref("hq-watch", el.checked ? "1" : "0"); return render(); }
   if (d.action === "skip-perms") { savePref("hq-skip-perms", el.checked ? "1" : "0"); return render(); }
   if (d.action === "remote-tailnet") {
@@ -7532,6 +7540,7 @@ function submitButtonOf(el) {
   if (el.closest("#tw-foot")) return near("#tw-foot", "tw-send");   // a task's window: one Send for all of it
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
+  if (/^mx:/.test(el.dataset.key || "")) return near(".mx", "mx-send");
   if (el.classList.contains("logbox")) return near(".addbox", "add-log");
   // An ask's box: the group's Send answers, else the ask's own Send.
   if (/^note:/.test(el.dataset.key || "")) {

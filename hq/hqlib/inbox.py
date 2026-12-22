@@ -743,18 +743,25 @@ def inbox_model():
 
 
 def run_sorter(item, claude):
-    """One headless run of a cheap model: no settings (so no hooks, plugins or MCP servers), no
-    tools but Read for the note's screenshots, nothing saved. Returns its structured answer."""
-    from .feeds import FEED_INTRO, FEED_NAMES, FEED_SCHEMA, FEED_SECRET_ENV, FEED_SOURCES, FEED_SYSTEM
+    """Asks a cheap model where a note goes (claude_answer). Returns its structured answer."""
+    from .feeds import FEED_INTRO, FEED_NAMES, FEED_SCHEMA, FEED_SOURCES, FEED_SYSTEM
     feed = item.get("via") in FEED_SOURCES
     prompt = inbox_context() + ("\n\n## The messages\n" if feed else "\n\n## The note\n") + (item.get("text") or "(no text)")
     if item.get("images"):
         prompt += "\n\nScreenshots attached to the note (Read them):\n" + "\n".join(item["images"])
-    cmd = [claude, "-p", "--model", inbox_model(), "--setting-sources", "", "--strict-mcp-config",
+    system = (FEED_SYSTEM.replace("{source}", FEED_NAMES[item["via"]]).replace("{intro}", FEED_INTRO[item["via"]])
+              if feed else INBOX_SYSTEM)
+    return claude_answer(claude, prompt, system, FEED_SCHEMA if feed else INBOX_SCHEMA, inbox_model(), item.get("images"))
+
+
+def claude_answer(claude, prompt, system, schema, model, images=None):
+    """One headless run of a model: no settings (so no hooks, plugins or MCP servers), no tools but
+    Read for the pictures, nothing saved. Returns its structured answer and what it cost."""
+    from .feeds import FEED_SECRET_ENV
+    cmd = [claude, "-p", "--model", model, "--setting-sources", "", "--strict-mcp-config",
            "--no-session-persistence", "--output-format", "json",
-           "--json-schema", json.dumps(FEED_SCHEMA if feed else INBOX_SCHEMA),
-           "--system-prompt", FEED_SYSTEM.replace("{source}", FEED_NAMES[item["via"]]).replace("{intro}", FEED_INTRO[item["via"]]) if feed else INBOX_SYSTEM]
-    dirs = sorted({os.path.dirname(i) for i in item.get("images") or []})
+           "--json-schema", json.dumps(schema), "--system-prompt", system]
+    dirs = sorted({os.path.dirname(i) for i in images or []})
     if dirs:
         cmd += ["--tools", "Read", "--allowedTools", "Read"] + [a for d in dirs for a in ("--add-dir", d)]
     else:
