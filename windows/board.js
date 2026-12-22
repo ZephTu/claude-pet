@@ -66,6 +66,7 @@ let onClickTarget = () => {};
 let onChanged = () => {};
 // Phone access (remote.js), set by main.js: the board's `remote*` settings ops.
 let remote = null;
+let typing = () => false;   // whether you are at the keyboard, outside the board (main.js)
 // Sessions a Resume is under way for: a double click must not open the session twice. And those
 // whose woken Orca tab is still watched after Resume answered (resumeInOrca).
 const resuming = new Set();
@@ -325,7 +326,10 @@ async function launchBackground(claude, task, name, dir, prompt, skip) {
  * session in, or a tab it ended in (resumeInOrca, resumeInWT); otherwise it opens a new tab. A background place opens a terminal instead: there is nothing to attach to.
  * In Windows Terminal it first refuses a session running already, answers `orcaAsleep` when Orca
  * still keeps the session in a sleeping tab, and with `closeOrca` closes those tabs (PetResume's
- * orca-asleep / orca-close); `orcaNoTab` when Orca couldn't open a tab. */
+ * orca-asleep / orca-close); `orcaNoTab` when Orca couldn't open a tab.
+ * `text`: a message for it, given to `claude --resume` as its prompt; `delivered` in the answer
+ * says the command carried it. In an Orca tab it never does (the tab may be woken or running
+ * already): the board sends it once the session is up. */
 async function resume(body, win) {
   const sid = str(body, "session");
   if (!UUID.test(sid)) return { error: L("not a session id", "不是有效的 session id") };
@@ -343,6 +347,7 @@ async function resume(body, win) {
     // board asks first, then sends closeOrca. Before the bind: a cancelled question binds nothing.
     if (into !== "orca") {
       const a = await board({ op: "orca-asleep", session: sid }, 25000);
+      if (!a.error && a.result && a.result.running && str(body, "text")) return { result: { ok: true, session: sid, running: true } };
       if (!a.error && a.result && a.result.running) return { error: L("This session is running already — Jump to it instead of resuming it again", "这个 session 已经在跑了——用 Jump 过去，不要再续上一份") };
       if (!a.error && a.result && a.result.asleep > 0) {
         if (body.closeOrca !== true) return { result: { ok: false, session: sid, orcaAsleep: true } };
@@ -355,13 +360,21 @@ async function resume(body, win) {
     // The tab keeps the session's own name, as the pet and the board show it.
     const title = str(body, "name") ? str(body, "name").slice(0, 60) : `${task} ${sid.slice(0, 8)}`;
     const command = [claude, "--resume", sid].concat(body.skip === true ? [SKIP_FLAG] : []);
-    const back = into === "orca" ? await resumeInOrca(sid, title, dir, command, body.focus !== false)
-      : into === "terminal" ? await resumeInWT(sid, dir, command, body.focus !== false) : null;
-    if (back) return back;
-    const opened = await openInTerminal(into, dir, command, title, body.focus !== false, win);
+    const text = promptArg(str(body, "text"));
+    const said = text ? command.concat([text]) : command;
+    // Ended at its timeout, the command may be in: the board says "maybe", not "not sent".
+    const mark = (r) => { if (text && r.timedOut) return { result: { ok: false, session: sid, unsure: true, message: r.error } }; if (text && r.result && r.result.ok) r.result.delivered = true; return r; };
+    if (into === "orca") {
+      const back = await resumeInOrca(sid, title, dir, command, body.focus !== false);
+      if (back) return back;
+    } else if (into === "terminal") {
+      const back = await resumeInWT(sid, dir, said, body.focus !== false);
+      if (back) return mark(back);
+    }
+    const opened = await openInTerminal(into, dir, said, title, body.focus !== false, win);
     // Orca couldn't make a tab: nothing typed anywhere, so the board offers the other terminal.
     if (opened.error && into === "orca") return { result: { ok: false, session: sid, orcaNoTab: true, message: opened.error } };
-    return opened.error ? opened : { result: { ok: true, session: sid, where: into } };
+    return opened.error ? mark(opened) : mark({ result: { ok: true, session: sid, where: into } });
   } finally {
     // Held a little past the answer: the tab is still starting, and a second click would open another.
     setTimeout(() => resuming.delete(sid), 3000);
@@ -430,6 +443,10 @@ async function agents() {
   if (!a.error) lastAgents = a.result;
   return { result: a.error ? (lastAgents || "[]") : a.result };
 }
+
+/** BoardWindow.promptArgument: a message as claude's prompt argument. A leading "-" would read as
+ * an option, a word like "update" as a subcommand; a space before it keeps it the prompt. */
+const promptArg = (text) => (/^[-A-Za-z]/.test(text) ? " " + text : text);
 
 /** BoardWindow.sendBackground: a background session has no terminal to type into. One between
  * turns takes the message the way `claude --bg --resume` allows: stopped (its conversation is
@@ -669,6 +686,29 @@ async function perform(body, win) {
       const index = Number.isInteger(body.index) ? String(body.index) : str(body, "index");
       return hq(["todo", str(body, "task"), index, str(body, "state"), "--via=board"].concat(str(body, "text") ? [`--text=${str(body, "text")}`] : []));
     }
+    case "todo-date": {
+      const index = body.index === undefined ? "" : String(body.index);
+      return hq(["todo", str(body, "task"), index, "date", `--text=${str(body, "text")}`]
+        .concat(["due", "later"].filter((k) => str(body, k)).map((k) => `--${k}=${str(body, k)}`)));
+    }
+    case "finish": {
+      const args = ["finish", "--json", "--via=board"];
+      for (const k of ["status", "title"]) if (str(body, k)) args.push(`--${k}=${str(body, k)}`);
+      for (const k of ["move", "drop", "done"]) for (const t of Array.isArray(body[k]) ? body[k] : []) args.push(`--${k}=${t}`);
+      return hq(args.concat(["--", str(body, "task")]));
+    }
+    case "watch": {
+      switch (str(body, "action")) {
+        case "add": {
+          const r = await hq(["watch", "--", "add", str(body, "task"), str(body, "text")]);
+          if (!r.error) { lookAt = 0; checkWatch(1000); }
+          return r;
+        }
+        case "drop": return hq(["watch", "--", "drop", str(body, "task"), str(body, "url")]);
+        case "sent": return hq(["watch", `--session=${str(body, "session")}`, "--", "sent"].concat(Array.isArray(body.ids) ? body.ids : []));
+        default: return { error: "unknown watch action" };
+      }
+    }
     case "set": {
       const fields = Array.isArray(body.fields) ? body.fields.filter((f) => typeof f === "string") : [];
       if (!fields.length) return { error: L("no fields", "没有要改的字段") };
@@ -798,6 +838,7 @@ function configure(opts) {
   if (opts.onSeen) onSeen = opts.onSeen;
   if (opts.onClickTarget) onClickTarget = opts.onClickTarget;
   if (opts.remote) remote = opts.remote;
+  if (opts.typing) typing = opts.typing;
   if (opts.onChanged) onChanged = opts.onChanged;
 }
 
@@ -816,7 +857,82 @@ function hqRootDir() {
 /** A change on disk: the reads it can make stale are dropped (BoardPush.staleReads). `claude
  * agents` is kept: it starts a whole Claude Code, and changes only when a background session
  * starts or ends. */
+// ---- hq watch: every few minutes hq looks up the builds and PRs tasks watch and names whom to
+// tell what; a live session is told as a typed message would be (WatchController.swift). An ended one
+// is left alone: its card shows the result and a button to resume it.
+const WATCH_EVERY = 300000, WATCH_SOON = 60000;
+let watchTimer = null, watchRunning = false, watchAgain = false;
+// When links are looked up next (until then only what is still to tell is asked for), and what was
+// told but not written down (hq failed): only that is tried again, never the telling.
+let lookAt = 0;
+const unmarked = new Map();
+async function markTold(sid, ids) {
+  const r = await hq(["watch", `--session=${sid}`, "--", "sent"].concat(ids));
+  if (r.error) unmarked.set(sid, [...new Set((unmarked.get(sid) || []).concat(ids))]);
+  else unmarked.delete(sid);
+}
+function checkWatch(delay) {
+  if (watchRunning) { watchAgain = watchAgain || delay < WATCH_SOON; return; }
+  clearTimeout(watchTimer);
+  watchTimer = setTimeout(watchOnce, delay);
+  if (watchTimer.unref) watchTimer.unref();
+}
+async function watchOnce() {
+  watchRunning = true;
+  const look = Date.now() >= lookAt;
+  if (look) lookAt = Date.now() + WATCH_EVERY;
+  let retry = false;
+  try {
+    const store = await board({ op: "store" });
+    if (((store.result || {}).prefs || {})["hq-watch"] !== "0") {
+      for (const [sid, ids] of [...unmarked]) await markTold(sid, ids);
+      const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, "--", look ? "run" : "pending"], 120000);
+      const doc = r.error ? {} : JSON.parse(r.result);
+      let news = Boolean(doc.asked);
+      for (const t of doc.busy ? [] : doc.tell || []) {
+        if (!t.live || !t.session || !(t.ids || []).length) continue;
+        if (t.ids.some((i) => (unmarked.get(t.session) || []).includes(i))) continue;
+        const told = await tellSession(t.session, t.text);
+        if (told) { await markTold(t.session, t.ids); news = true; }
+        else if (told === false) retry = true;
+      }
+      if (news) { dropReads(); onChanged(); }
+    }
+  } catch (_) { /* hq missing or unreadable: the next look says so again */ }
+  watchRunning = false;
+  const left = Math.max(1000, lookAt - Date.now());
+  const next = watchAgain ? 1000 : retry || unmarked.size ? Math.min(WATCH_SOON, left) : left;
+  watchAgain = false;
+  checkWatch(next);
+}
+// true: sent; false: not now, try again soon; null: it is in nothing the pet can type into.
+async function tellSession(sid, text) {
+  let state = "", kind = "";
+  try {
+    const home = petEnv().PET_HOME || path.join(os.homedir(), ".claude", "pet");
+    const d = JSON.parse(fs.readFileSync(path.join(home, "sessions", sid + ".json"), "utf8"));
+    state = d.state || ""; kind = (d.terminal || {}).kind || "";
+  } catch (_) { return null; }
+  if (state === "waiting") return false;
+  const body = { op: "send", session: sid, text, queue: state === "busy", outbox: true };
+  let r;
+  if (["orca", "wt", "console"].includes(kind)) {
+    // A key went down just now, not on the board: the words could land in the middle of yours.
+    if (typing()) return false;
+    r = await board(body);
+  } else {
+    if (state === "busy") return false;
+    const a = await agents();
+    let rows = [];
+    try { rows = JSON.parse(a.result); } catch (_) {}
+    const row = rows.find((x) => x && x.sessionId === sid && x.kind === "background");
+    if (!row) return null;
+    r = await sendBackground(Object.assign(body, { bg: row.id }));
+  }
+  // Ended at its timeout: the words may be in — sending again could double them.
+  return !r.error || r.timedOut === true;
+}
 const dropReads = () => { for (const k of ["board", "sessions", "status"]) kept.delete(k); };
 
-module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads,
+module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startWatch: () => checkWatch(20000),
   HQ_CONFIG: path.join(HQ_DIR, "config.json") };

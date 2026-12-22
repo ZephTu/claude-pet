@@ -20,7 +20,7 @@ from .update import _ascii_word, AUTOCLOSE_HASH_RE, AUTOCLOSE_KEY_RE, AUTOCLOSE_
 from .feeds import feed_open, FeedError, jira_conf, jira_get, site_setting
 
 
-def pr_states(urls, timeout=20):
+def pr_states(urls, timeout=20, extra=""):
     """GitHub PRs' state through `gh` ({url: {...}}), looked up in parallel; {} without gh. A PR
     gh can't read is left out: the report says what it knows."""
     import shutil
@@ -32,7 +32,7 @@ def pr_states(urls, timeout=20):
 
     def one(url):
         try:
-            r = subprocess.run([gh, "pr", "view", url, "--json", "number,title,state,mergedAt,closedAt,isDraft"],
+            r = subprocess.run([gh, "pr", "view", url, "--json", "number,title,state,mergedAt,closedAt,isDraft" + extra],
                                capture_output=True, text=True, timeout=timeout)
             return url, json.loads(r.stdout) if r.returncode == 0 else None
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -70,17 +70,40 @@ AUTOCLOSE_CLOSED_GRACE = 3600   # seconds a PR must have been closed unmerged be
                                 # (closing and reopening a PR to rerun CI is common)
 JENKINS_FAILED = ("FAILURE", "ABORTED", "UNSTABLE", "NOT_BUILT")
 # A step after the one that finishes: "then", "after …", "and <something else>", 然后 / 之后 / 再 /
-# 并<something else> / "…后：", a ";". (A comma followed by words without a link counts too: see
+# 并<something else> / "…后：" / "…后安装" (not 后续, 后端, 最后), a ";". (A comma followed by words without a link counts too: see
 # autoclose_has_after.) Missing one closes a todo with work left, so this errs towards leaving it.
 _same_step = "merge|review|approve|land|close|resolve|fix|verify"
 AUTOCLOSE_AFTER = re.compile(
     _ascii_word(rf"then|after(?:wards)?|and(?!\s+(?:{_same_step}))") +
-    "|然后|之后|以后|随后|再|后[：:，,]|(?<!合)并(?!合并|合入|关闭|关掉|解决|修复|验证|跟进)|[;；]", re.I)
+    "|然后|之后|以后|随后|再|后[：:，,]|(?<![今最前背稍售])后\s*(?![续端台面果天来])[^\s。.…]|(?<!合)并(?!合并|合入|关闭|关掉|解决|修复|验证|跟进)|[;；]", re.I)
 AUTOCLOSE_LINK_MARK = " \x00link\x00 "
 
 
 def autoclose_path():
     return os.path.join(hq_root(), "secretary", "autoclose.json")
+
+
+def autoclose_closed():
+    """The todos HQ has ticked: {"T-1 <todo text>": {"at", "state", "why"}}."""
+    st = load_json(autoclose_path(), {})
+    c = st.get("closed") if isinstance(st, dict) else None
+    return {k: v for k, v in c.items() if isinstance(v, dict)} if isinstance(c, dict) else {}
+
+
+def save_autoclose(closed, **rest):
+    """Writes autoclose.json: `closed` over what it holds by now, since `hq watch` ticks todos while
+    a run of `hq autoclose` is looking things up, and the other way round."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(os.path.join(LOCK_DIR, "autoclose-state.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            st = load_json(autoclose_path(), {})
+            st = st if isinstance(st, dict) else {}
+            keep = (dt.datetime.now() - dt.timedelta(days=AUTOCLOSE_KEEP_DAYS)).isoformat(timespec="seconds")
+            both = {k: v for k, v in dict(autoclose_closed(), **closed).items() if str(v.get("at", "")) >= keep}
+            atomic_write(autoclose_path(), json.dumps(dict(st, **rest, closed=both), ensure_ascii=False, indent=1) + "\n")
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def autoclose_has_after(text):
@@ -132,11 +155,12 @@ def autoclose_repos(meta, remotes, jenkins_site):
             sorted(set(repos)))
 
 
-def autoclose_links(text, meta, sites, remotes):
+def autoclose_links(text, meta, sites, remotes, after=False):
     """What a todo's text names and waits on: [{"kind": pr|jira|jenkins, "key", "url", "name"}], in
-    order — only the kinds the text has a verb for, and none when a step comes after."""
+    order — only the kinds the text has a verb for, and none when a step comes after (unless
+    `after`: `hq watch` wants those too)."""
     out, seen = [], set()
-    if autoclose_has_after(text):
+    if not after and autoclose_has_after(text):
         return out
     bare = REF_URL_RE.sub(" ", text)
     verb = {k: bool(r.search(bare)) for k, r in AUTOCLOSE_VERBS.items()}
@@ -159,9 +183,7 @@ def autoclose_links(text, meta, sites, remotes):
             key = c.rsplit("/", 1)[1]
             add("jira", key, c, key)
         elif b and on_site(c, sites["jenkins"]):
-            jobs = b.group(1).split("/job/")[1:]           # ["a", "b/12"] for /job/a/job/b/12
-            last, num = jobs[-1].rsplit("/", 1)
-            add("jenkins", c, c, f"{'/'.join(jobs[:-1] + [last])} #{num}")
+            add("jenkins", c, c, jenkins_name(parts.group(3)))
     hashes = AUTOCLOSE_HASH_RE.findall(bare)
     if hashes:
         prs, builds, repos = autoclose_repos(meta, remotes, sites["jenkins"])
@@ -170,9 +192,7 @@ def autoclose_links(text, meta, sites, remotes):
         for h in hashes:
             n = int(h)
             if waits_build and len(builds.get(n, [])) == 1:
-                b = JENKINS_BUILD_RE.match(URL_SPLIT_RE.match(builds[n][0]).group(3))
-                jobs = b.group(1).split("/job/")[1:]
-                add("jenkins", builds[n][0], builds[n][0], f"{'/'.join(jobs[:-1] + [jobs[-1].rsplit('/', 1)[0]])} #{n}")
+                add("jenkins", builds[n][0], builds[n][0], jenkins_name(URL_SPLIT_RE.match(builds[n][0]).group(3)))
                 continue
             urls = prs.get(n) or ([f"https://github.com/{repos[0]}/pull/{n}"] if len(repos) == 1 else [])
             if len(urls) == 1:
@@ -182,6 +202,23 @@ def autoclose_links(text, meta, sites, remotes):
         for key in AUTOCLOSE_KEY_RE.findall(bare):
             add("jira", key, f"{sites['jira']}/browse/{key}", key)
     return out
+
+
+def jenkins_name(path):
+    """"a/b #12" for /job/a/job/b/12."""
+    jobs = JENKINS_BUILD_RE.match(path).group(1).split("/job/")[1:]
+    last, num = jobs[-1].rsplit("/", 1)
+    return f"{'/'.join(jobs[:-1] + [last])} #{num}"
+
+
+def pr_checks(rollup):
+    """A PR's checks in one word: failed | running | passed, None with none."""
+    if not isinstance(rollup, list) or not rollup:
+        return None
+    said = [str(c.get("conclusion") or c.get("state") or "").upper() for c in rollup if isinstance(c, dict)]
+    if any(s in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE") for s in said):
+        return "failed"
+    return "running" if any(s in ("", "PENDING", "EXPECTED") for s in said) else "passed"
 
 
 def jenkins_conf():
@@ -225,9 +262,10 @@ def jenkins_get(conf, url):
         raise FeedError(f"Jenkins: {getattr(e, 'reason', e)}")
 
 
-def autoclose_lookup(links, errors):
+def autoclose_lookup(links, errors, checks=False):
     """Each link's outcome: {key: {"outcome": done|drop|failed|open|none, "why", "final"}}.
     `final`: it won't change (a merged PR, a finished build), so it needn't be looked up again.
+    Also "finished" and, for a build, "started" and "est" (seconds); `checks`: a PR's "checks".
     A source that can't be asked adds to `errors` and leaves its links out."""
     from concurrent.futures import ThreadPoolExecutor
     out = {}
@@ -238,7 +276,9 @@ def autoclose_lookup(links, errors):
         if not shutil.which("gh"):
             errors.append("pr: gh is not installed")
         else:
-            st = pr_states([x["url"] for x in prs])
+            st = pr_states([x["url"] for x in prs], extra=",statusCheckRollup" if checks else "")
+            if checks and len(st) < len(prs):       # a token that may not read checks fails the whole lookup
+                st.update(pr_states([x["url"] for x in prs if x["url"] not in st]))
             if len(st) < len(prs):
                 # One PR gh can't read is likely not a PR (#n of an issue); none read may be gh
                 # itself (logged out, offline): ask it, so that shows as a failure, not as "waiting".
@@ -262,6 +302,8 @@ def autoclose_lookup(links, errors):
                                  if state == "CLOSED" and closed_for >= AUTOCLOSE_CLOSED_GRACE else
                                  {"outcome": "open", "why": f"{x['name']} {'closed just now' if state == 'CLOSED' else 'open'}",
                                   "final": False})
+                out[x["key"]].update({k: v for k, v in (("finished", s.get("mergedAt") or s.get("closedAt")),
+                                                        ("checks", pr_checks(s.get("statusCheckRollup")))) if v})
     for kind, conf_fn, one in (("jira", jira_conf, autoclose_jira), ("jenkins", jenkins_conf, autoclose_jenkins)):
         xs = by(kind)
         if not xs:
@@ -303,17 +345,25 @@ def autoclose_jira(conf, x):
 
 def autoclose_jenkins(conf, x):
     try:
-        d = jenkins_get(conf, x["url"] + "/api/json?tree=building,result,fullDisplayName")
+        d = jenkins_get(conf, x["url"] + "/api/json?tree=building,result,timestamp,duration,estimatedDuration")
     except FeedError as e:
         if e.code == 404:           # the build is gone (kept builds rotate out), or hidden from us
             return {"outcome": "none", "why": f"{x['name']} not found", "final": False}
         raise
     name = x["name"]        # "job #12": fullDisplayName can run to several lines
+    iso = lambda ms: dt.datetime.fromtimestamp(ms / 1000).astimezone().isoformat(timespec="seconds")
+    start, took, est = (d.get(k) if isinstance(d.get(k), (int, float)) else 0 for k in ("timestamp", "duration", "estimatedDuration"))
+    more = {"started": iso(start)} if start else {}
+    if est and est > 0:             # -1: no builds to go by
+        more["est"] = int(est / 1000)
     if d.get("building") or not d.get("result"):
-        return {"outcome": "open", "why": f"{name} running", "final": False}
+        return dict(more, outcome="open", why=f"{name} running", final=False)
+    if start and took:
+        more["finished"] = iso(start + took)
     if d["result"] == "SUCCESS":
-        return {"outcome": "done", "why": f"{name} passed", "final": True}
-    return {"outcome": "failed", "why": f"{name} {d['result'].lower()}", "final": d["result"] in JENKINS_FAILED}
+        return dict(more, outcome="done", why=f"{name} passed", final=True)
+    return dict(more, outcome="failed", why=f"{name} {d['result'].lower()}", final=d["result"] in JENKINS_FAILED,
+                result_name=d["result"])
 
 
 def autoclose_verdict(links, results):
@@ -411,12 +461,9 @@ def _autoclose_run(dry, now=None):
             if not dry:
                 closed[f"{meta['id']} {text}"] = {"at": now.isoformat(timespec="seconds"), "state": state, "why": why}
     if not dry:
-        keep = (now - dt.timedelta(days=AUTOCLOSE_KEEP_DAYS)).isoformat(timespec="seconds")
-        st = {"closed": {k: v for k, v in closed.items() if str(v.get("at", "")) >= keep},
-              "final": {k: r for k, r in results.items() if r.get("final")},
-              "last": {"at": now.isoformat(timespec="seconds"), "todos": len(todos),
-                       "closed": len(out["closed"]), "errors": errors}}
-        atomic_write(autoclose_path(), json.dumps(st, ensure_ascii=False, indent=1) + "\n")
+        save_autoclose(closed, final={k: r for k, r in results.items() if r.get("final")},
+                       last={"at": now.isoformat(timespec="seconds"), "todos": len(todos),
+                             "closed": len(out["closed"]), "errors": errors})
     return out
 
 

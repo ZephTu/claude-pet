@@ -12,7 +12,7 @@ from .core import (
 from .sessions import load_state
 from .cards import (
     card_paths, card_state_lines, find_card, LOG_HEADING_RE, LOG_LINE_RE, parse_card, root_config_path,
-    secretary_task_id, todo_plain,
+    put_off, secretary_task_id, todo_plain,
 )
 from .history import read_history, TICK_RE
 from .projects import load_projects, project_info
@@ -365,7 +365,7 @@ def gather_report(kind, since=None, gh=True, now=None):
         if is_open:
             for x in m["todos"]:
                 c = naive(x["created"])
-                if x["state"] == "open" and x["owner"] == "me" and c and (now - c).days >= OWED_AFTER_DAYS:
+                if x["state"] == "open" and x["owner"] == "me" and not put_off(x) and c and (now - c).days >= OWED_AFTER_DAYS:
                     owed.append({"task": m.get("id"), "kind": "todo", "text": x["text"], "since": iso(c),
                                  "days": (now - c).days})
             for a in act["asks"]:

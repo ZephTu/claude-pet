@@ -39,10 +39,13 @@ public enum BoardSend {
     /// task title, a todo or a prompt would otherwise cut the line short and start a new one. The
     /// shell exits after the command, so the tab closes with the session (`exit 0`, and `;` so a
     /// failed `cd` doesn't leave it either).
-    public static func shellLine(dir: String, command: [String], hqRoot: String? = nil) -> String {
+    /// `promptFile`: a file whose text is the command's last word — a message of any length, its
+    /// line breaks kept, that never passes through the terminal as typed keys.
+    public static func shellLine(dir: String, command: [String], hqRoot: String? = nil, promptFile: String? = nil) -> String {
         var line = "cd \(shellQuote(dir)) && "
         if let hqRoot { line += "HQ_ROOT=\(shellQuote(hqRoot)) " }
-        return line + command.map(shellQuote).joined(separator: " ") + "; exit 0"
+        let prompt = promptFile.map { " \"$(cat \(shellQuote($0)))\"" } ?? ""
+        return line + command.map(shellQuote).joined(separator: " ") + prompt + "; exit 0"
     }
 
     /// One word of a typed shell line: control characters made spaces, then single-quoted.

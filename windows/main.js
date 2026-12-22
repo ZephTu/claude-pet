@@ -7,7 +7,7 @@
 // part: click-through outside the cat and the panel, drag to move, click to open the list.
 "use strict";
 
-const { app, BrowserWindow, protocol, ipcMain, screen, Tray, Menu, nativeImage, shell, clipboard, globalShortcut } = require("electron");
+const { app, BrowserWindow, protocol, ipcMain, screen, Tray, Menu, nativeImage, shell, clipboard, globalShortcut, powerMonitor } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -899,6 +899,8 @@ hqBoard.configure({
     markRead({ session: sid });
   },
   onChanged: () => boardEvents.nudge(),
+  // Windows says only when the last key or mouse move was, not which: a few seconds of quiet will do.
+  typing: () => !BrowserWindow.getFocusedWindow() && powerMonitor.getSystemIdleTime() < 5,
 });
 
 // BoardEvents: the board window and phones are told when hq's or the pet's files change (a
@@ -1392,6 +1394,7 @@ if (!app.requestSingleInstanceLock()) {
     startWatcher();
     boardEvents.start();
     phoneAccess.startIfEnabled();
+    hqBoard.startWatch();
     setInterval(() => checkProblem(), PROBLEM_EVERY);
   });
   app.on("window-all-closed", () => app.quit());

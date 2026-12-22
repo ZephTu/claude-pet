@@ -201,11 +201,12 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    log: picked plan v2 because it is cheaper
    ref: PR #9 https://github.com/org/repo/pull/9
    workdir: /abs/path/it/started/working/in
+   watch: https://jenkins.example.com/job/perf/4821/ ~12h => collect the numbers
    ```
    ````
 
-   Only the lines that changed. `todo` / `done` / `drop` / `log` / `ref` / `workdir` may
-   repeat; `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
+   Only the lines that changed. `todo` / `done` / `drop` / `log` / `ref` / `workdir` /
+   `watch` / `unwatch` may repeat; `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
    open todo by its text (exactly — a todo already ticked is then a no-op — or else a substring
    that fits only one open todo). `change: <open todo's text> => <new text>` rewrites an open
    todo in place — same line, same owner unless the new text names one, same creation stamp — and
@@ -445,6 +446,21 @@ loses its `#` marks, so an `hq-update` can't open a section of its own.
 - [ ] @Wenbing restart the qebot pod     ← waiting on someone else
 - [x] done   ·   - [-] dropped
 ```
+
+Each carries a stamp: when it was written, and the date you gave it, if any —
+`<!--t:2026-12-22T13:28:27+08:00 due:2026-12-25-->` (due that day) or `later:2026-12-29` (out of the
+counts and lanes until then). `hq todo T-012 2 date --due DAY | --later DAY` sets it, one replacing
+the other, and removes it with neither. `hq board --json` gives them as `due` / `later`.
+
+### Closing a task with todos open: `hq finish`
+
+`hq finish T-012 [--status done|abandoned] [--move TEXT]… [--drop TEXT]… [--done TEXT]… [--title T]
+[--json]` settles the open todos named by their text, then sets the status. All of them are checked
+before anything is written. The moved ones go, as they are written (owner, time, date), to one new
+card titled `<title> (follow-up)` / `（后续）` with the task's project, folders, refs, lead and watched
+links; they are `[-]` on the old card, and each card's log names the other. The new card takes the
+old one's place in Focus. Without `--status` it settles what a closed card was closed with. The
+board asks for each todo when you close a task, and calls this.
 
 ### Card budget: HISTORY.md and `hq continue`
 
@@ -698,7 +714,8 @@ an older per-day `focus.json` carries its latest day's list over. **Projects & d
 project and duty: a card each naming the tasks waiting on you and the ones running, and a page
 each with its lanes, PROJECT.md sections, criteria, phases, templates and recurring jobs (the
 guide has the details); while the board's filter is on, it lists every matching task, closed
-ones too. **Needs you** is every unanswered ask and your `@me` todos, counted on its tab.
+ones too. **Needs you** is every unanswered ask and your `@me` todos (those
+put off to a later day aside), counted on its tab.
 The cat shows each session's task in its list, counts open asks in its badge and announces new
 ones.
 
@@ -1020,7 +1037,7 @@ A link counts only when the todo is about finishing it — merge / review / appr
 跟进 for an issue; wait / watch / finish / 等待 / 等着 / 盯 / 跑完 / `等…跑完|结束|完成` for a build
 (English words with ASCII edges, so `先merge #7` counts; a bare 等 does not: it is also "etc.") — and
 the todo has no step after it: then, after, `and` (not "and merge"), 然后, 之后, 以后, 再, 并 (not
-并合并), `;`, `…后：`, or a part after a comma naming no link, `#n` or key. Missing a step closes a
+并合并), `;`, `…后：`, a verb after 后 (`#12 合并后安装`), or a part after a comma naming no link, `#n` or key. Missing a step closes a
 todo with work left, so these err towards leaving it. The todo is `done` when every link is: the
 PR merged, the issue's status category is `done`, the build's result is `SUCCESS`; `drop` when a PR
 among them has been closed unmerged for an hour (`closedAt`; a PR closed to rerun CI is reopened
@@ -1046,6 +1063,32 @@ kept 90 days), `final` (merged PRs, finished builds: not looked up again; issues
 are asked every run, since a wrong site or account says 404 too) and `last`. The last output line is `N todos with links → closed X[, dropped Y][ · <source>:
 <error>]`, which Claude Pet shows for its "Secretary: close finished todos" job running
 `hq autoclose` every 5 minutes (off until turned on from the secretary's window; it never notifies).
+
+### Watching PRs, builds and issues: `hq watch`
+
+A task can watch a GitHub PR, a Jenkins build (a link with its number) or a Jira issue. Written ones
+are the card's `watch:` list, `"URL [~12h] [=> what to do then]"`, from a session's `watch:` line, the
+board or `hq watch add T-012 "…"`; `unwatch:` / `hq watch drop T-012 URL` ends one. PRs and builds
+that an open todo waits for (as `hq autoclose` reads them, a step after them included) are watched
+too, without being written.
+
+`hq watch run [--json]` looks once (one run at a time; the lookups and credentials are autoclose's)
+and prints the results no session was told, one entry a task: `{"tell": [{task, session, live, ids,
+text}], "busy", "errors", "asked"}`. A result is news when the PR merged or closed unmerged, the
+build passed or failed, the issue is done, or it is late: over 1.5 × the time written, else over 2 ×
+Jenkins's estimate and 30 minutes; or the link can't be found (404). The text names every todo that
+waits for the link and whose it is (the user's or another person's: not the session's to do). A todo naming several waits for all of them, unless one went
+wrong; one that only waited is ticked as autoclose does, even with that job off. What had finished
+before its todo was written is no news. `hq watch sent ID…` marks results told (a written watch with
+a final one then leaves the card, logged), `dismiss ID…` drops them; `hq watch pending` prints what is
+still to tell without looking anything up. `hq continue` and `hq finish` carry what is watched to the
+new card. State is
+`<root>/secretary/watch.json`; told results stay on the board for a few days.
+
+Claude Pet runs it every 5 minutes (Settings → Sessions → Watch builds and PRs, on by default) and
+types each text into the task's live session; one put off (a prompt is up in it, or you are typing in
+a terminal) is tried again a minute later, from `pending`. A session that has ended is left alone: the card gets
+a **Resume and tell it** button.
 
 `hq site [jira|jenkins [URL | -]]` shows or sets this machine's sites, kept in
 `~/.claude/hq/config.json` as `"sites": {"jira": URL, "jenkins": URL}` — not in the task root's
@@ -1083,6 +1126,7 @@ bindings, todo-seen.json and lock files — shared by every root — are neither
 ├── secretary/                the secretary's memory: profile.md, people.md, playbooks.md, reports.md
 │   ├── reports/              its reports; .drafts/, .reports.json and .pending.json track edits and windows
 │   ├── feed/                 state.json (scan cursors and last results); zulip/ and jira/<date>.jsonl raw (30 days)
+│   ├── watch.json            what `hq watch` saw last, and which results were told
 │   └── intake/               state.json: what `hq intake` has made a task for, and its last scan
 ├── inbox.json                quick notes: {"last": n, "items": [{id, text, images, state, dest, alts, …}]};
 │                             filed and deleted ones are kept 30 days
@@ -1132,7 +1176,8 @@ and reaches a later one with an import inside the function that needs it.
 | `focus` | the Focus list, new cards |
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
-| `inbox`, `feeds`, `intake`, `autoclose` | notes, Zulip/Jira feeds, Auto intake, closing settled todos |
+| `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
+| `finish` | `hq finish` |
 | `peek`, `onboard`, `status`, `garden`, `reports` | live sessions and Peek, scan/import, status, garden, the secretary's reports |
 | `board`, `commands` | `hq board` / `hq show`, and the small card commands |
 | `hooks`, `cli` | the hook entry, and the command line |

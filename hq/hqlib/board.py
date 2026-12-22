@@ -17,6 +17,7 @@ from .focus import focus_state
 from .inbox import inbox_view
 from .reports import closed_time, todo_closed_times
 from .status import stale_days
+from .watch import watch_view
 
 
 # ---------------------------------------------------------------- commands
@@ -58,7 +59,7 @@ def cmd_board(args):
         m["asks"] = read_asks(m["dir"])
     stamp_todos(metas)
     if args.json:
-        out = []
+        out, watching = [], watch_view(metas)
         for m in metas:
             d = {k: v for k, v in m.items() if k not in ("dir",)}
             # The reply that raised an ask is shown while it is open; once answered it is only
@@ -79,6 +80,7 @@ def cmd_board(args):
                     x["closed"] = closed_time(closed, x["text"])
             d["historyInfo"] = history_info(m["path"])
             d["lastActive"] = last_active(m, h)
+            d["watch"] = watching.get(m.get("id")) or []
             out.append(d)
         cfg = load_json(root_config_path(), {})
         links = cfg.get("links", []) if isinstance(cfg, dict) else []

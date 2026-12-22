@@ -301,6 +301,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         bridge.onMarkAllRead = { [weak self] in self?.markAllRead() }
         // The board's window and phones are told when its files change, rather than polling.
         BoardEvents.shared.start()
+        WatchController.shared.start()
         // Phone access to the board, if it was left on (Settings → Phone access).
         BoardServer.shared.startIfEnabled()
         panel.showOnDesktop()
