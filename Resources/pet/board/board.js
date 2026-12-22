@@ -186,6 +186,7 @@ function startMode() {
 }
 const ui = {
   board: null, sessions: [], peekOpen: new Set(), peeks: {}, hlSession: null, hlTimer: 0,
+  conv: null, twView: "conv", askFold: new Set(),   // the open task's window: its conversation, the half a narrow one shows, folded questions
   drafts: {}, outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
   mode: startMode(),
   // The task open in the side drawer ("@sessions": the list of live sessions), and whether the
@@ -823,7 +824,8 @@ function qaBody(sid, ask, qs, narrow) {
 // Draws again everything that shows a prompt: the page, and Peek or the dialog when open.
 function qaRedraw() {
   render();
-  if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary) drawPeek(false);
+  const m = convTop();
+  if (m && !m.secretary) drawPeek(false, m);
   else if (ui.modal && ui.modal.type === "prompt") drawPrompt();
 }
 // Typing your own words doesn't redraw (the cursor would jump): it only clears a one-choice
@@ -891,7 +893,7 @@ function promptPreview(sid, ask) {
     ui.pendingRender = true;
     flushPending();
     // Peek's bar too, when it shows this session: its own redraws follow its transcript.
-    if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary && ui.modal.sid === sid) redrawPeek(ui.modal);
+    for (const m of convsOf(sid)) redrawPeek(m);
   }, retry);
   return null;
 }
@@ -1189,7 +1191,7 @@ async function readBoard(force) {
     if (!holdTimed()) paintLive();
     flushPending();   // nothing new, but one held back (past a selection's minute) still shows
   }
-  if (ui.modal && ui.modal.type === "peek") refreshPeek();
+  if (convTop()) refreshPeek();
   else if (ui.modal && ui.modal.type === "prompt") checkPrompt();
   loadFlags();
   sessionFinishes();
@@ -1251,12 +1253,11 @@ async function loadFlags() {
 // From the pet: a click on a session opens its task here (Settings → "Clicking a session on the
 // pet opens"), with that session picked out and its conversation open.
 window.hqReveal = (id, sid) => refresh().then(() => {
-  clearTimeout(ui.hlTimer);   // a second click soon after the last Peek closed: keep the new pick
+  clearTimeout(ui.hlTimer);   // a second click soon after the last window closed: keep the new pick
   ui.hlSession = sid && id && id !== secId() && taskById(id) ? sid : null;
-  // Draw the pick first: revealTask only scrolls to a card already in Focus, without a redraw.
+  if (ui.hlSession) { showInFilter(taskById(id)); return openTaskAt(id, sid); }
   render();
   if (id) revealTask(id);
-  if (ui.hlSession) openPeek(sid);
 });
 
 // ------------------------------------------------------------------ render
@@ -1299,9 +1300,9 @@ function launchOptions() {
 }
 // After starting or resuming a session with "stay on board": its conversation window, which
 // fills in as the session comes up.
-function stayWith(sid, title) {
+function stayWith(sid, title, task) {
   if (!stayOnBoard() || !sid) return;
-  openPeek(sid, null, { starting: true, title });
+  openPeek(sid, null, { starting: true, title, task });
 }
 // ---- earlier sessions of a task, to resume one (hq history). Fetched when shown, kept a minute.
 const HISTORY_MS = 60 * 1000;
@@ -1490,7 +1491,7 @@ async function handOff(t, key, message, prompt, started) {
       if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
       const place = launchPlace();
       const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() });
-      stayWith(r && r.session, `${t.id} ${t.title}`);
+      stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       ui.handed[key] = { to: T("a new session", "新 session"), at: Date.now() };
       toast(started(PLACES[place]));
       setTimeout(() => refresh(), 2500);
@@ -1590,6 +1591,7 @@ function render() {
   grabLaneScrolls();
 
   ui.chgMemo.clear();   // the board may have changed since the last drawing
+  syncConv();         // which session the open task's window shows
   markDrawerSeen();   // before anything is drawn: the tags it clears don't show
   renderCounts();
   renderUnreadPop();
@@ -1906,74 +1908,23 @@ function askReply(t, asks) {
   </div>`;
 }
 
-// A session's reply at the end of its last turn, under its row on its task: where it got to,
-// without opening Peek. (While a turn is going, the one before it: hq's lastReply.) Folded to a
-// line; it opens by itself for a session that finished a turn you have not looked at (its "new"
-// tag), and stays open for that reply until you fold it — so it does not snap shut under you when
-// a Peek clears the tag. Remembered per reply: the next one decides afresh. Not shown when an open
-// ask of this session came with it or later: that reply is above the asks already.
-const SESS_REPLY_KEY = "hq-sess-reply";
-const sessReplyOpen = (() => { try { return JSON.parse(localStorage.getItem(SESS_REPLY_KEY) || "{}") || {}; } catch (e) { return {}; } })();
-function setSessReply(key, open) {
-  delete sessReplyOpen[key];
-  sessReplyOpen[key] = open;     // newest last: the oldest are dropped
-  const ks = Object.keys(sessReplyOpen);
-  for (const k of ks.slice(0, Math.max(0, ks.length - 200))) delete sessReplyOpen[k];
-  try { localStorage.setItem(SESS_REPLY_KEY, JSON.stringify(sessReplyOpen)); } catch (e) { /* private mode */ }
-}
-// The line of its last words above that, unless they are what that reply says: idle, they
-// usually are; they aren't while a turn runs (unless it was just woken, say by a background task
-// ending), or after an API error, whose stand-in is no reply, so the reply below is an older one.
-function lastWordsShown(s) {
-  const w = plainText(s.lastText), r = s.lastReply;
-  if (!w) return false;
-  if (!r || !r.text) return true;
-  return !plainText(r.text).startsWith(w.slice(0, 80));
-}
-function replyShown(t, s) {
-  const r = s.lastReply;
-  if (!r || !r.text) return false;
-  const at = Date.parse(r.ts) || 0;
-  return !openAsks(t).some((a) => a.session === s.sessionId && a.context && (Date.parse(a.ts) || 0) >= at - 1000);
-}
-function sessReply(t, s) {
-  if (!replyShown(t, s)) return "";
-  const r = s.lastReply;
-  const key = replyKey(r.text);
-  if (!(key in sessReplyOpen) && ui.unread && ui.unread[s.sessionId]) setSessReply(key, true);
-  const open = sessReplyOpen[key] === true;
-  const first = plainText(r.text);
-  return `<div class="ask-reply sess-reply ${open ? "open" : ""}">
-    <button class="ask-reply-h" data-action="sess-reply" data-id="${esc(key)}" title="${open ? T("Fold", "收起") : T("Show the whole reply", "展开整段回复")}">
-      <span class="tw">${open ? "▾" : "▸"}</span><span class="sr-k">${r.prev ? T("Its reply before this turn", "上一轮的最后回复") : T("Claude's last reply", "Claude 的最后一段回复")}</span><span class="meta"><span data-ago="${esc(r.ts || "")}">${ago(r.ts)}</span></span>${open ? "" : `<span class="sr-first">${esc(first)}</span>`}</button>
-    ${open ? `<div class="md ask-reply-body" data-reply="${esc(key)}">${markdown(r.text)}</div>` : ""}
-  </div>`;
-}
-
-// Opening a task's drawer reads its sessions' last turns: their "new" tags go, here and on the
-// pet, as a Peek's do — the card and its sessions are read in one go. (A reply an open ask hides
-// is read too: the drawer shows the ask, which stays open until answered.) Run by render(): on the
-// drawer it opens, and again while it stays open with the board in front with nothing over it (a
-// turn that ends under your eyes is read too).
-// A shown reply is opened first, as sessReply would for a tagged one, so it doesn't fold as the tag goes.
+// Opening a task's window reads the conversation it shows: that session's "new" tag goes, here and
+// on the pet. Its other sessions keep theirs until you turn to their tab. Run by render(): when the
+// window opens, and again while it stays open with the board in front and nothing over it (a turn
+// that ends under your eyes is read too).
 function markDrawerSeen() {
-  const t = ui.drawer && ui.drawer !== "@sessions" ? taskById(ui.drawer) : null;
+  const t = drawerTask();
   const opened = ui.drawer !== ui.drawerSeen;
   ui.drawerSeen = ui.drawer;
   markCardSeen(t, opened);
-  if (!t || !ui.unread || !(opened || boardInFront())) return;
-  const xs = liveFor(t.id).filter((s) => ui.unread[s.sessionId]);
-  if (!xs.length) return;
-  for (const s of xs) {
-    if (replyShown(t, s)) {
-      const key = replyKey(s.lastReply.text);
-      if (!(key in sessReplyOpen)) setSessReply(key, true);
-    }
-    delete ui.unread[s.sessionId];
-  }
-  api("seen", { sessions: xs.map((s) => s.sessionId) }).catch(() => {});
+  const sid = t && ui.conv ? ui.conv.sid : "";
+  const turned = sid !== ui.convSeen;   // a tab just picked is read, as an opened window is
+  ui.convSeen = sid;
+  if (!sid || !ui.unread || !ui.unread[sid] || !(turned || boardInFront())) return;
+  delete ui.unread[sid];
+  api("seen", { sessions: [sid] }).catch(() => {});
 }
-// The drawer is what you are looking at: the board in front, and nothing open over it (a Peek or
+// The board is what you are looking at: its window in front, with nothing over it (a conversation or
 // the secretary in #modal, Settings, or on a phone the full-screen reader).
 const boardInFront = () => document.visibilityState === "visible" && document.hasFocus()
   && !ui.modal && !ui.settings && !(document.body.classList.contains("reading") && matchMedia("(max-width: 640px)").matches);
@@ -2211,12 +2162,8 @@ function unreadGo(sid) {
   render();
   if (!t) return openPeek(sid);
   if (t.id === secId()) return openSecretary();
-  clearTimeout(ui.hlTimer);
-  ui.hlSession = sid;
-  ui.hlTimer = setTimeout(() => { if (ui.hlSession === sid) { ui.hlSession = null; render(); } }, 4000);
-  revealTask(t.id);
-  const row = document.querySelector("#drawer .bsess.hl");
-  if (row) row.scrollIntoView({ block: "nearest" });
+  showInFilter(t);
+  openTaskAt(t.id, sid);
 }
 
 // The secretary's asks are labeled as its own and open its window, not its (hidden) card.
@@ -2233,24 +2180,25 @@ function askCard(t, a, opt = {}) {
     : opt.inTask ? `<span class="chip">${esc(a.id)}</span>${ago(a.ts)}`
     : `<span class="chip link" data-action="goto" data-task="${esc(t.id)}">${esc(a.id)}</span>${esc(t.title)} · ${ago(a.ts)}`;
   const o = askOpts(a), own = o && optOwn(a.id);
+  const [dockCls, dockWord] = opt.dock ? dockTag(a) : [];
   // A choice shows its note box only when asked for (＋ Note, ✎ None of these) or already written in.
   const noteShown = !o || own || (ui.optNote && ui.optNote.has(a.id)) || Boolean(draft("note:" + a.id)) || Boolean((ui.atts[attKey] || []).length);
   return `
-    <div class="card ask v-${v}${askNew(t, a) ? " chg" : ""}" data-ask="${esc(a.id)}">
+    <div class="card ask v-${dockCls || v}${askNew(t, a) ? " chg" : ""}" data-ask="${esc(a.id)}">
       <div class="meta">${askNewTag(t, a)}${meta}</div>
       <div class="ask-text clickable" title="${T("Show where this came from", "看看它从哪来")}" data-action="ctx" data-kind="ask" data-task="${esc(t.id)}" data-id="${esc(a.id)}">${esc(askQ(a))}${o && o.multi ? `<small class="qa-multi">${T("pick any", "可多选")}</small>` : ""}</div>
-      ${o ? `<div class="qchips ask-opts">${optChips(a, false)}<button class="qchip own ${own ? "on" : ""}" data-action="opt-own" data-id="${esc(a.id)}"
-        title="${T("None of these: answer in your own words instead", "上面都不对：不选任何一项，只发你写的话")}">✎ ${T("None of these", "都不是")}</button></div>` : ""}
+      ${o ? `<div class="qchips ask-opts">${optChips(a, false, opt.dock)}<button class="qchip own ${own ? "on" : ""}" data-action="opt-own" data-id="${esc(a.id)}"
+        title="${T("None of these: answer in your own words instead", "上面都不对：不选任何一项，只发你写的话")}">✎ ${T("None of these", "都不是")}</button></div>`
+        : opt.dock ? `<div class="qchips ask-opts">${[["do", T("Yes", "可以")], ["drop", T("No", "不要")]].map(([r, w]) => `<button class="qchip ${ui.picks[a.id] === r ? "on" : ""}" data-action="card-pick" data-id="${esc(a.id)}" data-res="${r}" ${ui.resolving.has(a.id) ? "disabled" : ""}>${w}</button>`).join("")}</div>` : ""}
       ${isLater(a) && a.later_note ? `<div class="meta later-note">${T("Put off:", "为什么推迟：")} ${esc(a.later_note)}</div>` : ""}
-      ${noteShown ? `<textarea class="note grow ask-note" rows="2" data-key="note:${esc(a.id)}" data-att="${esc(attKey)}" placeholder="${esc(o ? (optOwn(a.id) ? T("Your answer, instead of the options above · paste images too", "你的回答——不选上面任何一项 · 可以粘贴图片") : T("A note sent with your pick — leave it empty to send none", "补充一句，和选的一起发；不写就不发")) : T("Your answer… sent empty, it's Yes — as Claude suggested · paste images too", "写你的回答……留空发送 = 按 Claude 的建议 · 可以粘贴图片"))}"
-        title="${T("Your answer in words — anything goes. Left empty, it goes as Yes, as Claude suggested. ⌘Enter sends; Enter is a new line", "用文字回答，怎么写都行。留空发送就是按 Claude 的建议。⌘回车发送，回车换行")}">${esc(draft("note:" + a.id))}</textarea>` : ""}
+      ${noteShown ? `<textarea class="note grow ask-note" rows="${opt.dock ? 1 : 2}" data-key="note:${esc(a.id)}" data-att="${esc(attKey)}" placeholder="${esc(opt.dock && !o ? T("Or answer in your own words · paste images too", "或者用自己的话回答 · 可以粘贴图片") : o ? (optOwn(a.id) ? T("Your answer, instead of the options above · paste images too", "你的回答——不选上面任何一项 · 可以粘贴图片") : T("A note sent with your pick — leave it empty to send none", "补充一句，和选的一起发；不写就不发")) : T("Your answer… sent empty, it's Yes — as Claude suggested · paste images too", "写你的回答……留空发送 = 按 Claude 的建议 · 可以粘贴图片"))}"${opt.dock ? "" : ` title="${T("Your answer in words — anything goes. Left empty, it goes as Yes, as Claude suggested. ⌘Enter sends; Enter is a new line", "用文字回答，怎么写都行。留空发送就是按 Claude 的建议。⌘回车发送，回车换行")}"`}>${esc(draft("note:" + a.id))}</textarea>` : ""}
       ${attachStrip(attKey)}
       <div class="row askrow">
-        ${opt.group ? `<span class="ask-tag v-${v}" title="${T("What this one goes out as when you send", "发送时这一条会怎么回答")}">${esc(verdictLabel(v))}</span>` : ""}
+        ${opt.group ? `<span class="ask-tag v-${dockCls || v}" title="${T("What this one goes out as when you send", "发送时这一条会怎么回答")}">${esc(dockWord || verdictLabel(v))}</span>` : ""}
         ${o && !noteShown ? `<button class="btn small ghost opt-note" data-action="opt-note" data-id="${esc(a.id)}" title="${T("Say a little more with your pick", "选了之后再补充几句")}">${T("＋ Note", "＋ 补充一句")}</button>` : ""}
         <span class="spacer"></span>
         ${opt.extraKey ? extraToggle(t, pushTarget(a)) : ""}
-        <button class="btn small ghost res-drop ${pick === "drop" ? "on" : ""}" data-action="pick" data-id="${esc(a.id)}" data-res="drop" title="${esc(resInfo("drop")[2])}${T(" — click again to take it back", "——再点一下取消")}">${T("✕ No", "✕ 不要")}</button>
+        ${opt.dock && !o ? "" : `<button class="btn small ghost res-drop ${pick === "drop" ? "on" : ""}" data-action="pick" data-id="${esc(a.id)}" data-res="drop" title="${esc(resInfo("drop")[2])}${T(" — click again to take it back", "——再点一下取消")}">${T("✕ No", "✕ 不要")}</button>`}
         <button class="btn small ghost res-more ${pick && pick !== "drop" ? "on" : ""}" data-action="more-res" data-id="${esc(a.id)}" title="${T("More answers: Later, To todo, No context", "更多回答：稍后、转待办、不了解背景")}">⋯</button>
         ${opt.group ? "" : `<button class="btn small primary ask-send" data-action="resolve" data-id="${esc(a.id)}" data-res="${pick || "do"}"${opt.extraKey ? ` data-extra="${esc(opt.extraKey)}"` : ""} ${ui.resolving.has(a.id) || v === "missing" ? "disabled" : ""}
           title="${esc(pick ? resInfo(pick)[2] : resInfo("do")[2])} (⌘Enter)">${askSendWords(v)}</button>`}
@@ -2345,7 +2293,7 @@ function pushMessageAll(answers) {
 function noteFlip(id) {
   const v = askVerdict(id);
   for (const c of document.querySelectorAll(`.card.ask[data-ask="${CSS.escape(id)}"]`)) {
-    if (c.classList.contains("v-" + v)) continue;
+    if (c.closest("#tw-foot") || c.classList.contains("v-" + v)) continue;
     c.className = c.className.replace(/\bv-\S+/g, "").trim() + " v-" + v;
     const tag = c.querySelector(".ask-tag");
     if (tag) { tag.className = "ask-tag v-" + v; tag.textContent = verdictLabel(v); }
@@ -2358,6 +2306,7 @@ function noteFlip(id) {
       all.disabled = ids.some((x) => ui.resolving.has(x) || askVerdict(x) === "missing");
     }
   }
+  footSync();
 }
 // An ask's note with any pasted images: Claude Code reads an image from a path in the prompt.
 // A choice's answer is the option(s) as words ("b) Orca"), the note after them — the
@@ -2410,13 +2359,14 @@ function optMissing(id) {
 }
 // The options as buttons. A click picks (the ask's card and the task's card share the picks);
 // Send is what answers.
-function optChips(a, narrow) {
+// strict (a task's window, where only what you picked goes): the recommended one isn't drawn as ticked.
+function optChips(a, narrow, strict) {
   const o = a.opts, c = optChosen(a), own = optOwn(a.id), busy = ui.resolving.has(a.id);
   return o.options.map((x, i) => {
-    const on = !own && !c.rec && c.is.includes(i), def = !own && c.rec && c.is.includes(i);
+    const on = !own && !c.rec && c.is.includes(i), def = !strict && !own && c.rec && c.is.includes(i);
     const mark = o.multi ? (on || def ? "☑" : "☐") : narrow ? "" : x.key;
     const act = `data-action="opt-pick" data-i="${i}"`;
-    const tip = [x.desc, x.rec ? T("Recommended — it goes as this unless you pick another", "推荐——不点也按它回答") : ""].filter(Boolean).join(" · ");
+    const tip = [x.desc, x.rec && !strict ? T("Recommended — it goes as this unless you pick another", "推荐——不点也按它回答") : ""].filter(Boolean).join(" · ");
     return `<button class="qchip ${on ? "on" : ""} ${def ? "def" : ""}" ${act} data-id="${esc(a.id)}" ${busy ? "disabled" : ""} ${tip ? `title="${esc(tip)}"` : ""}>${mark ? `<span class="qc-k">${mark}</span>` : ""}${esc(x.label)}${x.rec && !narrow ? `<span class="qc-rec">${T("recommended", "推荐")}</span>` : ""}${x.desc && !narrow ? `<span class="qc-d">${esc(x.desc)}</span>` : ""}</button>`;
   }).join("");
 }
@@ -3087,11 +3037,15 @@ const showDoneToggle = () => `<label class="toggle" title="${T("Show a column of
 
 const STATUS_SHORT = LABEL;
 
-// ------------------------------------------------------------------ the drawer
-// A task's details slide in from the right over the board (ui.drawer: its id), with buttons to
-// set its status; "@sessions" shows every live session instead (the status bar's count opens it).
-// The buttons are the columns a status puts a task in, and the one it is in now is lit. Running is
-// no status (its sessions decide), so it shows as a marker; abandoning sits behind ⋯.
+// ------------------------------------------------------------------ the task's window
+// A task opens in a window in the middle of the board (ui.drawer: its id), laid out around the
+// conversation: its sessions as tabs, the one picked shown as Peek shows it (ui.conv, drawn by
+// drawPeek), its open questions under that and one box that sends answers and messages alike; the
+// next step, todos, log and links down the right. A narrow window shows one half at a time
+// (ui.twView). "@sessions" is a drawer on the right instead: every live session (the status bar's
+// count opens it).
+// The status buttons are the columns a status puts a task in, and the one it is in now is lit.
+// Running is no status (its sessions decide), so it shows as a marker; abandoning sits behind ⋯.
 const DRAWER_STATUS = [["active", "ready"], ["waiting-on-me", "you"], ["blocked", "blocked"], ["done", "done"]];
 const LANE_OF_STATUS = { active: "ready", "waiting-on-me": "you", blocked: "blocked", done: "done", abandoned: "done" };
 // Why a task sits in another column than its status's: only Needs you and Running can pull it away.
@@ -3123,44 +3077,221 @@ function drawerStatus(t, ln) {
       : `<button class="more ${more ? "on" : ""}" data-action="status-more" data-task="${esc(t.id)}" title="${T("More", "更多")}">⋯</button>`
         + (more ? `<button class="give-up" data-action="drawer-status" data-task="${esc(t.id)}" data-s="abandoned" title="${T("Close it without finishing", "不做了，关掉这个任务")}">${T("Abandon", "放弃")}</button>` : "")}</div>`;
 }
+const drawerTask = () => (ui.drawer && ui.drawer !== "@sessions" ? taskById(ui.drawer) || null : null);
 function renderDrawer() {
   const el = $("#drawer");
-  const body0 = el.querySelector(".dr-body");
-  const keep = body0 && el.dataset.for === ui.drawer ? body0.scrollTop : 0;
-  const t = ui.drawer && ui.drawer !== "@sessions" ? taskById(ui.drawer) : null;
+  const t = drawerTask();
   if (ui.drawer && ui.drawer !== "@sessions" && !t) ui.drawer = null;
-  if (!ui.drawer) { el.hidden = true; el.innerHTML = ""; el.dataset.for = ""; ui.statusMore = null; return; }
+  if (!ui.drawer) {
+    if (!el.hidden && ui.hlSession) hlFade();
+    el.hidden = true; el.innerHTML = ""; el.dataset.for = ""; ui.convDrawn = null; ui.statusMore = null;
+    return;
+  }
   el.hidden = false;
-  el.dataset.for = ui.drawer;
   const close = `<button class="icon x" data-action="drawer-close" title="${T("Close (Esc)", "关闭（Esc）")}">✕</button>`;
   if (!t) {
+    const body0 = el.querySelector(".dr-body"), keep = body0 && el.dataset.for === ui.drawer ? body0.scrollTop : 0;
+    el.dataset.for = ui.drawer;
+    ui.convDrawn = null;
     el.className = "drawer";
     el.innerHTML = `<div class="dr-head"><div class="r1"><b class="dr-k">${T("Live sessions", "正在运行的 session")}</b><span class="meta">${ui.sessions.length}</span><span class="spacer"></span>
         <span class="seg">${["list", "project"].map((g) => `<button class="${ui.sgroupBy === g ? "on" : ""}" data-action="sgroup-by" data-g="${g}">${g === "list" ? T("List", "列表") : T("Project", "项目")}</button>`).join("")}</span>${close}</div></div>
       <div class="dr-body">${renderSessions()}</div>`;
-  } else {
-    const ln = lane(t);
-    const pr = t.project ? projectByName(t.project) : null;
-    const star = focusIds().includes(t.id);
-    el.className = `drawer l-${ln}`;
-    el.innerHTML = `<div class="dr-head"><div class="r1"><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
+    if (keep) el.querySelector(".dr-body").scrollTop = keep;
+    return;
+  }
+  const ln = lane(t);
+  const pr = t.project ? projectByName(t.project) : null;
+  const star = focusIds().includes(t.id);
+  el.className = `taskwin l-${ln}`;
+  // Its frame stays while the task does: the conversation in it is redrawn by drawPeek alone.
+  if (el.dataset.for !== t.id) {
+    el.dataset.for = t.id;
+    ui.convDrawn = null;
+    el.innerHTML = `<div class="tw-win" role="dialog" aria-label="${esc(t.title)}"><div class="dr-head"></div><div class="tw-tabs"></div>
+      <div class="tw-two"><div class="tw-left"><div id="tw-conv"></div><div id="tw-foot"></div></div><div class="dr-body"></div></div></div>`;
+  }
+  const seg = `<span class="seg tw-seg">${[["conv", T("Conversation", "对话")], ["info", T("Task", "任务信息")]].map(([k, w]) => `<button class="${ui.twView === k ? "on" : ""}" data-action="tw-view" data-v="${k}">${w}</button>`).join("")}</span>`;
+  el.querySelector(".dr-head").innerHTML = `<div class="r1"><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
         ${t.project ? `<span class="chip link" data-action="project-panel" data-p="${esc(t.project)}">${projIcon(t.project, "", false)}${kindIcon(pr)}${esc(pr && pr.title && pr.title !== t.project ? pr.title : t.project)}</span>` : ""}<span class="spacer"></span>
         ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在 Focus 里——点击拿掉") : T("Add to Focus", "加进 Focus")}">${star ? "★" : "☆"}</button>` : ""}${close}</div>
       <h2>${esc(t.title)}</h2>
-      ${drawerStatus(t, ln)}
-      ${focusFlags(t)}</div>
-      <div class="dr-body">${renderTaskBody(t)}</div>`;
-  }
-  const body = el.querySelector(".dr-body");
-  if (body && keep) body.scrollTop = keep;
+      <div class="tw-st">${drawerStatus(t, ln)}${seg}</div>
+      ${focusFlags(t)}`;
+  const tabs = el.querySelector(".tw-tabs"), tl0 = tabs.querySelector(".tw-tl"), left = tl0 ? tl0.scrollLeft : 0;
+  tabs.innerHTML = taskTabs(t);
+  if (left) tabs.querySelector(".tw-tl").scrollLeft = left;
+  const rail = el.querySelector(".dr-body"), top = rail.scrollTop;
+  rail.innerHTML = renderTaskBody(t);
+  rail.scrollTop = top;
+  el.querySelector(".tw-two").className = `tw-two v-${ui.twView}`;
+  if (!ui.conv) {
+    ui.convDrawn = null;
+    $("#tw-conv").innerHTML = `<div class="empty tw-none">${ui.historyLoading.has(t.id) ? T("Loading…", "加载中…")
+      : T("No session on this task yet — start one with New session above.", "这个任务还没有 session——点上面的「新 session」开一个。")}</div>`;
+    drawTaskFoot();
+  } else if (ui.convDrawn !== ui.conv) { ui.convDrawn = ui.conv; drawPeek(true, ui.conv); }   // (draws the foot too)
+  else drawTaskFoot();
+}
+// A session the pet sent us to stays picked out a moment longer, where its card is.
+function hlFade() {
+  const sid = ui.hlSession;
+  requestAnimationFrame(() => { const row = document.querySelector(".kc-sess.hl, .bsess.hl"); if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+  clearTimeout(ui.hlTimer);
+  ui.hlTimer = setTimeout(() => { if (ui.hlSession === sid) { ui.hlSession = null; render(); } }, 4000);
 }
 function openDrawer(id) {
   ui.drawer = id;
+  ui.twView = "conv";
   ui.launchMenu = null;
   ui.statusMore = null;
   render();
   const node = document.getElementById("kc-" + id);
   if (node) flashCard(node);
+}
+// The task's window, turned to one of its sessions.
+function openTaskAt(id, sid, opt = {}) {
+  if (ui.modal) closePeek();
+  if (ui.conv && ui.conv.task === id && ui.conv.sid === sid) ui.conv.picked = true;
+  else setConv(id, sid, { ...opt, picked: true });
+  if (ui.drawer !== id) return openDrawer(id);
+  ui.twView = "conv";
+  render();
+}
+function setConv(id, sid, opt = {}) {
+  const m = ui.conv = Object.assign(peekModel(sid, opt), { task: id, picked: Boolean(opt.picked) });
+  refreshPeek(true, m);
+}
+// Which session the window shows: the tab you picked, else the one that is asking, else the one
+// the card's line is about, else the last one that ended. It moves by itself only off a session
+// that is gone from the task, or an ended one when another is running.
+function syncConv() {
+  const t = drawerTask();
+  if (!t) { ui.conv = null; return; }
+  const m = ui.conv && ui.conv.task === t.id ? ui.conv : null;
+  const live = liveFor(t.id);
+  if (m && (m.picked || live.some((s) => s.sessionId === m.sid))) return;
+  const asking = openAsks(t).filter((a) => live.some((s) => s.sessionId === a.session)).sort((a, b) => String(b.ts).localeCompare(String(a.ts)))[0];
+  const last = live.length ? null : earlierSessions(t)[0];
+  const sid = asking ? asking.session : live.length ? kcSession(t).sessionId : last ? last.sessionId : "";
+  if (!sid) { if (!m || ui.history[t.id]) ui.conv = null; }   // (its earlier sessions are still being read)
+  else if (!m || m.sid !== sid) setConv(t.id, sid, { title: last ? last.title : "" });
+}
+const sessName = (t, s) => String(s.title || s.project || "").replace(new RegExp("^" + t.id + "\\s+"), "") || s.title || s.project || s.sessionId.slice(0, 8);
+// Its sessions as tabs, New session, and what can be done to the one on show.
+function taskTabs(t) {
+  const m = ui.conv, live = liveFor(t.id);
+  const tab = (sid, on, inner, tip) => `<button class="tw-tab ${on ? "on" : ""}" data-action="tw-tab" data-session="${esc(sid)}" ${on ? `aria-current="true"` : ""} title="${esc(tip)}">${inner}</button>`;
+  const tabs = live.map((s) => tab(s.sessionId, m && m.sid === s.sessionId, `${dot(s)}${outboxMark(s.sessionId)}${newTag(s.sessionId)}<span class="tw-n">${esc(sessName(t, s))}</span>`, s.title || s.project || ""));
+  const s = m && live.find((x) => x.sessionId === m.sid);
+  if (m && !s) tabs.push(tab(m.sid, true, `<span class="dot idle"></span><span class="tw-n">${esc(sessName(t, { title: m.title, sessionId: m.sid }))}</span><span class="chip">${m.starting ? T("starting…", "启动中…") : T("ended", "已结束")}</span>`, m.title));
+  return `<div class="tw-tl">${tabs.join("")}</div>${launchSplit(t)}<span class="spacer"></span><div class="icons tw-acts">${s ? sessIcons(s) : m && !m.starting ? endedIcons(t, m.sid) : ""}
+      ${m ? `<button class="icon" data-action="copy-all" title="${T("Copy the whole conversation", "复制整段对话")}">${ICON.copy}</button>` : ""}</div>`;
+}
+function endedIcons(t, sid) {
+  const r = historyRow(t.id, sid);
+  return r ? resumeSplit(t, r, "row") : "";
+}
+function sessIcons(s) {
+  const id = esc(s.sessionId), bg = s.bgId || s.sessionId;
+  return `${s.background
+    ? `<button class="icon" data-action="attach" data-session="${esc(bg)}" title="${T("Attach — open it in", "Attach——在这里打开：")} ${esc(PLACES[launchPlace() === "bg" ? "terminal" : launchPlace()])}">${ICON.attach}</button>
+       <button class="icon ${ui.stopArmed === bg ? "armed" : ""}" data-action="stop" data-session="${esc(bg)}" title="${T("Stop this background session (its conversation is kept)", "停止这个后台 session（对话保留）")}">${ui.stopArmed === bg ? T("Stop?", "停止？") : ICON.stop}</button>`
+    : `${escButton(s)}<button class="icon" data-action="jump" data-session="${id}" title="${T("Jump to its terminal", "Jump——跳到它的终端")}">${ICON.jump}</button>
+       <button class="icon ${ui.stopArmed === s.sessionId ? "armed" : ""}" data-action="stop-session" data-session="${id}" title="${T("Stop this session — ends its Claude Code process; the conversation is kept and Resume picks it up", "停止这个 session——结束它的 Claude Code 进程；对话保留，之后可以 Resume 续上")}">${ui.stopArmed === s.sessionId ? T("Stop?", "停止？") : ICON.stop}</button>`}
+    <button class="icon" data-confirm="${T("Unbind?", "解绑？")}" data-action="unbind" data-session="${id}" title="${T("Unbind from this task", "从这个任务解绑")}">✕</button>`;
+}
+
+// ---- under the conversation: the questions it asked, and one box for answers and messages.
+// Only what you picked or wrote goes: an untouched question stays open (unlike Needs you, where an
+// untouched one goes as suggested), because the same Send also sends a plain message.
+const askGiven = (a) => (askOpts(a) ? askVerdict(a.id) !== "missing" && Boolean(askPick(a.id) || optOwn(a.id) || optPicks(a.id) !== null) : cardReady(a));
+function dockTag(a) {
+  if (!askGiven(a)) return ["none", askOpts(a) ? T("Pick one", "还没选") : T("Not answered", "还没答")];
+  const v = askVerdict(a.id);
+  return v === "suggested" ? ["answer", T("Yes", "可以")] : [v, verdictLabel(v)];
+}
+// The questions of the session on show, and those whose session is no longer running: they have no
+// tab to be answered under.
+function dockAsks(t) {
+  const live = liveFor(t.id), sid = ui.conv && ui.conv.sid;
+  return openAsks(t).filter((a) => a.session === sid || !live.some((s) => s.sessionId === a.session));
+}
+const footGiven = (t) => (ui.askFold.has(t.id) ? [] : dockAsks(t).filter(askGiven));
+const recIdx = (a) => (askOpts(a) ? a.opts.options.map((x, i) => (x.rec ? i : -1)).filter((i) => i >= 0).slice(0, a.opts.multi ? undefined : 1) : []);
+const footWords = (t) => { const n = footGiven(t).length; return n ? T(`Send ${n} answer${n === 1 ? "" : "s"}`, `发送 ${n} 个回答`) : T("Send", "发送"); };
+function footOff(t) {
+  const xs = footGiven(t), m = ui.conv, s = m && ui.sessions.find((x) => x.sessionId === m.sid);
+  if (dockAsks(t).some((a) => ui.resolving.has(a.id))) return true;
+  return !xs.length && !(m && m.live && canSendNow(s));
+}
+function taskFoot(t) {
+  const m = ui.conv, asks = dockAsks(t), fold = ui.askFold.has(t.id);
+  const others = new Map();
+  for (const a of openAsks(t)) if (!asks.includes(a)) others.set(a.session, (others.get(a.session) || 0) + 1);
+  const bars = [...others].map(([sid, n]) => {
+    const s = ui.sessions.find((x) => x.sessionId === sid);
+    return `<button class="tw-other" data-action="tw-tab" data-session="${esc(sid)}">${T(`“${esc(sessName(t, s))}” has ${n} question${n === 1 ? "" : "s"} for you — answer →`, `「${esc(sessName(t, s))}」有 ${n} 个问题等你回答，去回答 →`)}</button>`;
+  }).join("");
+  const recs = asks.filter((a) => !askGiven(a) && recIdx(a).length);
+  // What Claude said as it asked is in the conversation above — unless another session asked.
+  const away = asks.filter((a) => !m || a.session !== m.sid);
+  const dock = asks.length ? `<div class="tw-asks ${fold ? "fold" : ""}">
+      <div class="tw-ah"><button class="tw-fold" data-action="ask-fold" data-task="${esc(t.id)}" aria-expanded="${!fold}" title="${fold ? T("Show the questions", "展开问题") : T("Fold them, to read the conversation first", "收起，先看上面的对话")}"><span class="tw">${fold ? "▸" : "▾"}</span>${T(`${asks.length} question${asks.length === 1 ? "" : "s"} for you`, `${asks.length} 个问题等你回答`)}</button>
+        ${!fold && recs.length ? `<button class="btn small" data-action="ask-rec" data-task="${esc(t.id)}" title="${T("Pick the recommended option of each question not answered yet; Send still sends", "给还没答的选择题都选上推荐项；还要点发送才会发出")}">${T("Pick the recommended", "都选推荐的")}</button>` : ""}</div>
+      ${fold ? "" : askReply(t, away) + asks.map((a) => askCard(t, a, { inTask: true, group: true, sharedTarget: true, dock: true })).join("")}</div>` : "";
+  const btn = `<button class="btn small primary" data-action="tw-send" data-task="${esc(t.id)}" title="${T("Send (⌘Enter)", "发送（⌘回车）")}" ${footOff(t) ? "disabled" : ""}>${footWords(t)}</button>`;
+  if (!m) return dock + (asks.length && !fold ? `<div class="send pfoot"><span class="spacer"></span>${btn}</div>` : "");
+  return bars + dock + peekFoot(m, { button: btn, hint: asks.length && !fold ? T("Add a line — it goes with the answers you picked", "补充一句，和选好的回答一起发") : "" });
+}
+function drawTaskFoot() {
+  const box = $("#tw-foot"), t = drawerTask();
+  if (!box || !t || ui.composing) return;   // (composing: the redraw after it draws this too)
+  const body = $("#tw-conv .peek-body");
+  const pinned = body && body.scrollHeight - body.scrollTop - body.clientHeight < 12;
+  const el = document.activeElement;
+  const typing = el && box.contains(el) && el.tagName === "TEXTAREA" ? [el.selectionStart, el.selectionEnd, el.dataset.key] : null;
+  const dock = box.querySelector(".tw-asks"), top = dock ? dock.scrollTop : 0, ts = textScrolls(box);
+  box.innerHTML = taskFoot(t);
+  fitAllGrow(box);
+  if (typing) {
+    const ta = [...box.querySelectorAll("textarea")].find((x) => x.dataset.key === typing[2]);
+    if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(typing[0], typing[1]); }
+  }
+  restoreTextScrolls(box, ts);
+  if (top && box.querySelector(".tw-asks")) box.querySelector(".tw-asks").scrollTop = top;
+  if (pinned) body.scrollTop = body.scrollHeight;
+  paintArmed();
+}
+// Typing in a question's box: its tag, its edge and Send change in place (see noteFlip).
+function footSync() {
+  const t = drawerTask(), box = $("#tw-foot");
+  if (!t || !box) return;
+  for (const c of box.querySelectorAll(".card.ask[data-ask]")) {
+    const a = askById(c.dataset.ask);
+    if (!a) continue;
+    const [cls, word] = dockTag(a), tag = c.querySelector(".ask-tag");
+    c.className = c.className.replace(/\bv-\S+/g, "").trim() + " v-" + cls;
+    if (tag) { tag.className = "ask-tag v-" + cls; tag.textContent = word; }
+  }
+  const b = box.querySelector('[data-action="tw-send"]');
+  if (b) { b.textContent = footWords(t); b.disabled = footOff(t); }
+}
+// Send: the answers given, with what is in the box after them in the same message; with none
+// given, what is in the box as a message of its own.
+function taskSend(id) {
+  const t = taskById(id), m = ui.conv;
+  if (!t || footOff(t)) return;
+  const given = footGiven(t);
+  if (!given.length) return send(m.sid);
+  const target = groupTarget(given);
+  let note = null;
+  if (target && m && target.sessionId === m.sid) {
+    const k = "msg:" + m.sid;
+    note = { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] };
+    if (note.text || note.atts.length) { delete ui.drafts[k]; delete ui.atts[m.sid]; } else note = null;
+  }
+  return resolveAll(t.id, given.map((a) => a.id), true, { note, push: true });
 }
 
 // ------------------------------------------------------------------ Focus
@@ -3521,7 +3652,6 @@ function renderTaskBody(t) {
       <button class="btn small" data-action="open" data-path="${esc(t.path)}" title="${T("Read the card file in the reading area", "在阅读区看任务卡文件")}">${T("Open card", "打开任务卡")}</button>
       ${isOpen(t) && t.id !== secId() ? `<button class="btn small" data-action="continue" data-task="${esc(t.id)}" data-confirm="${T("Continue?", "续？")}"
         title="${T("Continue on a new card dated today: open todos, status, next step and key links come along; this card is closed and its sessions move over", "续到一张今天的新卡：未完成待办、当前状态、下一步和关键链接都带过去；这张卡关闭，绑定的 session 一起换过去")}">${T("Continue today", "续到今天")}</button>` : ""}
-      ${launchSplit(t)}
     </div>`;
   const head = editNext ? `<div class="now editing">
       <div class="metarow">
@@ -3548,42 +3678,12 @@ function renderTaskBody(t) {
           : T("Its session finished it: it closes as done once the open questions are answered and the session has acted on them", "session 已经说做完了：等没答的问题答完、session 处理完再标为完成")}</div>` : ""}</div>
       ${tools}
     </div>`;
-  const sessRow = (s) => `<div class="bsess${s.sessionId === ui.hlSession ? " hl" : ""}">
-        ${dot(s)}
-        <div class="bs-t"><div class="stitle" title="${esc(s.title || s.project)}">${outboxMark(s.sessionId)}${newTag(s.sessionId)}${esc(String(s.title || s.project).replace(new RegExp("^" + t.id + "\\s+"), "") || s.title || s.project)}</div>
-          <div class="meta">${s.background ? `<span class="bgtag">${T("background", "后台")}</span> ` : ""}${statusSpan(s, true)} · ${agoSpan(s)}</div>${approveBar(s)}
-          ${lastWordsShown(s) ? `<div class="last" data-action="peek" data-session="${esc(s.sessionId)}" title="${T("Its last words — click to Peek", "它最后说的话——点击 Peek")}">${esc(plainText(s.lastText))}</div>` : ""}${outboxHtml(s.sessionId)}</div>
-        <div class="icons">
-          <button class="icon" data-action="peek" data-session="${esc(s.sessionId)}" title="${T("Peek — open the conversation", "Peek——打开对话")}">${ICON.peek}</button>
-          ${s.background
-            ? `<button class="icon" data-action="attach" data-session="${esc(s.bgId || s.sessionId)}" title="${T("Attach — open it in", "Attach——在这里打开：")} ${esc(PLACES[launchPlace() === "bg" ? "terminal" : launchPlace()])}">${ICON.attach}</button>
-               <button class="icon ${ui.stopArmed === (s.bgId || s.sessionId) ? "armed" : ""}" data-action="stop" data-session="${esc(s.bgId || s.sessionId)}" title="${T("Stop this background session (its conversation is kept)", "停止这个后台 session（对话保留）")}">${ui.stopArmed === (s.bgId || s.sessionId) ? T("Stop?", "停止？") : ICON.stop}</button>`
-            : `${escButton(s)}<button class="icon" data-action="jump" data-session="${esc(s.sessionId)}" title="${T("Jump to its terminal", "Jump——跳到它的终端")}">${ICON.jump}</button>
-               <button class="icon ${ui.stopArmed === s.sessionId ? "armed" : ""}" data-action="stop-session" data-session="${esc(s.sessionId)}" title="${T("Stop this session — ends its Claude Code process; the conversation is kept and Resume picks it up", "停止这个 session——结束它的 Claude Code 进程；对话保留，之后可以 Resume 续上")}">${ui.stopArmed === s.sessionId ? T("Stop?", "停止？") : ICON.stop}</button>`}
-          <button class="icon" data-confirm="${T("Unbind?", "解绑？")}" data-action="unbind" data-session="${esc(s.sessionId)}" title="${T("Unbind from this task", "从这个任务解绑")}">✕</button>
-        </div>${sessReply(t, s)}${rowReply(t, s)}</div>`;
-  // Claude's open questions come first: they are what the task waits on you for.
-  const asks = openAsks(t);
-  const askSec = asks.length || laterAsks(t).length ? `<div class="dr-asks">
-      ${asks.length ? `<div class="sec-h"><h3>${T("Claude is asking", "Claude 在问")} <span class="meta">${asks.length}</span></h3></div>${renderAskGroup(t, asks, { inTask: true })}` : ""}
-      ${laterLine(t)}</div>` : "";
   return `<div class="task-body">
-    ${askSec}
     ${head}
+    ${laterLine(t)}
     ${stillRunning(t)}
     <div class="tcols">
       <div class="tmain">
-        <div class="tsess">
-          <div class="sec-h"><h3>Sessions <span class="meta">${live.length || ""}</span></h3>
-            <button class="icon ${adding("bind") ? "on" : ""}" title="${T("Bind a live session", "绑定一个正在运行的 session")}" data-action="toggle-add" data-what="bind" data-task="${esc(t.id)}">${PLUS}</button></div>
-          ${adding("bind") ? `<div class="row nowrap addbox">${unbound.length
-              ? `<select class="bind" data-key="${k("bindpick")}"><option value="">${T("Choose a live session…", "选一个正在运行的 session…")}</option>
-                  ${unbound.map((s) => `<option value="${esc(s.sessionId)}" ${draft(k("bindpick")) === s.sessionId ? "selected" : ""}>${esc(s.title || s.project)} (${esc(s.project)})${s.task ? T(" · now on ", " · 现在在 ") + esc(s.task) : ""}</option>`).join("")}</select>
-                 <button class="btn small primary" data-action="bind-pick" data-task="${esc(t.id)}">${T("Bind", "绑定")}</button>`
-              : `<span class="empty">${T("No other live sessions.", "没有别的正在运行的 session。")}</span>`}</div>` : ""}
-          ${live.length ? live.map(sessRow).join("") : `<div class="empty">${T("None live.", "没有在跑的。")}</div>`}
-          ${earlierList(t)}
-        </div>
         ${secHead(T("Todos", "待办"), t, "todo", T("Add a todo", "加一条待办"), null, todoState)}
         ${adding("todo") ? `<div class="row nowrap addbox">
             <input class="note" data-key="${k("addtodo")}" data-task="${esc(t.id)}" data-enter="addtodo" placeholder="${T("e.g. @me send the reply to …   (@me = you, @claude, or a name)", "如 @me 把回复发给 …   （@me = 你，@claude，或人名）")}" value="${esc(draft(k("addtodo")))}">
@@ -3595,6 +3695,16 @@ function renderTaskBody(t) {
             <div class="row" style="justify-content:flex-end"><button class="btn small primary" data-action="add-log" data-task="${esc(t.id)}" title="${T("Save (⌘Enter)", "保存（⌘回车）")}">${T("Save note", "保存备注")}</button></div></div>` : ""}
         ${showLogs.length ? `<ol class="logs">${logHtml}</ol>` : `<div class="empty">${T("Nothing logged yet.", "还没有日志。")}</div>`}
         ${logs.length > 3 ? `<button class="btn small ghost more" data-action="log-all" data-task="${esc(t.id)}">${ui.logAll.has(t.id) ? T("Show latest 3", "只看最近 3 条") : T(`Show all ${logs.length}`, `显示全部 ${logs.length} 条`)}</button>` : ""}
+        <div class="tsess">
+          <div class="sec-h"><h3>Sessions <span class="meta">${live.length || ""}</span></h3>
+            <button class="icon ${adding("bind") ? "on" : ""}" title="${T("Bind a live session", "绑定一个正在运行的 session")}" data-action="toggle-add" data-what="bind" data-task="${esc(t.id)}">${PLUS}</button></div>
+          ${adding("bind") ? `<div class="row nowrap addbox">${unbound.length
+              ? `<select class="bind" data-key="${k("bindpick")}"><option value="">${T("Choose a live session…", "选一个正在运行的 session…")}</option>
+                  ${unbound.map((s) => `<option value="${esc(s.sessionId)}" ${draft(k("bindpick")) === s.sessionId ? "selected" : ""}>${esc(s.title || s.project)} (${esc(s.project)})${s.task ? T(" · now on ", " · 现在在 ") + esc(s.task) : ""}</option>`).join("")}</select>
+                 <button class="btn small primary" data-action="bind-pick" data-task="${esc(t.id)}">${T("Bind", "绑定")}</button>`
+              : `<span class="empty">${T("No other live sessions.", "没有别的正在运行的 session。")}</span>`}</div>` : ""}
+          ${earlierList(t)}
+        </div>
       </div>
       <aside class="trail">
         <dl class="props">
@@ -3625,6 +3735,7 @@ const ICON = {
   jump: '<svg viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7 9M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/></svg>',
   message: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
   attach: '<svg viewBox="0 0 16 16"><path d="M2.5 4.5h11v8h-11zM5 7.5l2 1.5-2 1.5M8.5 10.5h2.5"/></svg>',
+  copy: '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>',
   stop: '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>',
 };
 
@@ -4087,7 +4198,30 @@ async function copyText(text, msg) {
   try { await api("copy", { text }); toast(msg); } catch (e) { toast(String(e.message || e), true); }
 }
 
+// Two places show a conversation: Peek (ui.modal, for a session with no task, or opened over a
+// context window) and the open task's window (ui.conv). Both are the same kind of object, drawn by
+// the same code into their own box; what is over the task's window keeps it from refreshing.
+const convTop = () => (ui.modal ? (ui.modal.type === "peek" ? ui.modal : null) : ui.conv);
+const convOf = (el) => (el.closest("#drawer") ? ui.conv : ui.modal);
+const convOpen = (m) => Boolean(m) && (m === ui.modal || m === ui.conv);
+const convBox = (m) => (m && m === ui.conv ? $("#tw-conv") : $("#modal"));
+const convsOf = (key) => [ui.modal && ui.modal.type === "peek" ? ui.modal : null, ui.conv].filter((m) => m && peekKey(m) === key);
+function peekModel(sid, opt = {}) {
+  const s = sid && ui.sessions.find((x) => x.sessionId === sid || x.sessionId.startsWith(sid));
+  return { type: "peek", sid: s ? s.sessionId : sid, title: (s && (s.title || s.project)) || opt.title || sid.slice(0, 8),
+    project: s ? s.project : "", cwd: s ? s.cwd : "", live: Boolean(s), msgs: null, sig: "", back: null,
+    items: null, turn: null, todos: null, details: {}, openTools: new Set(), openGroups: new Set(),
+    fullTools: new Set(), todoOpen: false,
+    // Just started from the board: not live yet, but not ended either — it is coming up.
+    starting: Boolean(opt.starting) && !s, startedAt: Date.now() };
+}
 async function openPeek(sid, back, opt = {}) {
+  // A task's session opens in the task's window, beside its questions and todos.
+  if (!back && !opt.secretary && sid) {
+    const s = ui.sessions.find((x) => x.sessionId === sid || x.sessionId.startsWith(sid));
+    const id = (s && s.task) || opt.task || (ui.drawer && historyRow(ui.drawer, sid) ? ui.drawer : "");
+    if (id && id !== secId() && taskById(id)) return openTaskAt(id, s ? s.sessionId : sid, opt);
+  }
   if (opt.secretary) {
     ui.modal = { type: "peek", secretary: true, sec: opt.secretary, sid, title: T("Secretary", "秘书"), project: "", cwd: "",
                  live: false, msgs: null, sig: "", back: back || null, items: null, turn: null, todos: null, details: {},
@@ -4096,25 +4230,13 @@ async function openPeek(sid, back, opt = {}) {
     drawPeek(true);
     return refreshPeek(true);
   }
-  const s = sid && ui.sessions.find((x) => x.sessionId === sid || x.sessionId.startsWith(sid));
-  ui.modal = { type: "peek", sid: s ? s.sessionId : sid, title: (s && (s.title || s.project)) || opt.title || sid.slice(0, 8),
-               project: s ? s.project : "", cwd: s ? s.cwd : "", live: Boolean(s), msgs: null, sig: "", back: back || null,
-               items: null, turn: null, todos: null, details: {}, openTools: new Set(), openGroups: new Set(),
-               fullTools: new Set(), todoOpen: false,
-               // Just started from the board: not live yet, but not ended either — it is coming up.
-               starting: Boolean(opt.starting) && !s, startedAt: Date.now() };
+  ui.modal = Object.assign(peekModel(sid, opt), { back: back || null });
   markPeekSeen(ui.modal.sid);
   drawPeek(true);
   await refreshPeek(true);
 }
 function closePeek() {
-  // A session the pet sent us to stays picked out a moment longer, where its card is.
-  if (ui.hlSession && ui.modal && ui.modal.sid === ui.hlSession) {
-    const sid = ui.hlSession;
-    requestAnimationFrame(() => { const row = document.querySelector(".bsess.hl, .fs.hl"); if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
-    clearTimeout(ui.hlTimer);
-    ui.hlTimer = setTimeout(() => { if (ui.hlSession === sid) { ui.hlSession = null; render(); } }, 4000);
-  }
+  if (ui.hlSession && ui.modal && ui.modal.sid === ui.hlSession) hlFade();
   const was = ui.modal;
   ui.modal = null;
   $("#modal").hidden = true;
@@ -4122,8 +4244,7 @@ function closePeek() {
   // What was picked or written in a question's dialog shows in the bars on the page.
   if (was && was.type === "prompt") render();
 }
-async function refreshPeek(first) {
-  const m = ui.modal;
+async function refreshPeek(first, m = convTop()) {
   if (!m) return;
   let msgs, act = { items: null, turn: null, todos: null, queued: null };
   let secChanged = false;
@@ -4131,7 +4252,7 @@ async function refreshPeek(first) {
     // Its state first: the session's id is handed out with the first message, and whether it is
     // replying decides the send box.
     try { m.sec = ui.secretary = await apiObj("secretary"); } catch (e) { return toast(String(e.message || e), true); }
-    if (ui.modal !== m) return;
+    if (!convOpen(m)) return;
     if (m.sec.sessionId && m.sec.sessionId !== m.sid) m.sid = m.sec.sessionId;
     // Its card's state and its open asks too: answering one here (or in Needs you) redraws it.
     const card = taskById(secId());
@@ -4143,7 +4264,7 @@ async function refreshPeek(first) {
   try {
     msgs = m.secretary && !m.sid ? [] : await apiJSON("peek", { session: m.sid, opened: Boolean(first) });
   } catch (e) { return toast(String(e.message || e), true); }
-  if (ui.modal !== m) return;
+  if (!convOpen(m)) return;
   // A session that has come up (or ended) since the window opened: send box on or off.
   const s = ui.sessions.find((x) => x.sessionId === m.sid);
   let changed = secChanged;
@@ -4172,18 +4293,18 @@ async function refreshPeek(first) {
   if (sig === m.sig && !changed) return;
   // Never rebuild under a selection the user is making or about to copy.
   const sel = window.getSelection();
-  if (!first && sel && !sel.isCollapsed && $("#modal").contains(sel.anchorNode)) return;
+  if (!first && sel && !sel.isCollapsed && convBox(m) && convBox(m).contains(sel.anchorNode)) return;
   const next = { msgs, sig, bodySig, act };
   if (!first && !changed && bodySig === m.bodySig) {   // only the lines above the list
     applyPeek(m, next);
-    if (drawPeekLive()) return;
+    if (drawPeekLive(m)) return;
   }
   // A rebuild sets the list's scroll position, which stops a trackpad's glide dead: one that
   // comes while you scroll waits until you have stopped for a moment. The new data waits with
   // it, so what is on screen (Copy buttons, the status line) still matches the old list.
   if (!first && !changed && peekScrolling()) { m.next = next; return holdPeek(m); }
   applyPeek(m, next);
-  drawPeek(first);
+  drawPeek(first, m);
 }
 function peekPromptSig(s) {
   const p = (ui.dots || {})[s.sessionId];
@@ -4207,47 +4328,47 @@ const PEEK_SCROLL_QUIET_MS = 1000;
 const peekScrolling = () => Date.now() - (ui.peekScrollAt || 0) < PEEK_SCROLL_QUIET_MS
   || ui.peekScrollbar;   // its scrollbar is being dragged
 // Not while you select text in it either: the rebuild would drop the selection before you copy.
-const peekSelecting = () => { const sel = window.getSelection(); return sel && !sel.isCollapsed && $("#modal").contains(sel.anchorNode); };
+const peekSelecting = () => { const sel = window.getSelection(); return sel && !sel.isCollapsed && ["#modal", "#tw-conv"].some((q) => $(q) && $(q).contains(sel.anchorNode)); };
 function holdPeek(m) {
   if (m.held) return;
   m.held = setTimeout(function again() {
-    if (ui.modal !== m) return;
+    if (!convOpen(m)) return;
     if (peekScrolling() || peekSelecting()) { m.held = setTimeout(again, 250); return; }
     m.held = null;
     if (m.next) applyPeek(m, m.next);
-    drawPeek(false);
+    drawPeek(false, m);
   }, 250);
 }
 // A redraw the board starts on its own (not one you clicked for): waits out a scroll.
 function redrawPeek(m) {
-  if (peekScrolling()) holdPeek(m); else drawPeek(false);
+  if (peekScrolling()) holdPeek(m); else drawPeek(false, m);
 }
 // Just the status line and Claude's todos, in place (the reply box is not touched, so this is safe
 // mid-composition too). False when the window has not drawn them yet: then the caller rebuilds.
-function drawPeekLive() {
-  const m = ui.modal, live = $("#modal .plive");
+function drawPeekLive(m) {
+  const box = convBox(m), live = box && box.querySelector(".plive");
   if (!live || m.secretary) return false;
   const s = ui.sessions.find((x) => x.sessionId === m.sid) || {};
   live.innerHTML = peekStatus(m, s, peekRun(m, s)) + peekTodos(m);
   // The queue box, only when it changed: rewriting it resets its own scroll. It sits under the
   // list, so the list's height changes with it — a reader at the bottom stays there.
-  const q = $("#modal .pqueue-slot"), qh = peekQueue(m, s);
+  const q = box.querySelector(".pqueue-slot"), qh = peekQueue(m, s);
   if (q && q.dataset.h !== slotSig(qh)) {
-    const body = $("#modal .peek-body");
+    const body = box.querySelector(".peek-body");
     const atBottom = body && body.scrollHeight - body.scrollTop - body.clientHeight < 12;
     q.innerHTML = qh; q.dataset.h = slotSig(qh);
     if (atBottom) body.scrollTop = body.scrollHeight;
   }
-  $("#modal").querySelectorAll("[data-ago]").forEach((el) => { el.textContent = ago(el.dataset.ago); });
+  box.querySelectorAll("[data-ago]").forEach((el) => { el.textContent = ago(el.dataset.ago); });
   return true;
 }
 document.addEventListener("wheel", (ev) => {
-  if (ui.modal && ui.modal.type === "peek" && ev.target.closest && ev.target.closest(".peek-body")) ui.peekScrollAt = Date.now();
+  if (convTop() && ev.target.closest && ev.target.closest(".peek-body")) ui.peekScrollAt = Date.now();
 }, { capture: true, passive: true });
 // Scrolling from the keyboard glides too (not while typing in the reply box).
 const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
 document.addEventListener("keydown", (ev) => {
-  if (!ui.modal || ui.modal.type !== "peek" || !SCROLL_KEYS.has(ev.key)) return;
+  if (!convTop() || !SCROLL_KEYS.has(ev.key)) return;
   const t = ev.target;
   if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable)) return;
   ui.peekScrollAt = Date.now();
@@ -4260,13 +4381,34 @@ document.addEventListener("mousedown", (ev) => {
   ui.peekScrollbar = ev.button === 0 && b.classList && b.classList.contains("peek-body") && ev.offsetX >= b.clientWidth - 16;
 }, true);
 document.addEventListener("mouseup", () => { ui.peekScrollbar = false; }, true);
-function drawPeek(toBottom) {
+// The reply box under a conversation. In a task's window its button also sends the answers above it
+// (opt.button), and says so (opt.hint).
+function peekFoot(m, opt = {}) {
+  const s = ui.sessions.find((x) => x.sessionId === m.sid) || {}, key = m.sid;
+  const canSend = m.live && canMessage(s);
+  const prompt = canSend && onPrompt(s);
+  const pd = (ui.dots || {})[s.sessionId];
+  // Answered here, until the hook lets go of it: no bar, and nothing to answer in the terminal.
+  const pbar = m.live ? approveBar(s) : "";
+  const sent = !pbar && pd && pd.promptAsk && ui.qaSent && ui.qaSent.has(pd.promptAsk);
+  const onPromptText = pbar ? T("Answer the prompt above first, then message it", "先处理上面的提问，再给它发消息")
+    : sent ? T("Answered — it carries on in a moment", "已回答——它马上接着干") : ON_PROMPT();
+  const noSend = m.starting ? T("Starting the session — you can type here as soon as it is up", "session 正在启动——起来后就可以在这里输入") : !m.live ? T("This session has ended — history only", "这个 session 已结束——只能看历史") : T("Not supported in this terminal", "这个终端不支持");
+  const why = canSend ? "" : m.starting ? T("Starting the session…", "session 正在启动…") : !m.live ? T("This session has ended.", "这个 session 已结束。") : T("Messaging isn't supported for this session's terminal yet — use Jump.", "还不支持给这个 session 的终端发消息——用 Jump。");
+  return `<div class="send pfoot ${canSend || opt.button ? "" : "disabled"}" title="${why}">
+      <textarea class="grow" rows="1" data-key="msg:${esc(key)}" data-session="${esc(key)}" ${canSend ? "" : "disabled"}
+        placeholder="${prompt ? onPromptText : canSend ? opt.hint || T("Reply to this session — paste or drop images too", "回复这个 session——也可以粘贴或拖入图片") : noSend}">${esc(draft("msg:" + key))}</textarea>
+      ${opt.button ? photoButton(key) + opt.button : sendButton(key, canSend && !prompt)}
+    </div>${prompt ? `<div class="onprompt">${onPromptText}</div>` : ""}${canSend ? attachStrip(key) : ""}`;
+}
+function drawPeek(toBottom, m = convTop()) {
   if (ui.composing) { ui.peekPending = ui.peekPending || { toBottom: false }; ui.peekPending.toBottom ||= Boolean(toBottom); return; }
-  const m = ui.modal;
+  const box = convBox(m);
+  if (!m || !box) return;
   if (m.held) { clearTimeout(m.held); m.held = null; }   // this draw is the one it was holding
   if (m.next) applyPeek(m, m.next);                       // so it shows what it was holding too
   if (m.secretary) return drawSecretary(toBottom);       // its own window: a chat
-  const box = $("#modal");
+  const inTask = m === ui.conv;                           // the task's window: no head, its own foot
   // The reply box is rebuilt with the rest; keep the cursor in it.
   const active = document.activeElement;
   // (By its key: the secretary's window also has its asks' note boxes.)
@@ -4278,17 +4420,9 @@ function drawPeek(toBottom) {
   const pp0 = box.querySelector(".pprompt"), ppScroll = pp0 ? pp0.scrollTop : 0;
   const s = ui.sessions.find((x) => x.sessionId === m.sid) || {};
   const key = m.sid;
-  const prompt = m.live && canMessage(s) && onPrompt(s);
   // The prompt it is held on, answered here when the pet holds it (approveBar): then the box
   // under it says so instead of sending you to the terminal.
   const pbar = m.live ? approveBar(s) : "";
-  // Answered here, until the hook lets go of it: no bar, and nothing to answer in the terminal.
-  const pd = (ui.dots || {})[s.sessionId];
-  const sent = !pbar && pd && pd.promptAsk && ui.qaSent && ui.qaSent.has(pd.promptAsk);
-  const onPromptText = pbar ? T("Answer the prompt above first, then message it", "先处理上面的提问，再给它发消息")
-    : sent ? T("Answered — it carries on in a moment", "已回答——它马上接着干") : ON_PROMPT();
-  const canSend = m.live && canMessage(s);
-  const noSend = m.starting ? T("Starting the session — you can type here as soon as it is up", "session 正在启动——起来后就可以在这里输入") : !m.live ? T("This session has ended — history only", "这个 session 已结束——只能看历史") : T("Not supported in this terminal", "这个终端不支持");
   const msgs = m.msgs;
   // Messages, with each run of tool calls between them as one block (see peekBlocks).
   const blocks = msgs === null ? null : peekBlocks(m.items || msgs.map((x) => ({ kind: "msg", ...x })));
@@ -4304,13 +4438,17 @@ function drawPeek(toBottom) {
           <button class="btn small ghost" data-action="copy-msg" data-i="${mi++}" title="${T("Copy this message", "复制这条消息")}">${T("Copy", "复制")}</button></div>
         ${x.command ? `<div class="pcmd">${esc(x.text)}</div>` : `<div class="md">${markdown(x.text, `${x.role}|${x.ts}`)}</div>`}
       </div>`).join("");
-  const keepDraft = box.querySelector(".pfoot textarea") ? null : draft("msg:" + key);
   const chip = m.live ? "" : m.starting ? ` <span class="chip">${T("starting…", "启动中…")}</span>` : ` <span class="chip">${T("ended", "已结束")}</span>`;
   // A phone has no Esc, and full screen no outside: ✕ closes it there.
   const sub = `${esc(m.project || "")} · ${REMOTE
     ? T(`last ${msgs ? msgs.length : "…"} messages`, `最近 ${msgs ? msgs.length : "…"} 条消息`)
     : T(`last ${msgs ? msgs.length : "…"} messages · click outside or Esc to close`, `最近 ${msgs ? msgs.length : "…"} 条消息 · 点外面或按 Esc 关闭`)}`;
-  box.innerHTML = `<div class="panel" role="dialog" aria-label="${T("Conversation", "对话")}">
+  const lines = `<div class="plive">${peekStatus(m, s, run)}${peekTodos(m)}</div>
+    <div class="peek-body">${list}</div>
+    <div class="pqueue-slot" data-h="${esc(slotSig(queue))}">${queue}</div>
+    ${outboxHtml(key)}
+    ${pbar ? `<div class="pprompt">${pbar}</div>` : ""}`;
+  box.innerHTML = inTask ? lines : `<div class="panel" role="dialog" aria-label="${T("Conversation", "对话")}">
     <div class="phead">
       ${m.back ? `<button class="btn small ghost" data-action="modal-back" title="${T("Back", "返回")}">←</button>` : ""}
       <div><div class="stitle ptitle"><span class="pt">${esc(m.title)}</span>${chip}</div><div class="meta">${sub}</div></div>
@@ -4319,17 +4457,10 @@ function drawPeek(toBottom) {
       ${m.live ? `<button class="btn small" data-action="jump" data-session="${esc(m.sid)}">Jump</button>` : ""}
       <button class="btn small ghost" data-action="close-modal" title="${T("Close (Esc)", "关闭 (Esc)")}">✕</button>
     </div>
-    <div class="plive">${peekStatus(m, s, run)}${peekTodos(m)}</div>
-    <div class="peek-body">${list}</div>
-    <div class="pqueue-slot" data-h="${esc(slotSig(queue))}">${queue}</div>
-    ${outboxHtml(key)}
-    ${pbar ? `<div class="pprompt">${pbar}</div>` : ""}
-    <div class="send pfoot ${canSend ? "" : "disabled"}" title="${canSend ? "" : m.starting ? T("Starting the session…", "session 正在启动…") : !m.live ? T("This session has ended.", "这个 session 已结束。") : T("Messaging isn't supported for this session's terminal yet — use Jump.", "还不支持给这个 session 的终端发消息——用 Jump。")}">
-      <textarea class="grow" rows="1" data-key="msg:${esc(key)}" data-session="${esc(key)}" ${canSend ? "" : "disabled"}
-        placeholder="${prompt ? onPromptText : canSend ? T("Reply to this session — paste or drop images too", "回复这个 session——也可以粘贴或拖入图片") : noSend}">${esc(keepDraft ?? draft("msg:" + key))}</textarea>
-      ${sendButton(key, canSend && !prompt)}
-    </div>${prompt ? `<div class="onprompt">${onPromptText}</div>` : ""}${canSend ? attachStrip(key) : ""}
+    ${lines}
+    ${peekFoot(m)}
   </div>`;
+  if (inTask) drawTaskFoot(); else
   box.hidden = false;
   fitAllGrow(box);
   if (typing) {
@@ -5009,12 +5140,12 @@ async function loadToolDetail(m, id) {
   const st = toolStatus(m, id);   // before the fetch: a call that ends meanwhile is fetched again
   try { m.details[id] = await apiJSON("peek-tool", { session: m.sid, id }); } catch (e) { m.details[id] = { err: String(e.message || e) }; }
   m.details[id]._st = st;
-  if (ui.modal === m) redrawPeek(m);
+  if (convOpen(m)) redrawPeek(m);
 }
 // Running times tick between refreshes without rebuilding the window.
 setInterval(() => {
-  if (!ui.modal || ui.modal.type !== "peek") return;
-  document.querySelectorAll("#modal [data-since]").forEach((el) => { el.textContent = fmtDur(secsSince(el.dataset.since)); });
+  if (!convTop()) return;
+  document.querySelectorAll("#modal [data-since], #tw-conv [data-since]").forEach((el) => { el.textContent = fmtDur(secsSince(el.dataset.since)); });
 }, 1000);
 
 document.addEventListener("mousedown", (ev) => {
@@ -5022,6 +5153,7 @@ document.addEventListener("mousedown", (ev) => {
   if (ui.finishAsk && ev.target === $("#confirm")) return answerFinishAsk(null);
   if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
   if (ui.modal && ev.target === $("#modal")) closePeek();
+  if (ui.drawer && ev.target === $("#drawer")) { ui.drawer = null; render(); }   // around a task's window
   if (ui.settings && ev.target === $("#settings")) closeSettings();
 });
 
@@ -5382,9 +5514,10 @@ function revealTask(id) {
   if (!t) return toast(T(`${id} not found`, `找不到 ${id}`), true);
   // The secretary's card isn't in the lists: its window is where it lives.
   if (id === secId()) return openSecretary();
-  if (!taskMatches(t)) ui.filter = $("#search").value = "";
+  showInFilter(t);
   openDrawer(id);
 }
+function showInFilter(t) { if (!taskMatches(t)) ui.filter = $("#search").value = ""; }
 
 // Scrolls a card into view inside its column and flashes it.
 function flashCard(node) {
@@ -5398,7 +5531,7 @@ function flashCard(node) {
 // three-line draft would otherwise come back one line tall.
 function fitGrow(el) {
   // The conversation above a growing reply box shrinks; if it was at the bottom, keep it there.
-  const body = el.closest(".panel")?.querySelector(".peek-body");
+  const body = el.closest(".panel, .tw-left")?.querySelector(".peek-body");
   const pinned = body && body.scrollHeight - body.scrollTop - body.clientHeight < 12;
   // Empty: one line, whatever the placeholder would wrap to in a narrow column.
   // Measuring collapses the box for a moment, which loses its own scroll: past the five lines it
@@ -5484,7 +5617,7 @@ async function addImages(sid, files) {
     } catch (e) { toast(String(e.message || e), true); }
   }
   if (added && sid.startsWith("ask:")) noteFlip(sid.slice(4));   // an image is an answer too
-  if (added) { if (!sid.startsWith("ask:")) ui.msgOpen.add(sid); render(); if (ui.modal && ui.modal.type === "peek" && peekKey(ui.modal) === sid) drawPeek(false); }
+  if (added) { if (!sid.startsWith("ask:")) ui.msgOpen.add(sid); render(); for (const m of convsOf(sid)) drawPeek(false, m); }
 }
 // On a phone there is nothing to paste or drop a screenshot from: a button picks photos instead
 // (Safari hands over a JPEG, even for a HEIC photo).
@@ -5569,7 +5702,7 @@ function outboxChanged(sid, toBottom) {
   outboxSave();
   render();
   // Not under a scrolling hand or a selection: those wait (redrawPeek), unless it is your own send.
-  if (ui.modal && ui.modal.type === "peek" && (ui.modal.sid === sid || (sid === SEC && ui.modal.secretary))) toBottom ? drawPeek(true) : redrawPeek(ui.modal);
+  for (const m of convsOf(sid)) toBottom ? drawPeek(true, m) : redrawPeek(m);
 }
 // Delivered ones go once the conversation shows them (its last messages, or Claude Code's queue).
 function outboxPrune(sid, m) {
@@ -5635,7 +5768,7 @@ async function pumpOutbox(sid) {
     else {
       head.state = "sent"; head.sentAt = Date.now(); head.queued = Boolean(r.queued || queued);
       if (!head.queued) ui.obTurn[sid] = Date.now();
-      setTimeout(() => { outboxPrune(sid, ui.modal && ui.modal.sid === sid ? ui.modal : null); outboxChanged(sid); }, OB_SENT_MS + 100);
+      setTimeout(() => { outboxPrune(sid, convsOf(sid)[0] || null); outboxChanged(sid); }, OB_SENT_MS + 100);
       setTimeout(refresh, 1200);
     }
   } catch (e) {
@@ -5693,8 +5826,8 @@ function outboxAct(action, sid, id) {
     const atts = back.flatMap((y) => y.atts || []);
     if (atts.length) ui.atts[sid] = [...atts, ...(ui.atts[sid] || [])];
     if (back.length > 1) toast(T(`Back in the box, with the ${back.length - 1} after it (in order)`, `已放回输入框，后面 ${back.length - 1} 条也一起放回（顺序不变）`));
-    // To its conversation window, where the box is (a drawer's session row has none).
-    const here = ui.modal && ui.modal.type === "peek" && (sid === SEC ? ui.modal.secretary : ui.modal.sid === sid);
+    // To its conversation, where the box is.
+    const here = convsOf(sid).length;
     if (!here) { outboxSave(); render(); pumpOutbox(sid); return sid === SEC ? openSecretary() : openPeek(sid); }
   } else if (action === "ob-drop") {
     const i = list.indexOf(x);
@@ -5735,17 +5868,6 @@ function outboxHtml(sid) {
 // A box on a live session's row on its task, to reply without opening Peek: the same message box
 // as the Sessions page's and Peek's (one draft, images, the outbox, a busy session's queue). Not
 // while that session's asks are open above: the note under them (extraBox) goes with the answers.
-function rowReply(t, s) {
-  const sid = s.sessionId;
-  if (!canMessage(s) || openAsks(t).some((a) => a.session === sid)) return "";
-  const prompt = onPrompt(s);
-  const name = String(s.title || s.project || "").replace(new RegExp("^" + t.id + "\\s+"), "") || s.title || s.project;
-  return `<div class="row-reply"><div class="send" ${prompt ? `title="${esc(ON_PROMPT())}"` : ""}>
-      <textarea class="grow" rows="1" data-key="msg:${esc(sid)}" data-session="${esc(sid)}"
-        placeholder="${esc(prompt ? ON_PROMPT() : s.state === "busy" ? T(`Reply to ${name} — busy, it will queue · paste images too`, `回复 ${name}——正忙，会排队 · 可以粘贴图片`) : T(`Reply to ${name} · paste images too`, `回复 ${name} · 可以粘贴图片`))}">${esc(draft("msg:" + sid))}</textarea>
-      ${sendButton(sid, !prompt)}
-    </div>${attachStrip(sid)}</div>`;
-}
 // A red (not sent) or amber (maybe not sent) mark on the session's row, so it is seen after the
 // window it was sent from has closed.
 function outboxMark(sid) {
@@ -5773,18 +5895,20 @@ const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, 
 // Record the answers to a task's asks (the ones shown: ids), then type them into their session as
 // one message. An ask with no pick is a Yes: its words, or "as you suggested" when it has none.
 // keepExtra: leave the task's shared note for later (All as recommended sends only some asks).
-async function resolveAll(taskId, ids, keepExtra) {
+// opt.note ({text, atts}): said after the answers, taken from the asking session's message box —
+// where it goes back if they don't get out. opt.push: into the session now, queued if it is busy.
+async function resolveAll(taskId, ids, keepExtra, opt = {}) {
   const t = taskById(taskId);
   const asks = t ? openAsks(t).filter((a) => ids.includes(a.id) && !ui.resolving.has(a.id)) : [];
   if (!asks.length) return;
   // The note under the asks (extraBox) goes to the one session they all came from, ticked or not.
   if (asks.some((a) => askVerdict(a.id) === "missing")) return;
   const shared = groupTarget(asks);
-  const extraK = shared && !keepExtra ? extraKey(t) : "", extra = extraK ? takeExtra(extraK) : null;
+  const extraK = shared && !keepExtra ? extraKey(t) : "", extra = opt.note || (extraK ? takeExtra(extraK) : null);
   const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id), pickWas: ui.picks[a.id],
     draft: ui.drafts["note:" + a.id], imgs: ui.atts["ask:" + a.id],
     // Taken now: a refresh during the awaits below can drop the session from ui.sessions.
-    target: pushTarget(a), push: Boolean(pushTarget(a)) && (wantPush(a) || Boolean(extra)) }));
+    target: pushTarget(a), push: Boolean(pushTarget(a)) && (opt.push || wantPush(a) || Boolean(extra)) }));
   for (const x of answers) ui.resolving.add(x.a.id);
   render();
   const done = [];
@@ -5797,7 +5921,7 @@ async function resolveAll(taskId, ids, keepExtra) {
         if (x.res !== "snooze") { delete ui.drafts["note:" + x.a.id]; delete ui.atts["ask:" + x.a.id]; x.optWas = takeOpt(x.a.id); }
       } catch (e) { toast(`${x.a.id}: ${e.message || e}`, true); }
     }
-    if (!done.length) { restoreExtra(extra, extraK); return; }
+    if (!done.length) { opt.note ? parkExtra(extra, shared.sessionId) : restoreExtra(extra, extraK); return; }
     let msg = T(`${done.length} answer${done.length === 1 ? "" : "s"} recorded`, `已记下 ${done.length} 个回答`);
     // One message per session (normally the one that asked them all).
     const bySession = new Map();
@@ -5849,6 +5973,7 @@ async function resolveAll(taskId, ids, keepExtra) {
 // Which Jump button this was, for the pet's jump log (~/.claude/pet/jumps.jsonl, see `hq jumps`).
 function jumpSource(el) {
   if (el.closest("#modal")) return ui.modal && ui.modal.type === "context" ? "board-context" : "board-peek";
+  if (el.closest(".tw-acts")) return "board-peek";   // beside the open conversation
   if (el.closest(".bsess")) return "board-card";
   if (el.closest(".session")) return "board-sessions";
   return "board";
@@ -5978,7 +6103,7 @@ document.addEventListener("click", async (ev) => {
       const i = Number(d.i);
       let p = optPicks(d.id);
       // Several: the first click starts from the recommended ticks, so it doesn't drop them.
-      if (o.multi) { if (p === null) p = optChosen(a).is.slice(); p = p.includes(i) ? p.filter((x) => x !== i) : p.concat([i]).sort((x, y) => x - y); }
+      if (o.multi) { if (p === null) p = el.closest("#tw-foot") ? [] : optChosen(a).is.slice(); p = p.includes(i) ? p.filter((x) => x !== i) : p.concat([i]).sort((x, y) => x - y); }
       else p = p && p.includes(i) ? [] : [i];
       ui.drafts["opt:" + d.id] = p.length ? p.join(",") : o.multi ? "-" : "";
       // A pick is an answer to the options: it takes back ✎ None of these (and its words) and a ✕ No.
@@ -6016,7 +6141,16 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     case "ask-reply": toggleReplyFold(d.id); return render();
-    case "sess-reply": setSessReply(d.id, sessReplyOpen[d.id] !== true); return render();
+    case "tw-tab": return openTaskAt(ui.drawer, d.session);
+    case "tw-view": ui.twView = d.v; render(); if (ui.conv) drawPeek(true, ui.conv); return;
+    case "tw-send": return taskSend(d.task);
+    case "ask-fold": ui.askFold.has(d.task) ? ui.askFold.delete(d.task) : ui.askFold.add(d.task); return render();
+    case "ask-rec": {
+      const t = taskById(d.task);
+      for (const a of t ? dockAsks(t) : []) if (!askGiven(a) && recIdx(a).length) ui.drafts["opt:" + a.id] = recIdx(a).join(",");
+      saveDrafts();
+      return render();
+    }
     case "do-todo": return doTodo(d.task, d.text);
     case "tidy-todos": return tidyTodos(d.task);
     case "more-res": ui.moreRes.has(d.id) ? ui.moreRes.delete(d.id) : ui.moreRes.add(d.id); return render();
@@ -6032,6 +6166,7 @@ document.addEventListener("click", async (ev) => {
         toast(T("Removed from this task's sessions", "已从这个任务的 session 里移除"), false, async () => { await set(before); delete ui.history[d.task]; await refresh(); });
       } catch (e) { toast(String(e.message || e), true); }
       delete ui.history[d.task];
+      if (ui.conv && ui.conv.sid === d.session) ui.conv = null;
       return refresh();
     }
     case "hist-all": ui.histAll.has(d.task) ? ui.histAll.delete(d.task) : ui.histAll.add(d.task); return render();
@@ -6070,7 +6205,7 @@ document.addEventListener("click", async (ev) => {
           if (d.pick === "1") rememberResume(d.session, place);
           const tab = r.reused || r.woke ? T(`its old ${PLACES[place]} tab`, `原来的 ${PLACES[place]} 标签页`) : PLACES[place];
           toast(stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
-          stayWith(d.session, d.name);
+          stayWith(d.session, d.name, d.task);
         }
       } catch (e) { toast(String(e.message || e), true); } finally { ui.resuming.delete(d.session); }
       // Nothing was done while a question is up: its row stays as it is behind it.
@@ -6099,10 +6234,11 @@ document.addEventListener("click", async (ev) => {
       // Open the task with its questions on top, at this one, its note box ready to type in —
       // unless the click ended a text selection (copying the question).
       if (el.tagName !== "BUTTON" && String(window.getSelection() || "").trim()) return;
-      ui.drawer = d.task; ui.launchMenu = null;
-      render();
-      const box = d.id ? document.querySelector(`#drawer [data-key="${CSS.escape("note:" + d.id)}"]`) : document.querySelector("#drawer .dr-asks");
-      if (box) { box.scrollIntoView({ block: "center" }); if (box.focus) box.focus(); }
+      ui.askFold.delete(d.task);
+      const a = d.id && askById(d.id), s = a && liveFor(d.task).find((x) => x.sessionId === a.session);
+      if (s) openTaskAt(d.task, s.sessionId); else openDrawer(d.task);
+      const box = d.id && (document.querySelector(`#tw-foot [data-key="${CSS.escape("note:" + d.id)}"]`) || document.querySelector(`#tw-foot [data-ask="${CSS.escape(d.id)}"]`));
+      if (box) { box.scrollIntoView({ block: "center" }); if (box.tagName === "TEXTAREA") box.focus({ preventScroll: true }); }
       return;
     }
     case "open-task":
@@ -6196,7 +6332,9 @@ document.addEventListener("click", async (ev) => {
       return act("decide", { session: d.session, ask: d.ask, behavior: d.behavior },
                  d.behavior === "allow" ? T("Allowed", "已允许") : T("Denied", "已拒绝"));
     }
-    case "unbind": return act("unbind", { session: d.session }, T("Unbound", "已解绑"));
+    case "unbind":
+      if (ui.conv && ui.conv.sid === d.session) ui.conv.picked = false;   // the window turns to another
+      return act("unbind", { session: d.session }, T("Unbound", "已解绑"));
     // Markdown and text files open in the reading area (reader.js); its "Open in editor" edits them.
     case "open": return rdIsDoc(d.path) ? openDoc(d.path, "") : act("open", { path: d.path });
     case "send": {
@@ -6214,7 +6352,7 @@ document.addEventListener("click", async (ev) => {
     case "att-remove":
       (ui.atts[d.session] || []).splice(Number(d.i), 1);
       render();
-      if (ui.modal && ui.modal.type === "peek" && peekKey(ui.modal) === d.session) drawPeek(false);
+      for (const m of convsOf(d.session)) drawPeek(false, m);
       return;
     case "ask-extra": {
       const k = "extra:" + d.task;
@@ -6297,16 +6435,16 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     case "copy-msg": {
-      const m = ui.modal && ui.modal.msgs[Number(d.i)];
+      const c = convOf(el), m = c && c.msgs && c.msgs[Number(d.i)];
       if (m) await copyText(m.text, T("Message copied", "已复制消息"));
       return;
     }
     case "ptool": {
-      const m = ui.modal;
+      const m = convOf(el);
       if (!m || String(window.getSelection() || "").trim()) return;   // ended a text selection
-      if (m.openTools.has(d.id)) { m.openTools.delete(d.id); return drawPeek(false); }
+      if (m.openTools.has(d.id)) { m.openTools.delete(d.id); return drawPeek(false, m); }
       m.openTools.add(d.id);
-      drawPeek(false);
+      drawPeek(false, m);
       const had = m.details[d.id];   // fetched while it ran, or failed: fetch it again
       if (!had || had.err || had._st !== toolStatus(m, d.id)) loadToolDetail(m, d.id);
       return;
@@ -6322,35 +6460,41 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     case "pgroup": {
-      const m = ui.modal;
+      const m = convOf(el);
       if (!m || String(window.getSelection() || "").trim()) return;
       m.openGroups.has(d.key) ? m.openGroups.delete(d.key) : m.openGroups.add(d.key);
-      return drawPeek(false);
+      return drawPeek(false, m);
     }
-    case "ptodo":
-      if (ui.modal) { ui.modal.todoOpen = !ui.modal.todoOpen; drawPeek(false); }
+    case "ptodo": {
+      const m = convOf(el);
+      if (m) { m.todoOpen = !m.todoOpen; drawPeek(false, m); }
       return;
-    case "tool-full":
-      if (ui.modal) { ui.modal.fullTools.add(`${d.id}|${d.which}`); drawPeek(false); }
+    }
+    case "tool-full": {
+      const m = convOf(el);
+      if (m) { m.fullTools.add(`${d.id}|${d.which}`); drawPeek(false, m); }
       return;
+    }
     case "copy-tool": {
-      const t = ui.modal && ui.modal.details[d.id];
+      const m = convOf(el), t = m && m.details[d.id];
       if (t) await copyText(d.which === "in" ? t.input : t.output, d.which === "in" ? T("Input copied", "已复制输入") : T("Output copied", "已复制输出"));
       return;
     }
-    case "copy-all":
-      if (ui.modal && ui.modal.secretary) {
-        await copyText((ui.modal.chat || []).map((c) => `${c.who === "you" ? T("You", "你") : T("Secretary", "秘书")}:\n${c.text}`).join("\n\n"), T("Conversation copied", "已复制对话"));
+    case "copy-all": {
+      const m = convOf(el);
+      if (m && m.secretary) {
+        await copyText((m.chat || []).map((c) => `${c.who === "you" ? T("You", "你") : T("Secretary", "秘书")}:\n${c.text}`).join("\n\n"), T("Conversation copied", "已复制对话"));
         return;
       }
-      if (ui.modal) await copyText(ui.modal.msgs.map((m) => `${m.role === "user" ? "You" : "Claude"}:\n${m.text}`).join("\n\n"), T("Conversation copied", "已复制对话"));
+      if (m && m.msgs) await copyText(m.msgs.map((x) => `${x.role === "user" ? "You" : "Claude"}:\n${x.text}`).join("\n\n"), T("Conversation copied", "已复制对话"));
       return;
+    }
     case "link":
       ev.preventDefault();
       if (d.url) return act2("openURL", { url: d.url });
       // A path in a document is relative to the document's folder; elsewhere, to the session's.
       const inReader = Boolean(el.closest("#reader")) && rdCur();
-      const cwd = inReader ? rdDir(rdCur().path) : (ui.modal && ui.modal.cwd) || "";
+      const cwd = inReader ? rdDir(rdCur().path) : ((el.closest("#drawer") ? ui.conv : ui.modal) || {}).cwd || "";
       // From a document: in place of it, unless ⌘ asks for a new tab.
       if (d.path && rdIsDoc(d.path)) return openDoc(d.path, cwd, { inPlace: Boolean(inReader) && !ev.metaKey });
       if (d.path) return act2("openPath", { path: d.path, cwd });
@@ -6521,7 +6665,7 @@ document.addEventListener("click", async (ev) => {
         const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t), skip: skipPerms(), focus: !stayOnBoard() });
         toast(place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
           : stayOnBoard() ? T(`Started on ${t.id} — it reads the card and reports here`, `已为 ${t.id} 开了 session——它会读任务卡，在这里汇报`) : T(`Started in ${PLACES[place]} on ${t.id} — it reads the card and reports`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——它会读任务卡并汇报`));
-        stayWith(r && r.session, `${t.id} ${t.title}`);
+        stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       } catch (e) { toast(String(e.message || e), true); }
       setTimeout(() => refresh(), 2500);
       return;
@@ -6784,7 +6928,7 @@ function compositionDone(ev) {
     const el = ev.target;
     if (el && el.dataset && el.dataset.key && "value" in el) ui.drafts[el.dataset.key] = el.value;
     if (ui.renderPending) { ui.renderPending = false; render(); }
-    if (ui.peekPending && ui.modal && ui.modal.type === "peek") drawPeek(ui.peekPending.toBottom);
+    if (ui.peekPending && convTop()) drawPeek(ui.peekPending.toBottom);
     ui.peekPending = null;
   }, 0);
 }
@@ -7104,6 +7248,7 @@ document.addEventListener("scroll", (ev) => { if (ev.target.id !== "slash") slas
 function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
   if (el.closest(".qform")) return near(".qform", "qa-send");   // your own words for a question: Send answers
+  if (el.closest("#tw-foot")) return near("#tw-foot", "tw-send");   // a task's window: one Send for all of it
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
   if (el.classList.contains("logbox")) return near(".addbox", "add-log");
@@ -7131,7 +7276,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.modal && ui.modal.pop) { ev.preventDefault(); ui.modal.pop = null; return drawPeek(false); }
   if (ev.key === "Escape" && ui.modal) { ev.preventDefault(); return closePeek(); }
   if (ev.key === "Escape" && ui.settings) { ev.preventDefault(); return closeSettings(); }
-  if (ev.key === "Escape" && ui.drawer && !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) { ev.preventDefault(); ui.drawer = null; return render(); }
+  if (ev.key === "Escape" && ui.drawer && !ev.isComposing && (el.closest("#tw-foot, #tw-conv") || !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) { ev.preventDefault(); ui.drawer = null; return render(); }
   if (ev.key === "Escape" && el.tagName === "TEXTAREA" && el.dataset.session && !(ui.drafts[el.dataset.key] || "").trim()) {
     ui.msgOpen.delete(el.dataset.session); kcReplyClose(el.dataset.session); el.blur(); return render();
   }
@@ -7395,7 +7540,7 @@ Promise.resolve(pairingClaim).finally(openStream);
 setInterval(() => {
   if (document.visibilityState !== "visible" || document.hidden || ui.reading) return;
   flushPending();   // a redraw held by a hold that has since run out (holdTimed)
-  if (ui.pushOn && !(ui.modal && ui.modal.type === "peek") && Date.now() - (ui.readAt || 0) < PUSHED_POLL_MS) return;
+  if (ui.pushOn && !convTop() && Date.now() - (ui.readAt || 0) < PUSHED_POLL_MS) return;
   refresh("timer");
 }, 4000);
 // Not on a dropdown: its menu takes the mouseup, so the button would never read as released.

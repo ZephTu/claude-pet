@@ -349,7 +349,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             return r
         case "seen":
-            // A task's drawer was opened on these sessions (their last replies, or the asks hiding them):
+            // A task's window showed this session's conversation:
             // that is reading them, as a Peek is.
             for sid in body["sessions"] as? [String] ?? [] where !sid.isEmpty { Self.onSeen?(sid) }
             return (["ok": true], nil)
@@ -376,7 +376,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             BoardPrefs.save(body["prefs"] as? [String: Any] ?? [:])
             return (["ok": true], nil)
         case "card-seen":
-            // Cards just read in a drawer or a Peek of their session (or new to the board): what they
+            // Cards just read in their task's window (or new to the board): what they
             // look like now — see BoardSeen.
             BoardSeen.save(body["cards"] as? [String: Any] ?? [:])
             return (["ok": true], nil)

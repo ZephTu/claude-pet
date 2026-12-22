@@ -65,18 +65,18 @@ A session ends its reply with the questions it needs answered; they become **ask
 
 Pick an answer for each, then send them together as one message:
 
-<img src="docs/images/board-asks.gif" width="560" alt="Three questions from one session in the task's drawer: an answer is picked for each, with a note on the first and the third turned into a todo, then all three are sent at once and the new todo appears">
+<img src="docs/images/board-asks.gif" width="560" alt="Three questions from one session in the task's window, under its conversation: an answer is picked for each, with a note on the first and the third turned into a todo, then all three are sent at once and the new todo appears">
 
 The answer goes straight into the session that asked (Orca, iTerm2, Terminal, or a background session between turns), or reaches it at the start of its next turn. With several sessions on one task, only the one that asked is told.
 
 ### A task, opened
 
-<img src="docs/images/board-task.png" width="900" alt="A task opened in the drawer: its next step with Continue today and New session, the live session with peek, jump, stop and unbind, an earlier session with Resume, and the todos">
+<img src="docs/images/board-task.png" width="900" alt="A task's window: on the left its session's conversation, the questions it asked and the reply box; on the right the next step, todos and log">
 
-Click a card and the task opens beside the board:
+Click a card and the task opens in a window: its conversation on the left, with the questions it asked and one box to answer and reply from; the rest on the right.
 
-- **Next** — the next step. **New session** starts Claude in the task's folder, bound to the task from its first prompt. **Continue today** carries a long-running task on in a fresh card.
-- **Sessions** — the live one, with 👁 to read it, ↗ to jump to its terminal, ■ to stop it and × to unbind it. **Earlier sessions** can be picked up with **↻ Resume**.
+- **Sessions** — a tab each, with ↗ to jump to its terminal, ■ to stop it and × to unbind it. **New session** starts Claude in the task's folder, bound to the task from its first prompt; **Earlier sessions** can be picked up with **↻ Resume**.
+- **Next** — the next step. **Continue today** carries a long-running task on in a fresh card.
 - **Todos** — `@me` for you, `@claude` for a session. **▶ Do it** hands a Claude todo to the task's session, or starts one to do it.
 - **Log** — the decisions and findings, timestamped to the second.
 
@@ -95,7 +95,7 @@ Each one has a page: its goal, what is out of scope, the criteria that say it's 
 
 <img src="docs/images/board-peek.png" width="900" alt="The conversation window: the last messages of a session, rendered, with a reply box at the bottom">
 
-👁 opens a session's recent conversation; reply from the box at the bottom (paste or drop images too). It arrives exactly as if you had typed it in the terminal — queued if the session is busy.
+👁 opens a session's recent conversation — in its task's window, or in one of its own when it has no task; reply from the box at the bottom (paste or drop images too). It arrives exactly as if you had typed it in the terminal — queued if the session is busy.
 
 ### The secretary
 
