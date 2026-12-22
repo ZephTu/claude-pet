@@ -5574,7 +5574,7 @@ function diffView(code, key) {
 // A message to send: header lines (to / via / subject / cc, in English or Chinese) until a blank
 // line, then the message. Copy copies the message alone, as written (Markdown for Zulip and Slack).
 const DRAFT_KEYS = { to: "to", "收件人": "to", "发给": "to", via: "via", channel: "via", "渠道": "via",
-  subject: "subject", "主题": "subject", "标题": "subject", cc: "cc", "抄送": "cc" };
+  subject: "subject", "主题": "subject", "标题": "subject", cc: "cc", "抄送": "cc", bcc: "bcc", "密送": "bcc" };
 function draftView(code) {
   const lines = code.replace(/\n$/, "").split("\n");
   const meta = {};
@@ -5587,7 +5587,7 @@ function draftView(code) {
   }
   if (i && i < lines.length && !lines[i].trim()) i++;
   const body = lines.slice(i).join("\n").replace(/^\n+|\s+$/g, "");
-  const who = [meta.to && T(`To ${meta.to}`, `发给 ${meta.to}`), meta.cc && T(`cc ${meta.cc}`, `抄送 ${meta.cc}`), meta.via].filter(Boolean);
+  const who = [meta.to && T(`To ${meta.to}`, `发给 ${meta.to}`), meta.cc && T(`cc ${meta.cc}`, `抄送 ${meta.cc}`), meta.bcc && T(`bcc ${meta.bcc}`, `密送 ${meta.bcc}`), meta.via].filter(Boolean);
   return `<div class="draftv"><div class="df-head"><span class="df-ico">✉</span><b>${T("Draft", "草稿")}</b>${who.length ? `<span class="df-who">${who.map(esc).join(" · ")}</span>` : ""}
       <button class="btn small" data-action="copy-draft" data-text="${esc(body)}" title="${T("Copy the message (without the header)", "复制消息正文（不含抬头）")}">${T("Copy", "复制")}</button></div>
     ${meta.subject ? `<div class="df-subj">${esc(meta.subject)}</div>` : ""}
