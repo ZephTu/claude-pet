@@ -962,21 +962,26 @@ up in both.
 | --- | --- |
 | `list` (the default) | the conversations waiting and the drafts; `--json` prints `view.json` |
 | `on`, `off` | the switch |
-| `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out). Claude Pet runs it every 3 minutes |
+| `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out unless the feed's `bots` is on; never @-mentions). Claude Pet runs it every 3 minutes |
 | `reply KEY`, `ai KEY` | a draft for the conversation: empty, or written by one model call (`sonnet`; `"messages": {"model": …}` in `hq.json`) |
 | `review KEY --url PR` | a task and session for a GitHub PR linked in it, by the rules of the duty whose Auto intake covers the repository; an open task on the PR is used instead |
 | `done KEY`, `back KEY` | folds the conversation away, and brings it back. Zulip's unread marks stay as they are |
 | `edit D-3 --text … [--to NAME]`, `drop D-3`, `restore D-3` | a draft |
-| `queue D-3 [--text …]`, `unqueue D-3`, `send D-3` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. `send` refuses before that time |
+| `queue D-3 [--text …] [--shown NAME]`, `unqueue D-3`, `send D-3`, `settle` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. Where a name turns out to be somebody's of another name ("Bob" is Bob Li), it stays a draft that shows who, for a second click. `--shown` is the name on the button: refused when the draft goes to someone else by now. `send` refuses before that time; more than 15 seconds after it (the pet quit, the Mac slept) the draft is a draft again, which `settle` does without sending anything |
 
 While it is on, a bound session is told to put a message for someone in a ` ```draft ` block; the Stop
-hook puts one whose `via:` is Zulip on the page. A name that fits nobody on Zulip, or several people,
-stays a draft that asks who it is for.
+hook puts one whose `via:` is Zulip on the page. Only the full name of someone you have a conversation
+with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
+fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
+name, it is the one you have a conversation with. A new version of a session's draft replaces the one
+before, unless you edited or sent that, or it isn't clear which one it is a version of.
 
 Only the board sends: `queue` and `send` refuse to run inside a Claude session. This guards against
 mistakes and is not a security boundary, since a program that can read the zuliprc can post anyway. A
 draft is marked as going out before Zulip is called and never retried by itself. One that failed is a
-draft again, with why; one whose answer was lost says it may have gone out.
+draft again, with why; one whose answer was lost says it may have gone out (and counts as sent once a
+fetch finds it). Nothing is sent after the zuliprc changed to another account, until a fetch. A message
+that came in unseen just before yours went out still shows as new.
 
 State is in `<root>/secretary/messages/` (readable by you only): `state.json`, `view.json` (what the
 board reads, rewritten with every change) and `img/`. A conversation quiet for 30 days is forgotten; a

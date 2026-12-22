@@ -264,6 +264,7 @@ def feed_open(url, user, secret, data=None, **headers):
 
 
 def zulip_get(conf, path, **params):
+    import http.client
     import urllib.error
     import urllib.parse
     url = f"{conf['site']}/api/v1/{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
@@ -276,7 +277,7 @@ def zulip_get(conf, path, **params):
         except ValueError:
             msg = e.reason
         raise FeedError(f"Zulip {path}: HTTP {e.code} {msg}", code=e.code)
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
         raise FeedError(f"Zulip {path}: {getattr(e, 'reason', e)}")
     if d.get("result") != "success":
         raise FeedError(f"Zulip {path}: {d.get('msg') or 'failed'}")
@@ -329,10 +330,11 @@ def zulip_fetch(conf, narrow, after, since, top):
         anchor = ms[-1]["id"]
 
 
-def zulip_read(conf, me, after, since, known):
+def zulip_read(conf, me, after, since, known, only=None):
     """What came in after message id `after` (None: since `since`), oldest first, bots left out
-    (`known`: see zulip_bots), and the id the next read starts after."""
-    narrows = [[{"operator": "is", "operand": op}] for op in zulip_narrows()]
+    (`known`: see zulip_bots), and the id the next read starts after. `only`: these narrows, whatever
+    hq.json asks the feed for."""
+    narrows = [[{"operator": "is", "operand": op}] for op in only or zulip_narrows()]
     # One upper bound for both narrows, read before either: a message that comes in while the
     # first one is read is left to the next scan, not skipped by a cursor the second one moved.
     top = max((x for x in (zulip_newest(conf, n) for n in narrows) if x is not None), default=None)
