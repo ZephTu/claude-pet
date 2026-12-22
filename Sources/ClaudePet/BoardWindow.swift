@@ -526,6 +526,9 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             return await hq(["inbox", "--json"] + fields + ["--", "move", str("id"), str("kind")])
         case "note-drop": return await hq(["inbox", "--json", "--", "drop", str("id")])
         case "note-restore": return await hq(["inbox", "--json", "--", "restore", str("id")])
+        // The Messages page: what it shows, and something done on it (MessagesController).
+        case "messages": return (MessagesController.view(), nil)
+        case "message": return await MessagesController.shared.act(str("do"), id: str("id"), body: body)
         case "launch":
             return await launch(task: str("task"), title: str("title"), dir: str("dir"),
                                 place: str("where"), prompt: str("prompt"), skip: body["skip"] as? Bool ?? false,

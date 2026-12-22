@@ -43,8 +43,8 @@ LOCK_DIR = os.path.join(HOME_DIR, "state", "locks")
 
 
 # ---------------------------------------------------------------- hq blocks in a reply
-def hq_blocks(text):
-    """The hq-* fenced blocks of a reply: [{kind, body, start, end, trailing}].
+def hq_blocks(text, kinds=HQ_KINDS):
+    """The hq-* fenced blocks of a reply (or those of other `kinds`): [{kind, body, start, end, trailing}].
 
     Read the way Markdown reads fences, line by line — not with one regex over the text, which
     took ```hq-update mentioned mid-sentence, a block quoted inside a ````markdown example, or a
@@ -66,7 +66,7 @@ def hq_blocks(text):
             if c and c.group(1)[0] == fence[0] and len(c.group(1)) >= len(fence):
                 break
             j += 1
-        if j < n and info in HQ_KINDS and not m.group(1) and fence[0] == "`":
+        if j < n and info in kinds and not m.group(1) and fence[0] == "`":
             blocks.append({"kind": info, "body": "\n".join(lines[i + 1:j]), "start": i, "end": j})
         i = j + 1
     covered = {k for b in blocks for k in range(b["start"], b["end"] + 1)}

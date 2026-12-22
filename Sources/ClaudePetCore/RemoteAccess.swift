@@ -476,6 +476,8 @@ public enum RemoteAccess {
         "workdir", "continue", "addtodo", "bind", "unbind", "new",
         // Quick notes.
         "note-add", "note-sort", "note-move", "note-drop", "note-restore",
+        // The Messages page: reading it, and replying from it.
+        "messages", "message",
         // Sessions: start, message, stop, answer their prompts.
         "launch", "resume", "send", "interrupt", "saveImage", "stop", "stop-session", "decide",
         "answer-question", "plan-feedback", "plan-approve",

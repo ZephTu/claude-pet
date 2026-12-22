@@ -951,6 +951,37 @@ at once. The last output line is a summary (`zulip: 12 messages, 4 conversations
 likely skip 2 ($0.02)`; for `all`, `zulip 4 · jira 2 → to review 2, likely skip 4 ($0.03)`), which Claude Pet shows for its "Secretary: scan Zulip · Jira" job, running `hq feed all`
 (weekdays, hourly 9–19, off until turned on from the secretary's window).
 
+### Messages: `hq messages`
+
+The board's Messages page: Zulip direct messages in, drafts of replies out. Off until `hq messages
+on` (the page's **Turn on**). It reads the same account as `hq feed zulip` and is separate from it:
+nothing here is sorted or jotted, and no model is called except by `ai`. With both on, a message shows
+up in both.
+
+| Command | What it does |
+| --- | --- |
+| `list` (the default) | the conversations waiting and the drafts; `--json` prints `view.json` |
+| `on`, `off` | the switch |
+| `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out). Claude Pet runs it every 3 minutes |
+| `reply KEY`, `ai KEY` | a draft for the conversation: empty, or written by one model call (`sonnet`; `"messages": {"model": …}` in `hq.json`) |
+| `review KEY --url PR` | a task and session for a GitHub PR linked in it, by the rules of the duty whose Auto intake covers the repository; an open task on the PR is used instead |
+| `done KEY`, `back KEY` | folds the conversation away, and brings it back. Zulip's unread marks stay as they are |
+| `edit D-3 --text … [--to NAME]`, `drop D-3`, `restore D-3` | a draft |
+| `queue D-3 [--text …]`, `unqueue D-3`, `send D-3` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. `send` refuses before that time |
+
+While it is on, a bound session is told to put a message for someone in a ` ```draft ` block; the Stop
+hook puts one whose `via:` is Zulip on the page. A name that fits nobody on Zulip, or several people,
+stays a draft that asks who it is for.
+
+Only the board sends: `queue` and `send` refuse to run inside a Claude session. This guards against
+mistakes and is not a security boundary, since a program that can read the zuliprc can post anyway. A
+draft is marked as going out before Zulip is called and never retried by itself. One that failed is a
+draft again, with why; one whose answer was lost says it may have gone out.
+
+State is in `<root>/secretary/messages/` (readable by you only): `state.json`, `view.json` (what the
+board reads, rewritten with every change) and `img/`. A conversation quiet for 30 days is forgotten; a
+sent or dropped draft after 7.
+
 ### Work that comes in by itself: `hq intake`
 
 A duty with a source switched on in `auto:` and set up in its Auto intake section gets a task for
@@ -1126,6 +1157,7 @@ bindings, todo-seen.json and lock files — shared by every root — are neither
 ├── secretary/                the secretary's memory: profile.md, people.md, playbooks.md, reports.md
 │   ├── reports/              its reports; .drafts/, .reports.json and .pending.json track edits and windows
 │   ├── feed/                 state.json (scan cursors and last results); zulip/ and jira/<date>.jsonl raw (30 days)
+│   ├── messages/             the Messages page: state.json, view.json (what the board reads), img/
 │   ├── watch.json            what `hq watch` saw last, and which results were told
 │   └── intake/               state.json: what `hq intake` has made a task for, and its last scan
 ├── inbox.json                quick notes: {"last": n, "items": [{id, text, images, state, dest, alts, …}]};
@@ -1177,6 +1209,7 @@ and reaches a later one with an import inside the function that needs it.
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
+| `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `finish` | `hq finish` |
 | `peek`, `onboard`, `status`, `garden`, `reports` | live sessions and Peek, scan/import, status, garden, the secretary's reports |
 | `board`, `commands` | `hq board` / `hq show`, and the small card commands |

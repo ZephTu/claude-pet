@@ -2,7 +2,7 @@
 import os
 import re
 
-from .core import clip, HQ_BIN, read_text, snoozed
+from .core import clip, HQ_BIN, hq_root, load_json, read_text, snoozed
 from .sessions import PET_SESSIONS, session_alive
 from .cards import card_state_lines
 from .projects import brief_hash, INTAKE_MANUAL_DONE, load_project
@@ -15,7 +15,17 @@ def protocol(meta, card_shown=False):
     if meta.get("intake") and str(meta.get("intake_done") or "manual") != "auto":
         p = load_project(meta.get("project") or "")
         text += "\n" + INTAKE_MANUAL_DONE[(p or {}).get("lang") or "en"]
+    if msg_on():
+        text += ("\n5. A Zulip message for the user to send: write it as a ```draft block — `to: <name>` (or `#channel > "
+                 "topic`), `via: Zulip`, a blank line, the text. HQ puts it on the board's Messages page, where they "
+                 "edit and send it, so it needs no @me todo. Never send it yourself.")
     return text
+
+
+def msg_on():
+    """Whether the board's Messages page is on (messages.msg_on, without loading that module)."""
+    d = load_json(os.path.join(hq_root(), "secretary", "messages", "view.json"), {})
+    return isinstance(d, dict) and d.get("on") is True
 
 
 def _protocol(meta, card_shown=False):

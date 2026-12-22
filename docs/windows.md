@@ -178,6 +178,7 @@ be removed there.
 ## Not on Windows yet
 
 - **The secretary** and **Scheduled jobs.** The board answers "not on Windows yet".
+- **The Messages page** (Zulip). Its tab doesn't show.
 - **Feeds** (Zulip, Jira) and **ticking finished todos.** Their credentials live in the macOS
   Keychain.
 - **Watching Jenkins builds and Jira issues**, for the same reason. Watching PRs works, with `gh`

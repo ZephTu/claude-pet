@@ -231,10 +231,11 @@ def intake_review_args(hq, tid, url=""):
     return ["--permission-mode", "dontAsk"] + [a for t in tools for a in ("--allowedTools", t)]
 
 
-def intake_make(source, duty, cfg, item, claude=None, dry=False, record=None):
+def intake_make(source, duty, cfg, item, claude=None, dry=False, record=None, extra=""):
     """One task for `item` (a PR's fields: repo, number, title, url, author, branch, base, head).
     `record(tid)` is called as soon as the card exists, before any session starts: a scan stopped
-    after that (a timeout, Stop) doesn't make the task again. Returns {task, key, duty, title,
+    after that (a timeout, Stop) doesn't make the task again. `extra` goes after the session's prompt as
+    it is, its braces left alone. Returns {task, key, duty, title,
     session?, error?}."""
     lang = duty.get("lang") or "en"
     dflt = INTAKE_DEFAULT[source]
@@ -264,7 +265,7 @@ def intake_make(source, duty, cfg, item, claude=None, dry=False, record=None):
                                   "no folder to run in: set `workdir:` in the duty's Auto intake section")
             if "*" in cfg["repos"] and cfg["permissions"] == "review":
                 raise IntakeError("repos: * with permissions: review — name the repositories, or let it ask for permissions")
-            prompt = intake_fill(cfg.get("prompt") or dflt["prompt"][lang], values)
+            prompt = intake_fill(cfg.get("prompt") or dflt["prompt"][lang], values) + extra
             sid = intake_launch(tid, title, wd, prompt, cfg["permissions"] == "review", lang, cfg["done"] == "manual", claude,
                                 item.get("url", ""))
             out["session"] = sid
