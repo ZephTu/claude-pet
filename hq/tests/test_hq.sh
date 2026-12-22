@@ -28,7 +28,10 @@ stop_server() {   # DIR [the subshell's pid, $!]
   rm -f "$1/pid"
 }
 stop_servers() { local d; for d in $SERVERS; do stop_server "$d"; done; }
-T="$(mktemp -d)"; trap 'stop_servers; rm -rf "$T"' EXIT
+T="$(mktemp -d)"; trap 'stop_servers; clean_up' EXIT
+# On Windows a process that is just ending can hold a file here for a moment: wait for it, and
+# leave the folder rather than fail a run whose tests passed.
+clean_up() { rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T"; } || true; }
 [ "$WINDOWS" = 1 ] && T="$(cygpath -m "$T")"
 export HOME="$T/home"; mkdir -p "$HOME/.claude"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}' > "$HOME/.claude/settings.json"
