@@ -28,7 +28,10 @@ stop_server() {   # DIR [the subshell's pid, $!]
   rm -f "$1/pid"
 }
 stop_servers() { local d; for d in $SERVERS; do stop_server "$d"; done; }
-T="$(mktemp -d)"; trap 'stop_servers; rm -rf "$T"' EXIT
+T="$(mktemp -d)"; trap 'stop_servers; clean_up' EXIT
+# On Windows a process that is just ending can hold a file here for a moment: wait for it, and
+# leave the folder rather than fail a run whose tests passed.
+clean_up() { rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T"; } || true; }
 [ "$WINDOWS" = 1 ] && T="$(cygpath -m "$T")"
 export HOME="$T/home"; mkdir -p "$HOME/.claude"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}' > "$HOME/.claude/settings.json"
@@ -1144,6 +1147,15 @@ ff() { "$HQ" find-file --json --session="$FSID" "--cwd=$FD/main" -- "$1" | pytho
 [[ "$(ff ./README.md)" == "main/README.md -" ]] && ok "find-file: ./name goes by the session's folder" || fail "find-file ./: $(ff ./README.md)"
 [[ "$(ff out.csv)" == "tmp/out.csv -" ]] && ok "find-file: a file only a command's output named" || fail "find-file output: $(ff out.csv)"
 [[ "$(ff x.md)" == "main/sub/x.md -" && "$(ff n.md)" == "sp ace/n.md -" ]] && ok "find-file: one cd after another, a quoted path with a space" || fail "find-file cd cd: $(ff x.md) $(ff n.md)"
+# --- files: what the session made, its folders, a search — and nothing outside them
+touch "$FD/main/docs/code.py" "$FD/main/pic.png"; mkdir -p "$FD/main/node_modules"; touch "$FD/main/node_modules/a.md"
+fl() { "$HQ" files --json --session="$FSID" "$@" | python3 -c 'import json,os,sys; d=json.load(sys.stdin); r=os.path.realpath(sys.argv[1]); f=lambda p: os.path.relpath(os.path.realpath(p), r).replace(os.sep, "/"); print(" ".join(sorted(f(x["path"]) for x in d["files"])), "|", " ".join(map(f, d.get("roots") or d.get("dirs") or [])), "|", d.get("other", ""))' "$FD"; }
+M="$(PYTHONIOENCODING=utf-8 fl)"
+[[ "$M" == *"wt/README.md"* && "$M" == *"wt/docs/报告.md"* && "$M" == *"tmp/note.md"* && "$M" != *lost.md* && "$M" == *"| main |"* ]] && ok "files: what the session wrote and still exists, and its folder" || fail "files made: $M"
+[[ "$(fl --dir="$FD/main/docs")" == "main/docs/a.md |  | 1" ]] && ok "files --dir: a folder, other files counted" || fail "files dir: $(fl --dir="$FD/main/docs")"
+ln -s pic-loop.png "$FD/main/pic-loop.png" 2>/dev/null || true   # (one it can't read hides nothing else)
+[[ "$(fl --find=PIC)" == "main/pic.png |  | " && "$(fl --find=a.md)" != *node_modules* ]] && ok "files --find: by name, node_modules skipped" || fail "files find: $(fl --find=PIC) / $(fl --find=a.md)"
+"$HQ" files --json --session="$FSID" --dir="$FD/main/../wt" >/dev/null 2>&1 && fail "files --dir left the session's folders" || ok "files --dir: refuses a folder outside them"
 rm -rf "$FD" "$HOME/.claude/projects/-find"
 "$HQ" peek "$ASID" --tool nope --json >/dev/null 2>&1 && fail "peek --tool accepted an unknown id" || ok "peek --tool refuses an unknown id"
 

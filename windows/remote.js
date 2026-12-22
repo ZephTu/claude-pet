@@ -340,7 +340,7 @@ function deviceName(given, userAgent) {
 // board's bridge gains stays this PC's until it is put here on purpose.
 const PHONE_OPS = new Set([
   "board", "sessions", "status", "peek", "seen", "commands", "peek-tool", "pet", "history",
-  "agents", "prompt", "read-doc", "find-file",
+  "agents", "prompt", "read-doc", "find-file", "files", "read-asset",
   "board-prefs", "phrases", "phrase-suggest", "card-seen",
   "resolve", "reopen", "snooze", "delivered", "todo", "set", "log", "focus", "project", "ref",
   "workdir", "continue", "addtodo", "bind", "unbind", "new",

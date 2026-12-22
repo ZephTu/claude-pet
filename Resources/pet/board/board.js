@@ -3197,7 +3197,8 @@ function taskTabs(t) {
   const s = m && live.find((x) => x.sessionId === m.sid);
   if (m && !s) tabs.push(tab(m.sid, true, `<span class="dot idle"></span><span class="tw-n">${esc(sessName(t, { title: m.title, sessionId: m.sid }))}</span><span class="chip">${m.starting ? T("starting…", "启动中…") : T("ended", "已结束")}</span>`, m.title));
   return `<div class="tw-tl">${tabs.join("")}</div>${launchSplit(t)}<span class="spacer"></span><div class="icons tw-acts">${s ? sessIcons(s) : m && !m.starting ? endedIcons(t, m.sid) : ""}
-      ${m ? `<button class="icon" data-action="copy-all" title="${T("Copy the whole conversation", "复制整段对话")}">${ICON.copy}</button>` : ""}</div>`;
+      ${m ? `<button class="icon" data-action="rd-files" data-session="${esc(m.sid)}" data-task="${esc(t.id)}" data-title="${esc(m.title)}" title="${T("Files: what this session made, and its folders", "文件：这个 session 写过的文件和它的目录")}">${ICON.files}</button>
+      <button class="icon" data-action="copy-all" title="${T("Copy the whole conversation", "复制整段对话")}">${ICON.copy}</button>` : ""}</div>`;
 }
 function endedIcons(t, sid) {
   const r = historyRow(t.id, sid);
@@ -3759,6 +3760,7 @@ const ICON = {
   jump: '<svg viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7 9M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/></svg>',
   message: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
   attach: '<svg viewBox="0 0 16 16"><path d="M2.5 4.5h11v8h-11zM5 7.5l2 1.5-2 1.5M8.5 10.5h2.5"/></svg>',
+  files: '<svg viewBox="0 0 16 16"><path d="M2 12.5v-9a1 1 0 0 1 1-1h3.2l1.6 2H13a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>',
   copy: '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>',
   stop: '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>',
 };
@@ -4463,7 +4465,7 @@ function drawPeek(toBottom, m = convTop()) {
     : blocks.map((x) => x.kind === "group" ? `<div class="pmsg ptools">${toolGroup(x, m, run)}</div>` : x.kind === "event" ? peekEvent(x) : `<div class="pmsg ${x.role}${x.command ? " cmd" : ""}">
         <div class="pwho">${x.role === "user" ? T("You", "你") : "Claude"} · <span data-ago="${esc(x.ts)}">${ago(x.ts)}</span>
           <button class="btn small ghost" data-action="copy-msg" data-i="${mi++}" title="${T("Copy this message", "复制这条消息")}">${T("Copy", "复制")}</button></div>
-        ${x.command ? `<div class="pcmd">${esc(x.text)}</div>` : `<div class="md">${markdown(x.text, `${x.role}|${x.ts}`)}</div>`}
+        ${x.command ? `<div class="pcmd">${esc(x.text)}</div>` : peekWords(x)}
       </div>`).join("");
   const chip = m.live ? "" : m.starting ? ` <span class="chip">${T("starting…", "启动中…")}</span>` : ` <span class="chip">${T("ended", "已结束")}</span>`;
   // A phone has no Esc, and full screen no outside: ✕ closes it there.
@@ -4480,6 +4482,7 @@ function drawPeek(toBottom, m = convTop()) {
       ${m.back ? `<button class="btn small ghost" data-action="modal-back" title="${T("Back", "返回")}">←</button>` : ""}
       <div><div class="stitle ptitle"><span class="pt">${esc(m.title)}</span>${chip}</div><div class="meta">${sub}</div></div>
       <span style="flex:1"></span>
+      ${m.sid ? `<button class="btn small" data-action="rd-files" data-session="${esc(m.sid)}" data-title="${esc(m.title)}" title="${T("What this session made, and its folders", "这个 session 写过的文件和它的目录")}">${T("Files", "文件")}</button>` : ""}
       <button class="btn small" data-action="copy-all">${T("Copy all", "全部复制")}</button>
       ${m.live ? `<button class="btn small" data-action="jump" data-session="${esc(m.sid)}">Jump</button>` : ""}
       <button class="btn small ghost" data-action="close-modal" title="${T("Close (Esc)", "关闭 (Esc)")}">✕</button>
@@ -5315,6 +5318,19 @@ function inline(text) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[Number(i)]);
 }
 
+function peekWords(x) {
+  const html = markdown(x.text, `${x.role}|${x.ts}`);
+  return `<div class="md">${html}</div>${x.role === "assistant" ? openAllButton(html) : ""}`;
+}
+// A reply that names several files the reading area shows: one button opens them all.
+function openAllButton(html) {
+  const box = document.createElement("template");
+  box.innerHTML = html;
+  const paths = [...new Set([...box.content.querySelectorAll('[data-action="link"][data-path]')].map((a) => a.dataset.path))].filter(rdIsDoc);
+  // (The same file by its name and by its path counts once.)
+  const files = paths.filter((p) => !paths.some((q) => q !== p && q.endsWith("/" + p.replace(/^\.\//, ""))));
+  return files.length < 2 || files.length > 8 ? "" : `<button class="btn small ghost open-all" data-action="open-all" data-paths="${esc(JSON.stringify(files))}" title="${esc(files.join("\n"))}">${T(`Open these ${files.length} files`, `打开这 ${files.length} 个文件`)}</button>`;
+}
 // Where a link was written: the session that said it, its task, the folder it works in.
 function linkFrom(el) {
   const m = el.closest("#modal") ? ui.modal : el.closest("#tw-conv") ? ui.conv : null;
@@ -5329,12 +5345,13 @@ function linkFrom(el) {
 }
 // The file a reply means. It often gives just a name, or a path from a folder the session has left,
 // so hq looks through what the session did (hq find-file). "" once it has said it isn't there.
-async function locateFile(raw, at) {
+async function locateFile(raw, at, quiet) {
   if (/^(~?\/|[a-z]:[\\/])/i.test(raw)) return raw;   // a full path says where
   let r = null;
   try { r = await apiJSON("find-file", { path: raw, session: at.session, task: at.task, cwd: at.cwd }); }
   catch (e) { return raw; }   // an hq without find-file: as before, from the session's folder
   if (r && r.path) return r.path;
+  if (quiet) return "";
   toast(r && r.gone ? T(`${raw} is no longer there — it was ${tildePath(r.gone)}`, `${raw} 已经不在了——它原来在 ${tildePath(r.gone)}`)
     : T(`Can't find ${raw} — not among the files this session worked on, nor in its folders`, `找不到 ${raw}——这个 session 处理过的文件和它的目录里都没有`), true);
   return "";
@@ -6584,6 +6601,10 @@ document.addEventListener("click", async (ev) => {
       while (r && r.dataset.folded) { r.hidden = false; delete r.dataset.folded; r = r.nextElementSibling; }
       el.remove();
       return;
+    }
+    case "open-all": {
+      const at = linkFrom(el), names = JSON.parse(d.paths || "[]");
+      return openAll(names, at);
     }
     case "copy-draft": return copyText(d.text || "", T("Draft copied", "已复制草稿"));
     case "toggle-add": {
