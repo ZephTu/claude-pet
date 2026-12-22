@@ -65,11 +65,11 @@ def main():
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="feeds.cmd_feed")
     p = sub.add_parser("messages", help="the board's Messages page: hq messages [list] | on | off | fetch | "
                                           "reply|ai|done|back CONVERSATION | review CONVERSATION --url PR | "
-                                          "edit|queue DRAFT [--text T] [--to WHO] | unqueue|send|drop|restore DRAFT | settle [--json]")
+                                          "edit|queue DRAFT [--text T] [--to WHO] | unqueue|send|drop|restore DRAFT | settle | lookup [--json]")
     p.add_argument("action", nargs="?", default="list", choices=[
-        "list", "on", "off", "fetch", "reply", "ai", "done", "back", "review", "edit", "queue", "unqueue", "send", "settle", "drop", "restore"])
+        "list", "on", "off", "fetch", "reply", "ai", "done", "back", "review", "edit", "queue", "unqueue", "send", "settle", "lookup", "drop", "restore"])
     p.add_argument("id", nargs="?", help="a conversation's key (dm:12) or a draft's id (D-3), as list prints them")
-    p.add_argument("--text", help="the draft's text"); p.add_argument("--to", help="who it goes to: a name, or '#channel > topic'")
+    p.add_argument("--text", help="the draft's text"); p.add_argument("--to", help="who it goes to: a name, '#channel > topic', or a comment's issue or page link")
     p.add_argument("--shown", help="queue: the name the user saw; refused when it is another now")
     p.add_argument("--url", help="review: the PR's link"); p.add_argument("--lang", default="en")
     p.add_argument("--claude", help="the claude CLI to use (default: found on PATH)")
