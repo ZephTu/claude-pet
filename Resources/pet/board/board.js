@@ -5219,7 +5219,7 @@ function drawContext() {
       <div class="meta">${T(`Raised ${ago(ask.ts)}${ask.session ? ` in ${askSession ? `<b>${esc(askSession.title || askSession.project)}</b> (live)` : `session ${esc(ask.session.slice(0, 8))} (ended)`}` : ""}`,
         `${ask.session ? `在${askSession ? ` <b>${esc(askSession.title || askSession.project)}</b>（运行中）` : ` session ${esc(ask.session.slice(0, 8))}（已结束）`}里，` : ""}${ago(ask.ts)}提出`)}</div>
       ${ask.session ? `<div class="row" style="margin:6px 0">${sessBtn(ask.session, T("Open that conversation", "打开那段对话"), Boolean(askSession))}</div>` : ""}
-      ${askContext ? `<div class="md quote">${markdown(askContext)}</div>`
+      ${askContext ? `<div class="md quote" data-from="${esc((ask && ask.session) || "")}" data-of="${esc(t.id)}">${markdown(askContext)}</div>`
         : `<div class="empty">${T("The reply that asked this wasn't recorded (asks from before this was added) — open the conversation above.", "提出这个问题的那条回复没有记录下来（这个功能加上之前的 ask）——打开上面的对话看。")}</div>`}
     </section>`;
   box.innerHTML = `<div class="panel" role="dialog" aria-label="${T("Context", "上下文")}">
@@ -5269,33 +5269,35 @@ const PATH_WHOLE = new RegExp("^(?:" + PATH_BODY + ")$");
 // printable ASCII except quotes and angle brackets
 const URL_CHARS = /\bhttps?:\/\/[\x21\x23-\x26\x28-\x3b\x3d\x3f-\x7e]+/g;
 const URL_RE = URL_CHARS;
-// In backticks the whole name is given: letters of any script, and spaces in a full path.
-const PATH_TICK = new RegExp("^(?:(?:~|\\.{1,2})?\\/)?(?:[^\\s\\/\"'<>|$*?{}();&:]+\\/)*[^\\s\\/\"'<>|$*?{}();&:]+\\.(?:" + FILE_EXT + ")(?::\\d+(?::\\d+)?)?$"
-  + "|^~?\\/[^\"'<>|$*?{};&]+\\.(?:" + FILE_EXT + ")$", "i");
+// In backticks the whole name is given: letters of any script; spaces only in a full path under a
+// home or a temporary folder (`/usr/bin/python3 x.py` and `/review a.md` are commands).
+const PATH_TICK = new RegExp("^(?:(?:~|\\.{1,2})?\\/)?(?:[^\\s\\/\"'<>|$*?{}();&:,，、→]+\\/)*[^\\s\\/\"'<>|$*?{}();&:,，、→]+\\.(?:" + FILE_EXT + ")(?::\\d+(?::\\d+)?)?$"
+  + "|^(?:~|\\/(?:Users|home|private|tmp|var|Volumes))\\/(?:(?!\\s[~\\/])[^\"'<>|$*?{};&:,，、→\\n])+\\.(?:" + FILE_EXT + ")(?::\\d+(?::\\d+)?)?$", "i");
 const looksLikePath = (s) => PATH_WHOLE.test(s.trim()) || PATH_TICK.test(s.trim());
 // The target of [text](target), when it is a file here: a path, or a file:// address.
 function localTarget(raw) {
-  let p = raw.trim().replace(/^<(.*)>$/, "$1").replace(/^file:\/\/(?:localhost)?(?=\/)/i, "").replace(/#.*$/, "");
+  let p = raw.trim().replace(/^<(.*)>$/, "$1").replace(/^file:\/\/(?:localhost)?(?=\/)/i, "").replace(/^\/(?=[a-z]:\/)/i, "").replace(/#[^\/]*$/, "");
   try { p = decodeURIComponent(p); } catch (e) { /* as written */ }
-  if (!p || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(p)) return "";   // another scheme
-  return /^(~|\.{1,2})?\//.test(p) || looksLikePath(p) ? p : "";
+  if (!p || /^[a-z][a-z0-9+.-]+:(?!\d)/i.test(p)) return "";   // another scheme (one letter: a Windows drive)
+  return /^(?:(~|\.{1,2})?\/|[a-z]:[\\\/])/i.test(p) || looksLikePath(p) ? p : "";
 }
 
 function inline(text) {
   const keep = [];
   const hold = (html) => `\u0000${keep.push(html) - 1}\u0000`;
+  // A link's text, finished here: nothing in it becomes a link of its own.
+  const label = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => (keep[Number(i)] || "").replace(/<\/?a\b[^>]*>/g, ""));
   let s = String(text);
   // inline code first; a path inside backticks is still clickable
   s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(looksLikePath(c)
     ? `<code><a href="#" data-action="link" data-path="${esc(c.trim())}">${esc(c)}</a></code>`
     : `<code>${esc(c)}</code>`));
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, t, u) =>
-    hold(`<a href="${webHref(u)}" data-action="link" data-url="${esc(u)}">${esc(t)}</a>`));
-  s = s.replace(/\[([^\]\n]+)\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)/g, (all, t, u) => {
+    hold(`<a href="${webHref(u)}" data-action="link" data-url="${esc(u)}">${label(t)}</a>`));
+  s = s.replace(/\[([^\[\]\n]+)\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)/g, (all, t, u) => {
     const p = localTarget(u);
-    // (What was held already, like `code` in its text, is put back below: not as a link of its own.)
-    if (p) t.replace(/\u0000(\d+)\u0000/g, (_, i) => { keep[i] = keep[i].replace(/<\/?a\b[^>]*>/g, ""); });
-    return p ? hold(`<a href="#" class="path" data-action="link" data-path="${esc(p)}" title="${esc(p)}">`) + t + hold("</a>") : all;
+    return p ? hold(`<a href="#" class="path" data-action="link" data-path="${esc(p)}" title="${esc(p)}">${label(t)}</a>`) : all;
   });
   s = s.replace(URL_RE, (u) => {
     // quotes, brackets and sentence punctuation right after a link belong to the sentence
@@ -5316,13 +5318,14 @@ function inline(text) {
 // Where a link was written: the session that said it, its task, the folder it works in.
 function linkFrom(el) {
   const m = el.closest("#modal") ? ui.modal : el.closest("#tw-conv") ? ui.conv : null;
+  const run = m && m.detail && m.detail.run, job = m && m.detail && m.detail.job;   // a scheduled job's run
   const said = el.closest("[data-from]"), card = el.closest(".card.ask[data-ask]"), a = card && askById(card.dataset.ask);
   const row = el.closest("[data-task]");
-  const session = (said && said.dataset.from) || (a && a.session) || (m && (m.sid || m.session)) || "";
+  const session = (said && said.dataset.from) || (a && a.session) || (m && (m.sid || m.session)) || (run && run.sessionId) || "";
   const s = session && ui.sessions.find((x) => x.sessionId === session);
   const task = (said && said.dataset.of) || (a && a.id.replace(/\.\d+$/, "")) || (m && m.task) || (s && s.task)
     || (el.closest("#drawer") && ui.drawer !== "@sessions" ? ui.drawer : "") || (row && row.dataset.task) || "";
-  return { session, task: taskById(task) ? task : "", cwd: (m && m.cwd) || (s && s.cwd) || "" };
+  return { session, task: taskById(task) ? task : "", cwd: (m && m.cwd) || (s && s.cwd) || (job && job.cwd) || "" };
 }
 // The file a reply means. It often gives just a name, or a path from a folder the session has left,
 // so hq looks through what the session did (hq find-file). "" once it has said it isn't there.

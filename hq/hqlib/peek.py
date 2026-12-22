@@ -1091,6 +1091,38 @@ def cmd_peek(args):
         print(f"[{m['role']}] {m['text']}\n")
 
 
+PATH_ENDS = set(" \t\r\n\"'`<>|;&()=,:[]{}")
+CD_RE = re.compile(r"""(?:^|[\n;&|(])[ \t]*cd[ \t]+("[^"\n]*"|'[^'\n]*'|[^\s"';&|)]+)""")
+
+
+def path_tokens(text, name):
+    """(start, path) of each path in `text` that ends in the file name `name`. Found from the name
+    back to where the path begins, so a long run without a break (base64) costs nothing."""
+    at = text.find(name)
+    while at >= 0:
+        end = at + len(name)
+        if not re.match(r"[\w.-]", text[end:end + 1]):
+            start, floor = at, max(0, at - 1024)
+            q = text[end:end + 1]
+            if q in ("'", '"'):   # quoted: from the opening quote, spaces and all
+                i = text.rfind(q, floor, at)
+                if i >= 0 and "\n" not in text[i:at]:
+                    start = i + 1
+            if start == at:
+                while start > floor and text[start - 1] not in PATH_ENDS:
+                    start -= 1
+                if os.name == "nt" and re.match(r"[\\/]", text[start:start + 1]) and re.search(r"(?:^|[^A-Za-z])[A-Za-z]:$", text[max(0, start - 3):start]):
+                    start -= 2   # C:\…
+            if start == at or text[at - 1] in "/\\":
+                yield start, text[start:end]
+        at = text.find(name, end)
+
+
+def on_disk(p):
+    """Whether it exists — never asking another host: `\\\\server\\share` would send it your credentials."""
+    return not (os.name == "nt" and re.match(r"[\\/]{2}", p)) and os.path.exists(p)
+
+
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 
@@ -1099,8 +1131,7 @@ def named_paths(path, name):
     oldest first (written by its file tools; named in its other tool calls; in what they printed),
     and every folder it worked in, oldest first."""
     wrote, used, printed, cwds = [], [], [], []
-    token = re.compile(r"""[^\s"'`<>|;&()=,:\[\]{}]*""" + re.escape(name) + r"(?![\w.-])")
-    cwd_re = re.compile(r'"cwd":("(?:[^"\\]|\\.)*")')
+    cwd_re = re.compile(r'"cwd": ?("(?:[^"\\]|\\.)*")')
 
     def add(xs, p, base):
         p = os.path.expanduser(p)
@@ -1138,29 +1169,36 @@ def named_paths(path, name):
                             add(wrote if c.get("name") in WRITE_TOOLS else used, p, cwd)
                     cmd = inp.get("command")
                     if isinstance(cmd, str):
-                        for t in token.finditer(cmd):
-                            # A relative path is read from the last `cd` before it.
-                            cds = re.findall(r"(?:^|[\n;&|(]\s*)cd\s+[\"']?([^\s\"';&|)]+)", cmd[:t.start()])
-                            base = os.path.expanduser(cds[-1]) if cds else ""
-                            if "$" not in base:
-                                add(used, t.group(0), os.path.join(cwd, base))
+                        # A relative path is read from where the `cd`s before it led.
+                        cds, base = [], cwd
+                        for m in CD_RE.finditer(cmd):
+                            d = os.path.expanduser(m.group(1).strip("\"'"))
+                            base = "" if "$" in d or (not base and not os.path.isabs(d)) else os.path.join(base, d)
+                            cds.append((m.end(), base))
+                        k, base = 0, cwd
+                        for start, p in path_tokens(cmd, name):
+                            while k < len(cds) and cds[k][0] <= start:
+                                base, k = cds[k][1], k + 1
+                            add(used, p, base)
                 elif c.get("type") == "tool_result":
-                    for t in token.finditer(result_text(c) or ""):
-                        if os.path.isabs(os.path.expanduser(t.group(0))):
-                            add(printed, t.group(0), cwd)
+                    for _, p in path_tokens(result_text(c.get("content")) or "", name):
+                        if os.path.isabs(os.path.expanduser(p)):
+                            add(printed, p, cwd)
     return wrote, used, printed, cwds
 
 
 def locate_file(raw, sessions=(), folders=()):
     """The file a reply means by `raw`. A reply often gives only a name, or a path from a folder the
-    session has since left (a worktree, a scratch folder), so its own tool calls are asked first.
+    session has since left (a worktree, a scratch folder), so the files it wrote are asked first, then
+    its folders, then whatever else its tool calls named. One written `./x` or `../x` says it goes by
+    the folder: that comes first.
     Returns (path or None, where the session wrote it if it is gone since)."""
     want = os.path.expanduser(re.sub(r":\d+(:\d+)?$", "", raw.strip()))
     if not want:
         return None, None
     if os.path.isabs(want):
         want = os.path.normpath(want)
-        return (want, None) if os.path.exists(want) else (None, want)
+        return (want, None) if on_disk(want) else (None, want)
     parts = [p for p in re.split(r"[\\/]" if os.name == "nt" else "/", os.path.normpath(want)) if p not in ("..", ".")]
     if not parts:
         return None, None
@@ -1168,30 +1206,32 @@ def locate_file(raw, sessions=(), folders=()):
     def fits(p):
         return p.split(os.sep)[-len(parts):] == parts
 
-    gone, places = None, []
+    dotted, places = bool(re.match(r"\.\.?[\\/]", want)), []
     for path in sessions:
         try:
             wrote, used, printed, cwds = named_paths(path, parts[-1])
         except OSError:
             continue
-        own = [p for p in reversed(wrote) if fits(p)] + [p for p in reversed(used) if fits(p)]
-        tries = own + [os.path.normpath(os.path.join(d, want)) for d in reversed(cwds)] + [p for p in reversed(printed) if fits(p)]
+        mine = [p for p in reversed(wrote) if fits(p)]
+        here = [os.path.normpath(os.path.join(d, want)) for d in reversed(cwds)]
+        tries = (here + mine if dotted else mine + here) + [p for xs in (used, printed) for p in reversed(xs) if fits(p)]
         for p in tries:
-            if os.path.exists(p):
+            if on_disk(p):
                 return p, None
-        gone = gone or next((p for p in reversed(wrote) if fits(p)), None)
+        if mine:   # it wrote it, and it is gone: not some other file of that name
+            return None, mine[0]
         places += list(reversed(cwds))
     for d in list(folders) + places:
         d = os.path.expanduser(d)
         while os.path.isabs(d):   # the folder itself, then up to the top of its repository
             p = os.path.normpath(os.path.join(d, want))
-            if os.path.exists(p):
+            if on_disk(p):
                 return p, None
             up = os.path.dirname(d)
             if os.path.exists(os.path.join(d, ".git")) or up == d or d == os.path.expanduser("~"):
                 break
             d = up
-    return None, gone
+    return None, None
 
 
 def cmd_find_file(args):
