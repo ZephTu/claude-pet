@@ -145,6 +145,10 @@ def main():
     p.add_argument("--commands", action="store_true",
                    help="the skills this session can run as slash commands, as Claude Code listed them")
     p.set_defaults(fn="peek.cmd_peek")
+    p = sub.add_parser("find-file", help="the file on disk a path in a session's reply means")
+    p.add_argument("path"); p.add_argument("--session", default=""); p.add_argument("--task", default="")
+    p.add_argument("--cwd", default=""); p.add_argument("--json", action="store_true")
+    p.set_defaults(fn="peek.cmd_find_file")
     p = sub.add_parser("jumps", help="how often you jumped to a terminal, by session state and where you clicked")
     p.add_argument("--days", type=int, default=7); p.add_argument("--json", action="store_true")
     p.set_defaults(fn="peek.cmd_jumps")

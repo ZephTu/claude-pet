@@ -36,7 +36,7 @@ public actor SharedReads {
     /// later and not listed here — is taken to change something.
     public static let readOnly: Set<String> = [
         "board", "sessions", "status", "agents", "pet", "peek", "seen", "card-seen", "commands", "peek-tool",
-        "history", "prompt", "read-doc", "remote", "phrase-suggest", "jobs", "job-detail",
+        "history", "prompt", "read-doc", "find-file", "remote", "phrase-suggest", "jobs", "job-detail",
         "job-preview", "secretary", "intake-job",
     ]
     public static func changes(_ op: String) -> Bool { !readOnly.contains(op) }

@@ -1900,7 +1900,7 @@ function askReply(t, asks) {
   const earlier = withCtx.filter((x) => x.context !== a.context).length;
   const key = replyKey(a.context);
   const open = !replyFold.includes(key);
-  return `<div class="ask-reply ${open ? "open" : ""}">
+  return `<div class="ask-reply ${open ? "open" : ""}" data-from="${esc(a.session || "")}" data-of="${esc(t.id)}">
     <button class="ask-reply-h" data-action="ask-reply" data-id="${esc(key)}" title="${open ? T("Fold", "收起") : T("Show what Claude said when it asked", "看 Claude 提问时说了什么")}">
       <span class="tw">${open ? "▾" : "▸"}</span>${T("Claude's last reply", "Claude 的最后一段回复")}<span class="meta">${ago(a.ts)}${earlier
         ? T(` · ${earlier} of these came with an earlier reply — click its question`, ` · 其中 ${earlier} 条来自更早的回复，点问题文字看`) : ""}</span></button>
@@ -5256,7 +5256,7 @@ function drawContext() {
 
 // ------------------------------------------------------------------ markdown
 // Small and safe: everything is escaped first; only these constructs become markup.
-const FILE_EXT = "md|markdown|html?|txt|log|jsonl|json|ya?ml|toml|csv|tsv|xml|pdf|png|jpe?g|gif|svg|webp|" +
+const FILE_EXT = "md|markdown|html?|txt|log|jsonl|json|ya?ml|toml|csv|tsv|xml|pdf|docx?|xlsx?|pptx?|rtf|png|jpe?g|gif|svg|webp|heic|mp4|mov|" +
   "py|sh|swift|js|mjs|ts|tsx|jsx|css|go|java|kt|c|h|cc|cpp|hpp|rs|rb|sql|ipynb|conf|ini|env|patch|diff";
 // A file with a known extension (optionally :line[:col]), or an absolute / ~ path of 2+ parts.
 const PATH_BODY =
@@ -5269,7 +5269,17 @@ const PATH_WHOLE = new RegExp("^(?:" + PATH_BODY + ")$");
 // printable ASCII except quotes and angle brackets
 const URL_CHARS = /\bhttps?:\/\/[\x21\x23-\x26\x28-\x3b\x3d\x3f-\x7e]+/g;
 const URL_RE = URL_CHARS;
-const looksLikePath = (s) => PATH_WHOLE.test(s.trim());
+// In backticks the whole name is given: letters of any script, and spaces in a full path.
+const PATH_TICK = new RegExp("^(?:(?:~|\\.{1,2})?\\/)?(?:[^\\s\\/\"'<>|$*?{}();&:]+\\/)*[^\\s\\/\"'<>|$*?{}();&:]+\\.(?:" + FILE_EXT + ")(?::\\d+(?::\\d+)?)?$"
+  + "|^~?\\/[^\"'<>|$*?{};&]+\\.(?:" + FILE_EXT + ")$", "i");
+const looksLikePath = (s) => PATH_WHOLE.test(s.trim()) || PATH_TICK.test(s.trim());
+// The target of [text](target), when it is a file here: a path, or a file:// address.
+function localTarget(raw) {
+  let p = raw.trim().replace(/^<(.*)>$/, "$1").replace(/^file:\/\/(?:localhost)?(?=\/)/i, "").replace(/#.*$/, "");
+  try { p = decodeURIComponent(p); } catch (e) { /* as written */ }
+  if (!p || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(p)) return "";   // another scheme
+  return /^(~|\.{1,2})?\//.test(p) || looksLikePath(p) ? p : "";
+}
 
 function inline(text) {
   const keep = [];
@@ -5281,6 +5291,12 @@ function inline(text) {
     : `<code>${esc(c)}</code>`));
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, t, u) =>
     hold(`<a href="${webHref(u)}" data-action="link" data-url="${esc(u)}">${esc(t)}</a>`));
+  s = s.replace(/\[([^\]\n]+)\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)/g, (all, t, u) => {
+    const p = localTarget(u);
+    // (What was held already, like `code` in its text, is put back below: not as a link of its own.)
+    if (p) t.replace(/\u0000(\d+)\u0000/g, (_, i) => { keep[i] = keep[i].replace(/<\/?a\b[^>]*>/g, ""); });
+    return p ? hold(`<a href="#" class="path" data-action="link" data-path="${esc(p)}" title="${esc(p)}">`) + t + hold("</a>") : all;
+  });
   s = s.replace(URL_RE, (u) => {
     // quotes, brackets and sentence punctuation right after a link belong to the sentence
     const trail = (u.match(/[.,;:!?'"<>)\]]+$/) || [""])[0];
@@ -5295,6 +5311,30 @@ function inline(text) {
   });
   s = esc(s).replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[Number(i)]);
+}
+
+// Where a link was written: the session that said it, its task, the folder it works in.
+function linkFrom(el) {
+  const m = el.closest("#modal") ? ui.modal : el.closest("#tw-conv") ? ui.conv : null;
+  const said = el.closest("[data-from]"), card = el.closest(".card.ask[data-ask]"), a = card && askById(card.dataset.ask);
+  const row = el.closest("[data-task]");
+  const session = (said && said.dataset.from) || (a && a.session) || (m && (m.sid || m.session)) || "";
+  const s = session && ui.sessions.find((x) => x.sessionId === session);
+  const task = (said && said.dataset.of) || (a && a.id.replace(/\.\d+$/, "")) || (m && m.task) || (s && s.task)
+    || (el.closest("#drawer") && ui.drawer !== "@sessions" ? ui.drawer : "") || (row && row.dataset.task) || "";
+  return { session, task: taskById(task) ? task : "", cwd: (m && m.cwd) || (s && s.cwd) || "" };
+}
+// The file a reply means. It often gives just a name, or a path from a folder the session has left,
+// so hq looks through what the session did (hq find-file). "" once it has said it isn't there.
+async function locateFile(raw, at) {
+  if (/^(~?\/|[a-z]:[\\/])/i.test(raw)) return raw;   // a full path says where
+  let r = null;
+  try { r = await apiJSON("find-file", { path: raw, session: at.session, task: at.task, cwd: at.cwd }); }
+  catch (e) { return raw; }   // an hq without find-file: as before, from the session's folder
+  if (r && r.path) return r.path;
+  toast(r && r.gone ? T(`${raw} is no longer there — it was ${tildePath(r.gone)}`, `${raw} 已经不在了——它原来在 ${tildePath(r.gone)}`)
+    : T(`Can't find ${raw} — not among the files this session worked on, nor in its folders`, `找不到 ${raw}——这个 session 处理过的文件和它的目录里都没有`), true);
+  return "";
 }
 
 // Code stays code, but a URL inside it can still be clicked. Matched on the raw text, then
@@ -6527,10 +6567,12 @@ document.addEventListener("click", async (ev) => {
       if (d.url) return act2("openURL", { url: d.url });
       // A path in a document is relative to the document's folder; elsewhere, to the session's.
       const inReader = Boolean(el.closest("#reader")) && rdCur();
-      const cwd = inReader ? rdDir(rdCur().path) : ((el.closest("#drawer") ? ui.conv : ui.modal) || {}).cwd || "";
+      const at = inReader ? { cwd: rdDir(rdCur().path) } : linkFrom(el);
+      const path = d.path && !inReader ? await locateFile(d.path, at) : d.path;
+      const cwd = at.cwd;
       // From a document: in place of it, unless ⌘ asks for a new tab.
-      if (d.path && rdIsDoc(d.path)) return openDoc(d.path, cwd, { inPlace: Boolean(inReader) && !ev.metaKey });
-      if (d.path) return act2("openPath", { path: d.path, cwd });
+      if (path && rdIsDoc(path)) return openDoc(path, cwd, { inPlace: Boolean(inReader) && !ev.metaKey });
+      if (path) return act2("openPath", { path, cwd });
       return;
     case "diff-unfold": {
       // In place, like hqfold: the diff can be in any window (Peek, a plan, a job run, a document).

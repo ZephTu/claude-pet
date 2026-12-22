@@ -357,6 +357,11 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "commands":
             // The skills this session can run as slash commands, for the message box's completion.
             return await hq(["peek", str("session"), "--commands", "--json"])
+        case "find-file":
+            // Which file a path in a reply means: often only a name, in a folder the session has left.
+            // (`=`, and `--` before the path: a value starting with "-" is no option.)
+            return await hq(["find-file", "--json", "--session=" + str("session"), "--task=" + str("task"),
+                             "--cwd=" + str("cwd"), "--", str("path")], timeout: Self.readTimeout)
         case "peek-tool":
             // One tool call's full input and output, for a Peek row that was opened.
             return await hq(["peek", str("session"), "--tool", str("id"), "--json"])

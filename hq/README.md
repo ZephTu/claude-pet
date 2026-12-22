@@ -74,6 +74,10 @@ Code's queue — sent while it was busy, not taken in yet — from the transcrip
 holds it, or once a turn has ended and another prompt began; `[{text, ts}]`, oldest first, task
 notifications left out); `hq peek <sid> --tool <tool_use id>`
 prints one call's full input and output (an Edit's diff), `--json` for the fields.
+`hq find-file <path> [--session SID] [--task T-012] [--cwd DIR] [--json]` says which file on disk a
+path in a reply means (`{path, gone}`): the session's own tool calls first (the file it wrote last
+by that name), then the folders it worked in, then the task's workdirs, up to the top of their
+repository; `gone` is where it was when it is no longer there;
 `hq peek <sid> --commands [--json]` lists the skills the session can run as slash commands —
 the newest `skill_listing` Claude Code wrote into the transcript plus skills added after it,
 then the skills and commands marked `disable-model-invocation: true` (left out of that listing,

@@ -1091,6 +1091,130 @@ def cmd_peek(args):
         print(f"[{m['role']}] {m['text']}\n")
 
 
+WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+
+
+def named_paths(path, name):
+    """Where a session's transcript puts a file called `name`: three lists of absolute paths, each
+    oldest first (written by its file tools; named in its other tool calls; in what they printed),
+    and every folder it worked in, oldest first."""
+    wrote, used, printed, cwds = [], [], [], []
+    token = re.compile(r"""[^\s"'`<>|;&()=,:\[\]{}]*""" + re.escape(name) + r"(?![\w.-])")
+    cwd_re = re.compile(r'"cwd":("(?:[^"\\]|\\.)*")')
+
+    def add(xs, p, base):
+        p = os.path.expanduser(p)
+        if "$" in p or not (os.path.isabs(p) or base):
+            return
+        p = os.path.normpath(os.path.join(base, p))
+        if p in xs:
+            xs.remove(p)
+        xs.append(p)
+
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = cwd_re.search(line)
+            cwd = json.loads(m.group(1)) if m else (cwds[-1] if cwds else "")
+            if cwd and (not cwds or cwds[-1] != cwd):
+                if cwd in cwds:
+                    cwds.remove(cwd)
+                cwds.append(cwd)
+            if name not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            msg = o.get("message") if isinstance(o, dict) else None
+            content = msg.get("content") if isinstance(msg, dict) else None
+            for c in content if isinstance(content, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                if c.get("type") == "tool_use":
+                    inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+                    for k in ("file_path", "notebook_path", "path"):
+                        p = inp.get(k)
+                        if isinstance(p, str) and os.path.basename(p) == name:
+                            add(wrote if c.get("name") in WRITE_TOOLS else used, p, cwd)
+                    cmd = inp.get("command")
+                    if isinstance(cmd, str):
+                        for t in token.finditer(cmd):
+                            # A relative path is read from the last `cd` before it.
+                            cds = re.findall(r"(?:^|[\n;&|(]\s*)cd\s+[\"']?([^\s\"';&|)]+)", cmd[:t.start()])
+                            base = os.path.expanduser(cds[-1]) if cds else ""
+                            if "$" not in base:
+                                add(used, t.group(0), os.path.join(cwd, base))
+                elif c.get("type") == "tool_result":
+                    for t in token.finditer(result_text(c) or ""):
+                        if os.path.isabs(os.path.expanduser(t.group(0))):
+                            add(printed, t.group(0), cwd)
+    return wrote, used, printed, cwds
+
+
+def locate_file(raw, sessions=(), folders=()):
+    """The file a reply means by `raw`. A reply often gives only a name, or a path from a folder the
+    session has since left (a worktree, a scratch folder), so its own tool calls are asked first.
+    Returns (path or None, where the session wrote it if it is gone since)."""
+    want = os.path.expanduser(re.sub(r":\d+(:\d+)?$", "", raw.strip()))
+    if not want:
+        return None, None
+    if os.path.isabs(want):
+        want = os.path.normpath(want)
+        return (want, None) if os.path.exists(want) else (None, want)
+    parts = [p for p in re.split(r"[\\/]" if os.name == "nt" else "/", os.path.normpath(want)) if p not in ("..", ".")]
+    if not parts:
+        return None, None
+
+    def fits(p):
+        return p.split(os.sep)[-len(parts):] == parts
+
+    gone, places = None, []
+    for path in sessions:
+        try:
+            wrote, used, printed, cwds = named_paths(path, parts[-1])
+        except OSError:
+            continue
+        own = [p for p in reversed(wrote) if fits(p)] + [p for p in reversed(used) if fits(p)]
+        tries = own + [os.path.normpath(os.path.join(d, want)) for d in reversed(cwds)] + [p for p in reversed(printed) if fits(p)]
+        for p in tries:
+            if os.path.exists(p):
+                return p, None
+        gone = gone or next((p for p in reversed(wrote) if fits(p)), None)
+        places += list(reversed(cwds))
+    for d in list(folders) + places:
+        d = os.path.expanduser(d)
+        while os.path.isabs(d):   # the folder itself, then up to the top of its repository
+            p = os.path.normpath(os.path.join(d, want))
+            if os.path.exists(p):
+                return p, None
+            up = os.path.dirname(d)
+            if os.path.exists(os.path.join(d, ".git")) or up == d or d == os.path.expanduser("~"):
+                break
+            d = up
+    return None, gone
+
+
+def cmd_find_file(args):
+    """Which file on disk a path in a session's reply (or on a task's card) means."""
+    ids, folders = [args.session] if args.session else [], [args.cwd] if args.cwd else []
+    if args.task:
+        meta = parse_card(find_card(args.task))
+        ids += [str(s) for s in reversed(list(meta.get("sessions") or []))][:5]
+        folders += list(meta.get("workdirs") or [])
+    paths = []
+    for i in ids:
+        p = find_transcript(i)[0]
+        if p and p not in paths:
+            paths.append(p)
+    found, gone = locate_file(args.path, paths, folders)
+    if args.json:
+        print(json.dumps({"path": found, "gone": gone}, ensure_ascii=False))
+    elif found:
+        print(found)
+    else:
+        die(f"not found: {args.path}" + (f" (it was {gone})" if gone else ""))
+
+
 def cmd_history(args):
     """The sessions that have worked on a task (newest first), with what's needed to resume one:
     full id, the directory it ran in, its name, when it was last active, its last words, and the
