@@ -343,7 +343,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // An open conversation shows the newest reply: that is reading it.
             let r = await hq(["peek", str("session"), "-n", "30", "--json", "--meta"], timeout: Self.readTimeout)
             if r.1 == nil {
-                Self.onSeen?(str("session"))
+                // (Unless it says nobody is looking: a task's window left open behind something else.)
+                if body["seen"] as? Bool != false { Self.onSeen?(str("session")) }
                 // Opening it, not the refreshes every few seconds while it stays open.
                 if body["opened"] as? Bool == true { Self.onPeek?(str("session")) }
             }

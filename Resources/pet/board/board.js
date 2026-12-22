@@ -1918,9 +1918,11 @@ function markDrawerSeen() {
   ui.drawerSeen = ui.drawer;
   markCardSeen(t, opened);
   const sid = t && ui.conv ? ui.conv.sid : "";
-  const turned = sid !== ui.convSeen;   // a tab just picked is read, as an opened window is
+  const turned = sid !== ui.convSeen && (opened || Boolean(ui.conv && ui.conv.picked));   // a tab just picked is read, as an opened window is
   ui.convSeen = sid;
-  if (!sid || !ui.unread || !ui.unread[sid] || !(turned || boardInFront())) return;
+  if (!sid || !(turned || convInView())) return;
+  markPeekSeen(sid);   // the asks it raised on other tasks
+  if (!ui.unread || !ui.unread[sid]) return;
   delete ui.unread[sid];
   api("seen", { sessions: [sid] }).catch(() => {});
 }
@@ -1928,6 +1930,8 @@ function markDrawerSeen() {
 // the secretary in #modal, Settings, or on a phone the full-screen reader).
 const boardInFront = () => document.visibilityState === "visible" && document.hasFocus()
   && !ui.modal && !ui.settings && !(document.body.classList.contains("reading") && matchMedia("(max-width: 640px)").matches);
+// The task window's conversation too: a narrow window may be showing its other half.
+const convInView = () => boardInFront() && Boolean($("#tw-conv") && $("#tw-conv").getClientRects().length);
 
 // ---- What changed on a card since you last opened it. Each card's look when its drawer was
 // last open — its status, next step, open asks, todos, newest log entry and links — is kept by
@@ -3121,6 +3125,9 @@ function renderDrawer() {
   const tabs = el.querySelector(".tw-tabs"), tl0 = tabs.querySelector(".tw-tl"), left = tl0 ? tl0.scrollLeft : 0;
   tabs.innerHTML = taskTabs(t);
   if (left) tabs.querySelector(".tw-tl").scrollLeft = left;
+  // Its menu opens under the button, pulled back in where the window (which clips it) ends.
+  const menu = tabs.querySelector(".launch .menu");
+  if (menu) menu.style.left = Math.min(0, tabs.getBoundingClientRect().right - 10 - menu.getBoundingClientRect().right) + "px";
   const rail = el.querySelector(".dr-body"), top = rail.scrollTop;
   rail.innerHTML = renderTaskBody(t);
   rail.scrollTop = top;
@@ -3152,7 +3159,11 @@ function openDrawer(id) {
 // The task's window, turned to one of its sessions.
 function openTaskAt(id, sid, opt = {}) {
   if (ui.modal) closePeek();
-  if (ui.conv && ui.conv.task === id && ui.conv.sid === sid) ui.conv.picked = true;
+  if (ui.conv && ui.conv.task === id && ui.conv.sid === sid) {
+    ui.conv.picked = true;
+    // Resumed from here: it is coming up, no longer ended.
+    if (opt.starting && !ui.conv.live) { ui.conv.starting = true; ui.conv.startedAt = Date.now(); ui.convDrawn = null; }
+  }
   else setConv(id, sid, { ...opt, picked: true });
   if (ui.drawer !== id) return openDrawer(id);
   ui.twView = "conv";
@@ -3247,12 +3258,17 @@ function taskFoot(t) {
 function drawTaskFoot() {
   const box = $("#tw-foot"), t = drawerTask();
   if (!box || !t || ui.composing) return;   // (composing: the redraw after it draws this too)
+  // Nothing in it changed but what you typed: leave the boxes, and their undo, alone.
+  const html = taskFoot(t), bare = html.replace(/(<textarea\b[^>]*>)[^]*?(<\/textarea>)/g, "$1$2");
+  const same = [...box.querySelectorAll("textarea")].every((x) => x.value === draft(x.dataset.key));
+  if (box.drawnFoot === bare && same) return footSync();
+  box.drawnFoot = bare;
   const body = $("#tw-conv .peek-body");
   const pinned = body && body.scrollHeight - body.scrollTop - body.clientHeight < 12;
   const el = document.activeElement;
   const typing = el && box.contains(el) && el.tagName === "TEXTAREA" ? [el.selectionStart, el.selectionEnd, el.dataset.key] : null;
   const dock = box.querySelector(".tw-asks"), top = dock ? dock.scrollTop : 0, ts = textScrolls(box);
-  box.innerHTML = taskFoot(t);
+  box.innerHTML = html;
   fitAllGrow(box);
   if (typing) {
     const ta = [...box.querySelectorAll("textarea")].find((x) => x.dataset.key === typing[2]);
@@ -3279,19 +3295,27 @@ function footSync() {
 }
 // Send: the answers given, with what is in the box after them in the same message; with none
 // given, what is in the box as a message of its own.
-function taskSend(id) {
+async function taskSend(id) {
   const t = taskById(id), m = ui.conv;
   if (!t || footOff(t)) return;
+  // A note on a choice with nothing picked answers nothing yet: say so, rather than leave it behind.
+  const half = ui.askFold.has(id) ? null : dockAsks(t).find((a) => askOpts(a) && !askGiven(a) && (draft("note:" + a.id).trim() || (ui.atts["ask:" + a.id] || []).length));
+  if (half) {
+    toast(T(`${half.id}: pick an option to go with your note (or None of these)`, `${half.id}：先选一个选项（或「都不是」），补充的话才能一起发`), true);
+    const ta = document.querySelector(`#tw-foot [data-key="note:${CSS.escape(half.id)}"]`);
+    if (ta) ta.focus();
+    return;
+  }
   const given = footGiven(t);
   if (!given.length) return send(m.sid);
-  const target = groupTarget(given);
-  let note = null;
-  if (target && m && target.sessionId === m.sid) {
-    const k = "msg:" + m.sid;
-    note = { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] };
-    if (note.text || note.atts.length) { delete ui.drafts[k]; delete ui.atts[m.sid]; } else note = null;
-  }
-  return resolveAll(t.id, given.map((a) => a.id), true, { note, push: true });
+  const k = m && "msg:" + m.sid;
+  const note = m && m.live ? { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] } : null;
+  const target = given.map(pushTarget).find((x) => x && m && x.sessionId === m.sid);
+  const said = Boolean(note && (note.text || note.atts.length));
+  if (said && target) { delete ui.drafts[k]; delete ui.atts[m.sid]; }
+  await resolveAll(t.id, given.map((a) => a.id), true, { note: said && target ? note : null, noteTo: target, push: true });
+  // None of the answers went to the session on show (they were an ended one's): the box is a message of its own.
+  if (said && !target && canSendNow(ui.sessions.find((x) => x.sessionId === m.sid))) send(m.sid);
 }
 
 // ------------------------------------------------------------------ Focus
@@ -4246,6 +4270,9 @@ function closePeek() {
 }
 async function refreshPeek(first, m = convTop()) {
   if (!m) return;
+  // Reading it marks its session read on the pet — but a task's window left open behind Settings or
+  // another app polls on without anyone looking (see markDrawerSeen).
+  const looked = m !== ui.conv || convInView() || Boolean(first && (m.picked || ui.drawer !== ui.drawerSeen));
   let msgs, act = { items: null, turn: null, todos: null, queued: null };
   let secChanged = false;
   if (m.secretary) {
@@ -4262,7 +4289,7 @@ async function refreshPeek(first, m = convTop()) {
     m.secSig = secSig;
   }
   try {
-    msgs = m.secretary && !m.sid ? [] : await apiJSON("peek", { session: m.sid, opened: Boolean(first) });
+    msgs = m.secretary && !m.sid ? [] : await apiJSON("peek", { session: m.sid, opened: Boolean(first) && looked, seen: looked });
   } catch (e) { return toast(String(e.message || e), true); }
   if (!convOpen(m)) return;
   // A session that has come up (or ended) since the window opened: send box on or off.
@@ -4292,8 +4319,8 @@ async function refreshPeek(first, m = convTop()) {
   const sig = bodySig + "\u0001" + JSON.stringify(m.secretary ? [act.turn && act.turn.done] : [act.turn, act.todos, act.queued, s ? s.waitingOn || "" : null, s ? s.phase || "" : null]);
   if (sig === m.sig && !changed) return;
   // Never rebuild under a selection the user is making or about to copy.
-  const sel = window.getSelection();
-  if (!first && sel && !sel.isCollapsed && convBox(m) && convBox(m).contains(sel.anchorNode)) return;
+  // (Nor, in a task's window, under a button being pressed: its questions are redrawn too.)
+  if (!first && (peekSelecting() || (m === ui.conv && ui.pointerDown && Date.now() - (ui.pressAt || 0) < PRESS_HOLD_MS))) return;
   const next = { msgs, sig, bodySig, act };
   if (!first && !changed && bodySig === m.bodySig) {   // only the lines above the list
     applyPeek(m, next);
@@ -4328,7 +4355,7 @@ const PEEK_SCROLL_QUIET_MS = 1000;
 const peekScrolling = () => Date.now() - (ui.peekScrollAt || 0) < PEEK_SCROLL_QUIET_MS
   || ui.peekScrollbar;   // its scrollbar is being dragged
 // Not while you select text in it either: the rebuild would drop the selection before you copy.
-const peekSelecting = () => { const sel = window.getSelection(); return sel && !sel.isCollapsed && ["#modal", "#tw-conv"].some((q) => $(q) && $(q).contains(sel.anchorNode)); };
+const peekSelecting = () => { const sel = window.getSelection(); return sel && !sel.isCollapsed && ["#modal", "#tw-conv", "#tw-foot"].some((q) => $(q) && $(q).contains(sel.anchorNode)); };
 function holdPeek(m) {
   if (m.held) return;
   m.held = setTimeout(function again() {
@@ -5153,7 +5180,10 @@ document.addEventListener("mousedown", (ev) => {
   if (ui.finishAsk && ev.target === $("#confirm")) return answerFinishAsk(null);
   if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
   if (ui.modal && ev.target === $("#modal")) closePeek();
-  if (ui.drawer && ev.target === $("#drawer")) { ui.drawer = null; render(); }   // around a task's window
+  if (ui.drawer && ev.target === $("#drawer")) {   // around a task's window
+    if (document.activeElement && document.activeElement.tagName === "SELECT") document.activeElement.blur();   // (render() waits for a dropdown)
+    ui.drawer = null; render();
+  }
   if (ui.settings && ev.target === $("#settings")) closeSettings();
 });
 
@@ -5903,7 +5933,7 @@ async function resolveAll(taskId, ids, keepExtra, opt = {}) {
   if (!asks.length) return;
   // The note under the asks (extraBox) goes to the one session they all came from, ticked or not.
   if (asks.some((a) => askVerdict(a.id) === "missing")) return;
-  const shared = groupTarget(asks);
+  const shared = opt.noteTo || groupTarget(asks);
   const extraK = shared && !keepExtra ? extraKey(t) : "", extra = opt.note || (extraK ? takeExtra(extraK) : null);
   const answers = asks.map((a) => ({ a, res: askPick(a.id) || "do", note: answerNote(a.id), pickWas: ui.picks[a.id],
     draft: ui.drafts["note:" + a.id], imgs: ui.atts["ask:" + a.id],
@@ -6142,12 +6172,15 @@ document.addEventListener("click", async (ev) => {
     }
     case "ask-reply": toggleReplyFold(d.id); return render();
     case "tw-tab": return openTaskAt(ui.drawer, d.session);
-    case "tw-view": ui.twView = d.v; render(); if (ui.conv) drawPeek(true, ui.conv); return;
+    case "tw-view": ui.twView = d.v; if (d.v === "conv") ui.convSeen = null; render(); if (ui.conv) drawPeek(true, ui.conv); return;
     case "tw-send": return taskSend(d.task);
     case "ask-fold": ui.askFold.has(d.task) ? ui.askFold.delete(d.task) : ui.askFold.add(d.task); return render();
     case "ask-rec": {
       const t = taskById(d.task);
-      for (const a of t ? dockAsks(t) : []) if (!askGiven(a) && recIdx(a).length) ui.drafts["opt:" + a.id] = recIdx(a).join(",");
+      for (const a of t ? dockAsks(t) : []) if (!askGiven(a) && recIdx(a).length) {
+        delete ui.drafts["optown:" + a.id];
+        ui.drafts["opt:" + a.id] = recIdx(a).join(",");
+      }
       saveDrafts();
       return render();
     }
@@ -7180,7 +7213,7 @@ function phraseKeepPlace(box, change) {
   let sc = box.parentElement;
   while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
   sc = sc || document.scrollingElement;
-  const log = box.closest(".panel")?.querySelector(".peek-body");
+  const log = box.closest(".panel, .tw-left")?.querySelector(".peek-body");
   const pinned = log && !log.contains(box) && log.scrollHeight - log.scrollTop - log.clientHeight < 12;
   const top = box.getBoundingClientRect().top;
   change();
@@ -7276,7 +7309,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.modal && ui.modal.pop) { ev.preventDefault(); ui.modal.pop = null; return drawPeek(false); }
   if (ev.key === "Escape" && ui.modal) { ev.preventDefault(); return closePeek(); }
   if (ev.key === "Escape" && ui.settings) { ev.preventDefault(); return closeSettings(); }
-  if (ev.key === "Escape" && ui.drawer && !ev.isComposing && (el.closest("#tw-foot, #tw-conv") || !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) { ev.preventDefault(); ui.drawer = null; return render(); }
+  if (ev.key === "Escape" && ui.drawer && !ev.isComposing && !ui.composing && ev.keyCode !== 229 && (el.closest("#tw-foot, #tw-conv") || !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) { ev.preventDefault(); ui.drawer = null; return render(); }
   if (ev.key === "Escape" && el.tagName === "TEXTAREA" && el.dataset.session && !(ui.drafts[el.dataset.key] || "").trim()) {
     ui.msgOpen.delete(el.dataset.session); kcReplyClose(el.dataset.session); el.blur(); return render();
   }
