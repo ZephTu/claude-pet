@@ -2985,17 +2985,18 @@ echo '{"hook_event_name":"SessionStart","session_id":"'$WS'","cwd":"'"$T"'"}' | 
 "$HQ" bind "$W1" --session "$WS" >/dev/null
 mkdir -p "$HOME/.claude/pet/sessions"
 echo '{"sessionId":"'$WS'","pid":'$ME',"state":"idle","lastPromptAt":"2026-01-01T00:00:00Z"}' > "$HOME/.claude/pet/sessions/$WS.json"
+# (Keys without their leading "/": Git Bash would rewrite "/job/…" into a Windows path.)
 acst() { python3 - "$AC/states.json" "$@" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 for a in sys.argv[2:]:
-    k, v = a.split("=", 1); d[k] = json.loads(v) if v[:1] == "{" else v
+    k, v = a.split("=", 1); d["/" + k] = json.loads(v) if v[:1] == "{" else v
 json.dump(d, open(p, "w"))
 PY
 }
 echo "https://github.com/o/r/pull/9 OPEN" >> "$AC/prs"
 msnow() { python3 -c 'import time,sys; print(int((time.time()-float(sys.argv[1])*3600)*1000))' "$1"; }
-acst "/job/perf/31=RUNNING" "/job/perf/32=SUCCESS" "/job/perf/33={\"result\":\"RUNNING\",\"timestamp\":$(msnow 30),\"estimatedDuration\":36000000}"
+acst "job/perf/31=RUNNING" "job/perf/32=SUCCESS" "job/perf/33={\"result\":\"RUNNING\",\"timestamp\":$(msnow 30),\"estimatedDuration\":36000000}"
 acq watch add "$W1" "$AS/job/perf/31/console ~12h => 通过就收数据；失败就查原因" | grep -q "^watching$" && grep -q "^watch: \[\"$AS/job/perf/31/console ~12h => 通过就收数据" "$WCARD" \
   && ok "hq watch add puts the link on the card" || fail "watch add: $(head -20 "$WCARD")"
 for bad in "$AS/job/perf/" "https://example.com/x" "http://other.example.com/job/perf/3/"; do acq watch add "$W1" "$bad" >/dev/null 2>&1 && fail "watch add took $bad" || true; done
@@ -3018,7 +3019,7 @@ open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'
 ok "watch run: a build past twice its estimate is told; a build finished before HQ watched is not; a todo that waits for nothing isn't watched"
 wsent() { while IFS= read -r i; do [ -z "$i" ] || acq watch sent "$i" --session "$WS" >/dev/null; done < <(cat "$AC/w.json.id"; echo); }
 wsent; wtell 'assert t == [], t'; ok "watch: a result is told once"
-acst "/job/perf/31={\"result\":\"FAILURE\",\"timestamp\":$(msnow 6),\"duration\":22320000}"
+acst "job/perf/31={\"result\":\"FAILURE\",\"timestamp\":$(msnow 6),\"duration\":22320000}"
 sed -i.bak 's#pull/9 OPEN#pull/9 MERGED#' "$AC/prs"
 wtell '
 x = t[0]["text"]
@@ -3036,20 +3037,20 @@ wsent; grep -q "^watch:" "$WCARD" && fail "a told watch stayed on the card" || t
 grep -q "watched perf #31: perf #31 failure — session told" "$WCARD" && ok "a told result takes the link off the card, with a log line" || fail "watch log"
 wtell 'assert t == [], t'
 # A todo that only waited is ticked, even with the autoclose job off.
-"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/34/" >/dev/null; acst "/job/perf/34=RUNNING"; wtell 'assert t == [], t'
-acst "/job/perf/34=SUCCESS"; wtell 'assert "perf #34 跑完了，通过" in t[0]["text"], t'
+"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/34/" >/dev/null; acst "job/perf/34=RUNNING"; wtell 'assert t == [], t'
+acst "job/perf/34=SUCCESS"; wtell 'assert "perf #34 跑完了，通过" in t[0]["text"], t'
 grep -q "\[x\] @claude 盯 $AS/job/perf/34/" "$WCARD" && ok "watch run ticks a todo that only waited for the build, and still tells its result" || fail "watch tick"
 wtell 'assert "perf #34" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
 # Two todos on one build: the one that only waited is ticked, the other is said to be open still.
-"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/36/" >/dev/null; "$HQ" addtodo "$W1" "@claude $AS/job/perf/36/ 跑完后收数据" >/dev/null; acst "/job/perf/36=RUNNING"; wtell 'assert t == [], t'
-acst "/job/perf/36=SUCCESS"
+"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/36/" >/dev/null; "$HQ" addtodo "$W1" "@claude $AS/job/perf/36/ 跑完后收数据" >/dev/null; acst "job/perf/36=RUNNING"; wtell 'assert t == [], t'
+acst "job/perf/36=SUCCESS"
 twice='x = t[0]["text"]; assert "你的待办：盯 '"$AS"'/job/perf/36/（HQ 已经勾掉）" in x and "跑完后收数据" in x and "收数据（HQ" not in x, x'
 wtell "$twice"; wtell "$twice; open(sys.argv[1] + '.id', 'w').write('\n'.join(t[0]['ids']))"
 acq watch pending --lang zh --json | grep -q "perf #36" && ok "watch: every todo on a link is told, each with whether it was ticked; pending says the same without looking" || fail "watch pending"
 wsent
 # hq autoclose got there first.
-"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/37/" >/dev/null; acst "/job/perf/37=RUNNING"; wtell 'assert t == [], t'
-acst "/job/perf/37=SUCCESS"; acq autoclose >/dev/null 2>&1 || true
+"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/37/" >/dev/null; acst "job/perf/37=RUNNING"; wtell 'assert t == [], t'
+acst "job/perf/37=SUCCESS"; acq autoclose >/dev/null 2>&1 || true
 grep -q "\[x\] @claude 盯 $AS/job/perf/37/" "$WCARD" || fail "autoclose didn't tick 37"
 wtell 'assert "perf #37 跑完了，通过" in t[0]["text"] and "HQ 已经勾掉" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
 wtell 'assert t == [], t'; ok "watch: a todo hq autoclose ticked first is told all the same, once"
@@ -3057,23 +3058,23 @@ wtell 'assert t == [], t'; ok "watch: a todo hq autoclose ticked first is told a
 acq watch add "$W1" "$AS/job/perf/404/ ~1h" >/dev/null; wtell 'assert "perf #404 查不到了" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
 grep -q "^watch:" "$WCARD" && fail "a 404 stays watched" || ok "watch: a build that isn't there is said to be missing, not late"
 # From a session's hq-update.
-acst "/job/perf/35=RUNNING"
+acst "job/perf/35=RUNNING"
 upd() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"Stop","session_id":sys.argv[1],"last_assistant_message":sys.argv[2]}))' "$WS" "$1" | acenv HQ_JENKINS_TOKEN=jt "$HQ" hook; }
 upd "$(printf 'ok\n```hq-update\nwatch: %s/job/perf/35/ ~2h => 收数据\n```' "$AS")" > "$AC/out"
 grep -q "perf/35/ ~2h => 收数据" "$WCARD" && grep -q "+1 watch\|+1 盯着" "$AC/out" && ok "hq-update watch: adds the link, and the echo says so" || fail "update watch: $(cat "$AC/out")"
 upd "$(printf 'ok\n```hq-update\nwatch: https://example.com/job/x/\n```')" > "$AC/out"; grep -q "watch" "$AC/out" && ! grep -q "example.com" "$WCARD" && ok "hq-update watch: a link HQ can't ask is refused" || fail "update bad watch: $(cat "$AC/out")"
 wtell 'assert t == [], t'
 upd "$(printf 'ok\n```hq-update\nunwatch: %s/job/perf/35/\n```' "$AS")" >/dev/null; grep -q "^watch:" "$WCARD" && fail "unwatch left the line" || ok "hq-update unwatch: takes it off"
-acq watch drop "$W1" "$AS/job/perf/33/" | grep -q "not watched" && acst "/job/perf/33=FAILURE" && wtell 'assert t == [], t' && ok "hq watch drop mutes a todo's own link" || fail "watch drop"
+acq watch drop "$W1" "$AS/job/perf/33/" | grep -q "not watched" && acst "job/perf/33=FAILURE" && wtell 'assert t == [], t' && ok "hq watch drop mutes a todo's own link" || fail "watch drop"
 
 # A card carried on takes its watches along, and a result told on the old one isn't told again.
 C1="$("$HQ" new "续卡盯着" --no-focus | head -1)"; "$HQ" bind "$C1" --session "$WS" >/dev/null
-acst "/job/perf/40=RUNNING" "/job/perf/41=RUNNING"; acq watch add "$C1" "$AS/job/perf/40/ => 看结果" >/dev/null; "$HQ" addtodo "$C1" "@claude $AS/job/perf/41/ 跑完后写报告" >/dev/null
+acst "job/perf/40=RUNNING" "job/perf/41=RUNNING"; acq watch add "$C1" "$AS/job/perf/40/ => 看结果" >/dev/null; "$HQ" addtodo "$C1" "@claude $AS/job/perf/41/ 跑完后写报告" >/dev/null
 ctell() { acq watch run --json > "$AC/w.json"; python3 -c '
 import json, sys
 t = [x for x in json.load(open(sys.argv[1]))["tell"] if x["task"] == sys.argv[2]]
 exec(sys.argv[3])' "$AC/w.json" "$1" "$2" || fail "watch run for $1: $(cat "$AC/w.json")"; }
-ctell "$C1" 'assert t == [], t'; acst "/job/perf/41=SUCCESS"; ctell "$C1" 'assert "#41" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
+ctell "$C1" 'assert t == [], t'; acst "job/perf/41=SUCCESS"; ctell "$C1" 'assert "#41" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
 C2="$(acq continue "$C1" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("id") or d.get("task") or d.get("to"))')"
 grep -q "perf/40/ => 看结果" "$T"/root/tasks/"$C2"-*/TASK.md && ! grep -q "^watch:" "$T"/root/tasks/"$C1"-*/TASK.md && ctell "$C2" 'assert t == [], t' \
   && ok "hq continue: watched links go along; a result told already isn't told again" || fail "continue watch ($C2)"
