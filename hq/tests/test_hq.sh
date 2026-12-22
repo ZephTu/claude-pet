@@ -3356,6 +3356,106 @@ rm -f "$IK/claude-args"; msg review dm:7 --url https://github.com/acme/web/pull/
 zmsg 5007 dm 7 "Alice Wu" "one more commit"; msg fetch >/dev/null; "$HQ" bind "$RT" --session sess-m2 >/dev/null
 printf '```draft\nto: Alice Wu\nvia: Zulip\n\nLooks good.\n```\n' | say sess-m2 >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert d["body"]=="Looks good." and d["late"]["text"]=="one more commit", d' && ok "messages: a review's reply says what came in since the review began" || fail "messages review late"
 { msg review dm:7 --url "https://evil.example/acme/web/pull/40" 2>&1 || true; } | grep -q "not a GitHub PR link" && ok "messages review: GitHub PRs only" || fail "messages review url"
+# Comments on Jira issues and Confluence pages: a session's drafts, looked up, then posted by the same click.
+AT="$T/atlassian"; mkdir -p "$AT"
+cat > "$AT/server.py" <<'PY'
+import base64, http.server, json, os, sys, urllib.parse
+D = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def ok(self):
+        return self.headers.get("Authorization") == "Basic " + base64.b64encode(b"me@example.com:tok").decode()
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query))
+        if not self.ok(): return self.reply(401, {"message": "no"})
+        if u.path in ("/rest/api/3/issue/QA-7", "/rest/api/3/issue/HELP-1"):
+            k = u.path.rsplit("/", 1)[1]
+            return self.reply(200, {"key": k, "fields": {"summary": "Restore <b>fails", "project": {"projectTypeKey": "service_desk" if k == "HELP-1" else "software"}}})
+        if u.path == "/wiki/api/v2/pages/98765":
+            return self.reply(200, {"id": "98765", "title": "Test plan, 4.2", "_links": {"base": f"http://{self.headers['Host']}/wiki", "webui": "/spaces/QA/pages/98765/Test+plan"}})
+        if u.path == "/rest/api/3/user/search":
+            return self.reply(200, [{"accountId": f"id{i}", "displayName": n, "active": True, "accountType": "atlassian"}
+                                    for i, n in enumerate(["Alice Wu", "Alice Wu Li", "Sam Two", "Sam Two"]) if q["query"].split()[0] in n])
+        self.reply(404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."]})
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if not self.ok(): return self.reply(401, {"message": "no"})
+        how = open(os.path.join(D, "how")).read().strip() if os.path.exists(os.path.join(D, "how")) else ""
+        if how == "refuse": return self.reply(400, {"errorMessages": [], "errors": {"comment": "Comment body is not valid!"}})
+        with open(os.path.join(D, "posted"), "a") as f: f.write(json.dumps({"path": self.path, "body": b}) + "\n")
+        if how == "drop": return self.connection.close()
+        if self.path.startswith("/wiki"):
+            return self.reply(200, {"id": "5", "_links": {"base": f"http://{self.headers['Host']}/wiki", "webui": "/spaces/QA/pages/98765?focusedCommentId=5"}})
+        self.reply(201, {"id": "31"})
+    def reply(self, code, d):
+        b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(D, "pid"), "w").write(str(os.getpid()))   # stop_server
+open(os.path.join(D, "port"), "w").write(str(s.server_port))
+s.serve_forever()
+PY
+python3 "$AT/server.py" "$AT" & ATPID=$!; SERVERS="$SERVERS $AT"
+for _ in $(seq 50); do [ -s "$AT/port" ] && break; sleep 0.1; done
+ATS="http://127.0.0.1:$(cat "$AT/port")"
+cdraft() { printf '````draft\nto: %s\nvia: %s\n\n%b\n````\n' "$1" "$2" "$3" | say sess-m1 >/dev/null; msg --json | mj 'print(v["drafts"][0]["id"])'; }
+JSITE="$("$HQ" site jira | sed "s/^jira: //")"; "$HQ" site jira none >/dev/null
+"$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Jira" && fail "protocol names Jira comments without a site"
+export HQ_JIRA_SITE="$ATS" HQ_JIRA_EMAIL=me@example.com HQ_JIRA_TOKEN=tok
+"$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Jira" && ok "with a Jira site, bound sessions are told how to hand over a comment" || fail "comments protocol"
+C1="$(cdraft qa-7 Jira 'Hi @**Alice Wu**, it *is* {code} [fixed](https://e.com/a):\n\n- run `make`\n- done')"
+msg --json | mj 'd=v["drafts"][0]; assert d["ch"]=="jira" and not d.get("to") and d["name"]=="qa-7", d' && msg lookup >/dev/null \
+  && msg --json | mj 'd=v["drafts"][0]; assert d["name"]=="QA-7" and d["to"]["title"]=="Restore <b>fails" and d["to"]["url"].endswith("/browse/QA-7"), d' && ok "a comment's issue is looked up, and its title shown" || fail "comments lookup"
+{ CLAUDECODE=1 msg queue "$C1" 2>&1 || true; } | grep -q "a session can't send" && [ ! -e "$AT/posted" ] && ok "comments: a session can't post one either" || fail "comments from a session"
+msg queue "$C1" --shown QA-7 --json | mj 'assert v["state"]=="queued", v' && ripe && msg send "$C1" --json | mj 'assert v["state"]=="sent" and v["link"].endswith("/browse/QA-7?focusedCommentId=31"), v' \
+  && python3 - "$AT/posted" <<'PY' && ok "messages send: a Jira comment, its Markdown turned into Jira's own format, with the person mentioned" || fail "comments jira: $(cat "$AT/posted")"
+import json, sys
+p, = map(json.loads, open(sys.argv[1]))
+assert p["path"] == "/rest/api/3/issue/QA-7/comment", p
+para, items = p["body"]["body"]["content"]
+assert para["content"] == [{"type": "text", "text": "Hi "}, {"type": "mention", "attrs": {"id": "id0", "text": "@Alice Wu"}}, {"type": "text", "text": ", it "},
+    {"type": "text", "text": "is", "marks": [{"type": "em"}]}, {"type": "text", "text": " {code} "},
+    {"type": "text", "text": "fixed", "marks": [{"type": "link", "attrs": {"href": "https://e.com/a"}}]}, {"type": "text", "text": ":"}], para
+assert items["type"] == "bulletList" and len(items["content"]) == 2 and items["content"][0]["content"][0]["content"][1]["marks"] == [{"type": "code"}], items
+PY
+rm -f "$AT/posted"; C2="$(cdraft "$ATS/wiki/spaces/QA/pages/98765/Test+plan" Confluence 'Looks good.')"
+msg queue "$C2" --json | mj 'assert v["state"]=="draft" and v["name"]=="Test plan, 4.2", v' && [ ! -e "$AT/posted" ] && msg queue "$C2" --shown "Test plan, 4.2" >/dev/null && ripe && msg send "$C2" --json | mj 'assert v["state"]=="sent" and "focusedCommentId=5" in v["link"], v' \
+  && mj 'assert v["path"]=="/wiki/api/v2/footer-comments" and v["body"]["pageId"]=="98765" and v["body"]["body"]["representation"]=="atlas_doc_format" and json.loads(v["body"]["body"]["value"])["content"][0]["content"][0]["text"]=="Looks good.", v' < "$AT/posted" \
+  && ok "a Confluence comment: the page's title first, then a second click posts it" || fail "comments confluence"
+rm -f "$AT/posted"; for to in QA-404 HELP-1 "https://evil.example/browse/QA-7" "the issue"; do C="$(cdraft "$to" Jira "to $to")"; msg queue "$C" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="who" and not v["to"], v' || fail "comments to $to"; msg drop "$C" >/dev/null; done
+ok "comments: an issue that isn't there, one customers read, another site's link and no issue at all are asked about"
+C3="$(cdraft QA-7 Jira 'cc @**Sam Two**')"; msg lookup >/dev/null; { msg queue "$C3" 2>&1 || true; } | grep -q "several people are called that" && { msg queue "$C3" --text 'cc @**No One**' 2>&1 || true; } | grep -q "nobody in Jira" && ok "comments: a mention that fits nobody, or two people, isn't posted" || fail "comments mention"
+echo refuse > "$AT/how"; msg queue "$C3" --text "again" >/dev/null; ripe; msg send "$C3" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="refused" and "not valid" in v["err"]["text"], v' || fail "comments refused"
+echo drop > "$AT/how"; msg queue "$C3" >/dev/null; ripe; msg send "$C3" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="unsure", v' && [ "$(wc -l <"$AT/posted" | tr -d ' ')" = 1 ] && ok "comments: refused, or the answer lost: a draft again that says so" || fail "comments unsure"
+rm -f "$AT/how" "$AT/posted"; msg queue "$C3" >/dev/null; ripe; HQ_JIRA_EMAIL=other@example.com msg send "$C3" --json | mj 'assert v["state"]=="draft" and "Jira account changed" in v["err"]["text"], v' && [ ! -e "$AT/posted" ] && msg drop "$C3" >/dev/null && ok "comments: not as another account" || fail "comments account"
+C4="$(HQ_JIRA_SITE=http://127.0.0.1:9 cdraft QA-7 Jira 'offline')"; HQ_JIRA_SITE=http://127.0.0.1:9 msg lookup >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert not d.get("to") and not d.get("err"), d' && msg fetch >/dev/null && msg --json | mj 'd=v["drafts"][0]; assert d["to"]["key"]=="QA-7", d' && msg drop "$C4" >/dev/null && ok "comments: a failed lookup is made again by the next fetch" || fail "comments lookup again"
+grep -rq "tok\b" "$T/root/secretary/messages" && fail "the Jira token is in the messages folder"
+stop_server "$AT" "$ATPID"; unset HQ_JIRA_SITE HQ_JIRA_EMAIL HQ_JIRA_TOKEN; "$HQ" site jira "$JSITE" >/dev/null
+python3 - "$SRC" <<'PY' && ok "Markdown to Atlassian's format: lists in lists, code, tables, quotes, links" || fail "adf"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.comments import adf, comment_target as t
+def flat(n):
+    if n["type"] == "text": return n["text"] + "".join("/" + m["type"] for m in n.get("marks", []))
+    return n["type"] + ("(" + " ".join(map(flat, n["content"])) + ")" if n.get("content") else "")
+def is_(md, want):
+    got = " ".join(map(flat, adf(md)["content"])); assert got == want, (md, got)
+is_("a\nb", "paragraph(a hardBreak b)")
+is_("snake_case_x 2 * 3 * 4 a*b", "paragraph(snake_case_x 2 * 3 * 4 a*b)")
+is_("**bold `code`**", "paragraph(bold /strong code/code)")
+is_("https://e.com/a_b_c，好 (https://e.com/x).", "paragraph(https://e.com/a_b_c/link ，好 ( https://e.com/x/link ).)")
+is_("[x](https://e.com/a(1))", "paragraph(x/link)")
+is_("1. a\n   - b\n   - c\n\n2. d", "orderedList(listItem(paragraph(a) bulletList(listItem(paragraph(b)) listItem(paragraph(c)))) listItem(paragraph(d)))")
+is_("- a\n  ```sh\n  x\n    y\n  ```\n- b", "bulletList(listItem(paragraph(a) codeBlock(x\n  y)) listItem(paragraph(b)))")
+is_("- a\ntext", "bulletList(listItem(paragraph(a))) paragraph(text)")
+is_("## h\n> q\n\n---", "heading(h) blockquote(paragraph(q)) rule")
+is_("|a|b|\n|-|-|\n|1|", "table(tableRow(tableHeader(paragraph(a)) tableHeader(paragraph(b))) tableRow(tableCell(paragraph(1)) tableCell(paragraph)))")
+is_("```\nnever closed", "codeBlock(never closed)")
+S = "https://x.atlassian.net"
+for ch, text, want in [("jira", "qa-1", "QA-1"), ("jira", S + "/browse/QA-1?focusedCommentId=3", "QA-1"), ("jira", S + "/jira/software/projects/QA/boards/1?selectedIssue=QA-2", "QA-2"),
+                       ("jira", "https://y.net/browse/QA-1", None), ("confluence", "123", "123"), ("confluence", S + "/wiki/pages/viewpage.action?pageId=77", "77"),
+                       ("confluence", S + "/wiki/spaces/A/pages/edit-v2/88", "88"), ("confluence", S + "/wiki/x/CQA", "9"), ("confluence", "Test plan", None)]:
+    assert t(ch, text, S) == want, (ch, text, t(ch, text, S))
+PY
 # Another account: ids are other people there. Neither the click nor a countdown under way sends.
 rm -f "$ZM/posted"; D6="$(msg --json | mj 'print([d["id"] for d in v["drafts"] if d["body"]=="Looks good."][0])')"; msg queue "$D6" >/dev/null; ripe
 cp "$HOME/.zuliprc" "$ZM/rc"; sed 's/^email=.*/email=other@example.com/' "$ZM/rc" > "$HOME/.zuliprc"

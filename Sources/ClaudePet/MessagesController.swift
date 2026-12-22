@@ -2,7 +2,7 @@ import AppKit
 import ClaudePetCore
 
 /// The board's Messages page (`hq messages`): fetches Zulip every few minutes while the page is on, and
-/// sends a draft once its countdown has run out. Everything else is one `hq messages` call. The countdown
+/// sends a draft (a Zulip message, a Jira or Confluence comment) once its countdown has run out. Everything else is one `hq messages` call. The countdown
 /// runs here, not in the page, so a phone put away or a board closed right after the click still sends.
 /// Quitting the pet meanwhile sends nothing: hq keeps the draft and says so.
 @MainActor
@@ -43,7 +43,7 @@ final class MessagesController {
         var timeout: TimeInterval = 30
         switch what {
         case "on", "off", "fetch": timeout = 120
-        case "reply", "done", "back", "drop", "restore", "unqueue": break
+        case "reply", "done", "back", "drop", "restore", "unqueue", "lookup": break
         case "edit", "queue": pass("text", "to", "shown")
         case "ai", "review":
             guard let claude = await BoardBridge.findClaude() else {

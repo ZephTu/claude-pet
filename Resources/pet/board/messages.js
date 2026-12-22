@@ -1,5 +1,5 @@
 // The board's Messages page: Zulip conversations waiting for a reply on the left, drafts to send on
-// the right. Loaded after board.js and projects.js and uses their helpers (api, apiObj, esc, T,
+// the right (Zulip messages, and comments on Jira issues and Confluence pages: a draft's `ch`). Loaded after board.js and projects.js and uses their helpers (api, apiObj, esc, T,
 // toast, render, refresh, tasks, openDrawer…).
 //
 // What it shows is hq's (`hq messages`, read by the pet from a file: op "messages"); every button is
@@ -16,7 +16,7 @@
 // Buttons carry data-action="mx-…"; board.js's click handler hands them to messagesAction().
 
 const mx = { v: {}, side: "in", older: new Set(), doneOpen: false, sentOpen: false, busy: new Map(), pics: new Map(),
-  save: {}, saving: {}, savedNo: {}, going: new Set(), keep: "", skew: 0, looked: 0, wait: 0 };
+  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), keep: "", skew: 0, looked: 0, wait: 0 };
 const mxAct = (what, args = {}) => apiObj("message", Object.assign({ do: what }, args));
 
 // ---- reading
@@ -30,11 +30,17 @@ function takeMessages(text, readNo) {
     const sent = (v.sent || []).find((d) => d.id === id), d = by[id];
     if (d && (d.state === "queued" || d.state === "sending")) continue;
     mx.going.delete(id);
-    if (sent) toast(T(`Sent to ${sent.name}`, `已发给 ${sent.name}`));
-    else if (d && d.err) toast(mxErr(d.err), true);
+    if (sent) toast(sent.ch ? T(`Commented on ${sent.name}`, `已评论到 ${sent.name}`) : T(`Sent to ${sent.name}`, `已发给 ${sent.name}`));
+    else if (d && d.err) toast(mxErr(d.err, d.ch), true);
   }
   for (const d of v.drafts || []) if (d.state === "queued" || d.state === "sending") mx.going.add(d.id);
   if (!v.convs) return;
+  // A session's comment names an issue or a page: have its title looked up, once, for the card to show.
+  const unknown = v.drafts.filter((d) => d.ch && !d.to && !d.err && !mx.asked.has(d.id + d.name));
+  if (unknown.length) {
+    unknown.forEach((d) => mx.asked.add(d.id + d.name));
+    mxAct("lookup").then(() => refresh("timer"), () => { /* the next fetch tries again */ });
+  }
   for (const k of Object.keys(ui.drafts)) {
     const m = /^mx(to)?:(.+)$/.exec(k), id = m && m[2], d = id && by[id];
     if (!m || mx.busy.has(id)) continue;
@@ -165,17 +171,20 @@ function mxConv(c) {
       <button class="btn small ghost" data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button>
       <button class="btn small ghost" data-action="mx-done" data-id="${k}" title="${T("Folds it here; Zulip's unread marks stay as they are", "只在这里收起来，不改 Zulip 的已读状态")}">${T("No reply needed", "不用回")}</button></div></article>`;
 }
-function mxErr(e) {
+const MX_CH = { jira: "Jira", confluence: "Confluence" };
+function mxErr(e, ch) {
+  const on = MX_CH[ch] || "Zulip";
   const t = clipText(e.text, 200);
-  return e.kind === "who" ? T(`Who is this for? On Zulip: ${t}`, `不确定发给谁：${t.replace(/^nobody called (.+)$/, "Zulip 上没有叫 $1 的人").replace(/^(.+) could be (.+)$/, "$1 可能是 $2")}`)
-    : e.kind === "unsure" ? T(`It may have gone out: the connection broke before Zulip answered (${t}). Look in Zulip before sending it again.`, `可能已经发出去了：Zulip 还没回应，连接就断了（${t}）。先去 Zulip 看一眼再决定要不要重发。`)
+  return e.kind === "who" && ch ? T(`Where does this go? ${t}`, `不确定评论到哪里：${t.replace(/^not an issue key on (\S+): /, "这不是 $1 上的 Jira 单号：").replace(/^not a page link on (\S+): /, "这不是 $1 上的页面链接：").replace(/^(\S+) isn't there, or you can't see it$/, "$1 不存在，或者你没有权限看").replace(/^(\S+) is in a service desk project.*$/, "$1 在客服项目里，评论客户能看到，请直接在 Jira 里写")}`)
+    : e.kind === "who" ? T(`Who is this for? On Zulip: ${t}`, `不确定发给谁：${t.replace(/^nobody called (.+)$/, "Zulip 上没有叫 $1 的人").replace(/^(.+) could be (.+)$/, "$1 可能是 $2")}`)
+    : e.kind === "unsure" ? T(`It may have gone out: the connection broke before ${on} answered (${t}). Look in ${on} before sending it again.`, `可能已经发出去了：${on} 还没回应，连接就断了（${t}）。先去 ${on} 看一眼再决定要不要重发。`)
       : e.kind === "stopped" ? TM("Not sent: the countdown was interrupted (Claude Pet quit, or the Mac slept). The text is still here.", "没发出去：倒数被打断了（Claude Pet 退出，或 Mac 睡眠）。内容还在。")
-        : e.kind === "network" ? T(`Not sent: can't reach Zulip (${t}). The text is still here.`, `没发出去：连不上 Zulip（${t}）。内容还在，可以再发一次。`)
-          : T(`Not sent: Zulip refused it (${t}). The text is still here.`, `没发出去：Zulip 拒绝了（${t}）。内容还在。`);
+        : e.kind === "network" ? T(`Not sent: can't reach ${on} (${t}). The text is still here.`, `没发出去：连不上 ${on}（${t}）。内容还在，可以再发一次。`)
+          : T(`Not sent: ${on} refused it (${t}). The text is still here.`, `没发出去：${on} 拒绝了（${t}）。内容还在。`);
 }
 function mxDraft(d) {
   const id = esc(d.id), going = d.state === "queued" || d.state === "sending";
-  const head = `<div class="mx-top"><span class="mx-ch">Zulip</span><b title="${esc(d.name)}">${esc(d.name)}</b>${going ? "" : `<button class="btn small ghost end" data-action="mx-drop" data-id="${id}">${T("Discard", "丢掉")}</button>`}</div>`;
+  const head = `<div class="mx-top"><span class="mx-ch">${MX_CH[d.ch] || "Zulip"}</span><b title="${esc(d.name)}">${esc(d.name)}</b>${going ? "" : `<button class="btn small ghost end" data-action="mx-drop" data-id="${id}">${T("Discard", "丢掉")}</button>`}</div>${d.ch && d.to ? `<div class="mx-where">${T("Comment", "评论")} · <a href="${webHref(d.to.url)}" data-action="link" data-url="${esc(d.to.url)}">${esc(d.to.title)}</a></div>` : ""}`;
   if (going) {
     return `<article class="mx" id="mxd-${id}">${head}<div class="mx-body">${esc(d.body)}</div><div class="mx-row">${d.state === "queued"
       ? `<button class="btn small primary" data-action="mx-undo" data-id="${id}">${T("Take back", "撤回")}</button>` : ""}<span class="mx-st run" data-mxleft="${d.state === "queued" ? d.send_at : 0}">${mxLeft(d.state === "queued" ? d.send_at : 0)}</span></div></article>`;
@@ -185,12 +194,13 @@ function mxDraft(d) {
     : `<button class="linkish" data-action="goto" data-task="${esc(d.task || "")}">${T(`from ${esc(d.task || "")}'s session`, `${esc(d.task || "")} 的 session`)}</button>`;
   return `<article class="mx" id="mxd-${id}">${head}
     ${d.late ? `<div class="mx-warn">${d.late.n > 1 ? T(`${d.late.n} more messages came in after this was written, the last: “${esc(d.late.text)}”`, `写完草稿后，对方又发了 ${d.late.n} 条，最后一条：“${esc(d.late.text)}”`)
-      : T(`Another message came in after this was written: “${esc(d.late.text)}”`, `写完草稿后，对方又发了一条：“${esc(d.late.text)}”`)}</div>` : ""}${d.err ? `<div class="mx-warn bad">${esc(mxErr(d.err))}</div>` : ""}
-    ${d.to ? "" : `<input data-key="${esc(toKey)}" aria-label="${T("To", "收件人")}" placeholder="${T("Full name on Zulip", "Zulip 上的全名")}" value="${esc(to)}">`}
-    <textarea class="grow" data-key="${esc(key)}" rows="2" aria-label="${T("Message to", "发给")} ${esc(d.name)}" placeholder="${T("Write a reply…", "写回复…")}">${esc(text)}</textarea>
-    <div class="mx-row"><button class="btn small primary" data-action="mx-send" data-id="${id}" data-name="${esc(to)}" ${text.trim() && to.trim() && !mx.busy.has(d.id) ? "" : "disabled"}>${mxSendTo(to)}</button><span class="src">${from}</span></div></article>`;
+      : T(`Another message came in after this was written: “${esc(d.late.text)}”`, `写完草稿后，对方又发了一条：“${esc(d.late.text)}”`)}</div>` : ""}${d.err ? `<div class="mx-warn bad">${esc(mxErr(d.err, d.ch))}</div>` : ""}
+    ${d.to ? "" : `<input data-key="${esc(toKey)}" aria-label="${d.ch ? T("Comment on", "评论到") : T("To", "收件人")}" placeholder="${d.ch === "jira" ? T("Issue key or link", "Jira 单号或链接") : d.ch ? T("Page link", "页面链接") : T("Full name on Zulip", "Zulip 上的全名")}" value="${esc(to)}">`}
+    <textarea class="grow" data-key="${esc(key)}" rows="2" aria-label="${d.ch ? T("Comment on", "评论到") : T("Message to", "发给")} ${esc(d.name)}" placeholder="${d.ch ? T("Write a comment…", "写评论…") : T("Write a reply…", "写回复…")}">${esc(text)}</textarea>
+    <div class="mx-row"><button class="btn small primary" data-action="mx-send" data-id="${id}" data-name="${esc(to)}" data-ch="${esc(d.ch || "")}" ${text.trim() && to.trim() && !mx.busy.has(d.id) ? "" : "disabled"}>${mxSendTo(to, d.ch)}</button><span class="src">${from}</span></div></article>`;
 }
-const mxSendTo = (name) => `${T("Send to", "发给")} ${esc(name.trim() || "…")}`;
+// (A link typed into the box, or a page's long title, isn't a button's width.)
+const mxSendTo = (name, ch) => `${ch ? T("Comment on", "评论到") : T("Send to", "发给")} ${esc(ch ? clipText(name.trim(), 40) || "…" : name.trim() || "…")}`;
 // Seconds on the clock of the computer that sends: a phone's may be off (see mx-send).
 const mxNow = () => Date.now() / 1000 + mx.skew;
 function mxLeft(at) {
@@ -232,7 +242,7 @@ function renderMessages(shown) {
   const f = ui.filter.trim().toLowerCase(), hit = (...xs) => !f || xs.some((x) => String(x || "").toLowerCase().includes(f));
   const convs = v.convs.filter((c) => hit(c.name, ...c.msgs.map((m) => m.text))), typing = document.activeElement && document.activeElement.closest("#msgs .mx-out .mx");
   // A filter never hides the draft being written, or one to a conversation it shows.
-  const drafts = v.drafts.filter((d) => hit(d.name, d.body) || d.id === mx.keep || (typing && typing.id === `mxd-${d.id}`) || convs.some((c) => c.key === d.key));
+  const drafts = v.drafts.filter((d) => hit(d.name, d.body, d.ch, d.to && d.to.title) || d.id === mx.keep || (typing && typing.id === `mxd-${d.id}`) || convs.some((c) => c.key === d.key));
   const day = new Date().toDateString(), sent = v.sent.filter((d) => new Date(d.ended).toDateString() === day && hit(d.name, d.body));
   const done = v.handled.filter((c) => hit(c.name, c.text));
   const fold = (what, open, label) => `<button class="btn small ghost mx-fold" data-action="mx-fold" data-m="${what}" aria-expanded="${open}">${open ? "▾" : "▸"} ${label}</button>`;
@@ -244,7 +254,7 @@ function renderMessages(shown) {
         ${done.length ? fold("doneOpen", mx.doneOpen, T(`Dealt with ${done.length}`, `处理过的 ${done.length}`)) + (mx.doneOpen ? done.map((c) => `<div class="mx-sent"><span>${esc(c.name)}</span><span>${c.me ? T("You: ", "我：") : ""}${esc(c.text)}</span><button class="btn small ghost" data-action="mx-back" data-id="${esc(c.key)}">${T("Put back", "放回去")}</button></div>`).join("") : "") : ""}</section>
       <section class="mx-out"><h2 class="mx-h">${T("To send", "待发")} <span>${drafts.length ? T(`${drafts.length} draft${drafts.length > 1 ? "s" : ""}`, `${drafts.length} 条草稿`) : ""}</span></h2>
         ${drafts.map(mxDraft).join("") || `<div class="mx-empty">${f ? T("Nothing matches the filter.", "没有匹配的草稿。") : T("No drafts. The ones sessions write land here by themselves.", "没有待发的草稿。session 写好的草稿会自动放到这里。")}</div>`}
-        ${sent.length ? fold("sentOpen", mx.sentOpen, T(`Sent today ${sent.length}`, `今天发出的 ${sent.length}`)) + (mx.sentOpen ? sent.map((d) => `<div class="mx-sent"><span>${esc(d.name)}</span><span>${esc(d.body)}</span></div>`).join("") : "") : ""}</section></div>`;
+        ${sent.length ? fold("sentOpen", mx.sentOpen, T(`Sent today ${sent.length}`, `今天发出的 ${sent.length}`)) + (mx.sentOpen ? sent.map((d) => `<div class="mx-sent"><span>${d.ch ? `${MX_CH[d.ch]} · <a href="${webHref(d.link || d.to.url)}" data-action="link" data-url="${esc(d.link || d.to.url)}">${esc(d.name)}</a>` : esc(d.name)}</span><span>${esc(d.body)}</span></div>`).join("") : "") : ""}</section></div>`;
   if (!mxKeepBox(box, page)) box.innerHTML = page;
   mxLoadPics();
 }
@@ -276,7 +286,7 @@ function mxKeepBox(box, page) {
 function mxCheckSend(card) {
   const send = card.querySelector('[data-action="mx-send"]'), to = card.querySelector("input");
   if (!send) return;
-  if (to) { send.dataset.name = to.value; send.innerHTML = mxSendTo(to.value); }
+  if (to) { send.dataset.name = to.value; send.innerHTML = mxSendTo(to.value, send.dataset.ch); }
   send.disabled = mx.busy.has(send.dataset.id) || !card.querySelector("textarea").value.trim() || !send.dataset.name.trim();
 }
 
@@ -379,7 +389,8 @@ async function messagesAction(d, el) {
         if (r.state === "queued") {
           const off = r.send_at - 8 - Date.now() / 1000;
           mx.skew = Math.abs(off) > 2 ? off : 0;
-        } else toast(r.err ? mxErr(r.err) : T(`This goes to ${r.name}. If that's right, press Send again.`, `收件人是 ${r.name}。没错的话，再点一次发给`), true);
+        } else toast(r.err ? mxErr(r.err, r.ch) : r.ch ? T(`This is ${r.name}${r.ch === "jira" ? `: “${r.to.title}”` : ""}. If that's right, press Comment again.`, `${r.ch === "jira" ? `${r.name} 是「${r.to.title}」` : `页面是「${r.name}」`}。没错的话，再点一次评论`)
+          : T(`This goes to ${r.name}. If that's right, press Send again.`, `收件人是 ${r.name}。没错的话，再点一次发给`), true);
       });
     }
     case "mx-undo": {

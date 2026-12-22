@@ -1,4 +1,5 @@
-"""Messages: Zulip conversations waiting for the user, and the replies they send from the board."""
+"""Messages: Zulip conversations waiting for the user, and what they send from the board: replies, and
+comments on Jira issues and Confluence pages."""
 import contextlib
 import datetime as dt
 from .compat import fcntl
@@ -14,6 +15,9 @@ from .core import (
 )
 from .cards import card_paths, parse_card, root_config_path
 from .protocol import msg_on
+from .comments import (
+    atlassian_conf, COMMENT_MAX_CHARS, COMMENT_NAMES, comment_look_up, comment_people, comment_post, Unsure,
+)
 from .feeds import (
     feed_configured, feed_open, feed_since, FeedError, zulip_conf, zulip_conversations, zulip_get, zulip_read,
 )
@@ -23,6 +27,8 @@ from .feeds import (
 # The board's Messages page. `hq messages fetch` reads what came in on Zulip (no model is run) and
 # keeps each conversation; what is to be sent is a draft: written by the user, by one model call they
 # asked for, or by a session (a ```draft block with `via: Zulip` in its reply, taken by the Stop hook).
+# A session's draft may also be a comment (`via: Jira`, `via: Confluence`): its "ch" says so, and it goes
+# out once its issue or page has been looked up, so that the card shows the title (comments.py).
 #
 # Sending is the user's alone. `queue` starts a countdown and `send` posts, only once it has run out;
 # both refuse inside a Claude Code session. That keeps a session from sending by mistake. It is no
@@ -211,7 +217,7 @@ def msg_view(st):
                           msgs=[msg_shown(m) for i, m in enumerate(c["msgs"], MSG_SHOW_MSGS - len(c["msgs"])) if i >= 0 or m["id"] > cut], prs=msg_prs(c)))
     drafts, sent = [], []
     for d in sorted(st["drafts"], key=lambda d: d["n"], reverse=True):
-        row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended")
+        row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link")
                if d.get(k) is not None}
         if d["state"] == "sent":
             sent.append(dict(row, body=clip(d["body"], 200)))
@@ -278,6 +284,7 @@ def msg_fetch():
         except OSError:
             return {"new": 0, "busy": True}
         try:
+            msg_look_up()
             return _msg_fetch()
         except FeedError as e:
             err = str(e)
@@ -318,7 +325,7 @@ def _msg_fetch():
             # user's; whom they were for is looked up again.
             st["convs"] = {}
             for d in st["drafts"]:
-                if d["state"] in ("draft", "queued"):
+                if d["state"] in ("draft", "queued") and not d.get("ch"):
                     d.update(to=None, key=None, state="draft", send_at=None, err=None)
         for g in got:
             c = st["convs"].get(g["key"])
@@ -449,7 +456,39 @@ def msg_resolve_open(conf, only=None):
                 msg_address(st, d, d["name"], people)
 
 
+def msg_look_up(only=None):
+    """Looks up the issues and pages of the comments that don't have theirs yet (`only`: this one, and a
+    lookup that fails is an error)."""
+    todo = [d for d in msg_state()["drafts"] if d.get("ch") and d["state"] == "draft" and not d.get("to")
+            and (d["id"] == only if only else not d.get("err"))]
+    if not todo:
+        return
+    try:
+        conf = atlassian_conf()
+    except FeedError:
+        if only:
+            raise
+        return      # sending it says why
+    for was in todo:
+        to, name, err = None, was["name"], None
+        try:
+            to, name = comment_look_up(conf, was["ch"], was["name"])
+        except FeedError as e:
+            if e.code != 404:
+                if only:
+                    raise
+                continue            # the next fetch, or sending it, tries again
+            err = {"kind": "who", "text": str(e)}
+        with msg_edit() as st:
+            d = msg_draft(st, was["id"])
+            if d["state"] == "draft" and not d.get("to") and d["name"] == was["name"]:
+                d.update(to=to, name=name, err=err)
+
+
 def msg_address(st, d, name, people=None):
+    if d.get("ch"):         # looked up at the next fetch, or when it is sent
+        d.update(to=None, key=None, name=" ".join(str(name).split()), err=None)
+        return
     # A review's reply goes to the conversation that asked for it, whoever else has that name.
     asked = [c for c in st["convs"].values() if msg_norm(c["name"]) == msg_norm(name)
              and any(d.get("task") and r.get("task") == d["task"] for r in (c.get("reviews") or {}).values())]
@@ -501,21 +540,22 @@ def draft_parse(code):
 
 
 def take_drafts(text, task, sid):
-    """The Zulip drafts in a session's reply go to the Messages page. The same text again is not a
+    """The drafts in a session's reply (Zulip, Jira, Confluence) go to the Messages page. The same text again is not a
     second draft; a new version takes the place of the one before, unless the user changed, sent or
     dropped that, or it isn't clear which one it is a version of. Returns how many went in."""
     found = []
     for b in hq_blocks(text, ("draft",)):
         meta, body = draft_parse(b["body"])
-        if body and meta.get("to") and meta.get("via", "").casefold() == "zulip":
-            found.append((meta["to"], body))
+        ch = meta.get("via", "").casefold()
+        if body and meta.get("to") and (ch == "zulip" or ch in COMMENT_NAMES):
+            found.append((None if ch == "zulip" else ch, meta["to"], body))
     if not found:
         return 0
     n = 0
     with msg_edit() as st:
-        for who in dict.fromkeys(msg_norm(to) for to, _ in found):
-            said = list(dict.fromkeys((to, body) for to, body in found if msg_norm(to) == who))
-            mine = [d for d in st["drafts"] if d.get("task") == task and msg_norm(d.get("asked")) == who]
+        for ch, who in dict.fromkeys((ch, msg_norm(to)) for ch, to, _ in found):
+            said = list(dict.fromkeys((to, body) for c, to, body in found if (c, msg_norm(to)) == (ch, who)))
+            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and msg_norm(d.get("asked")) == who]
             fresh = [(to, body) for to, body in said if not any(body in (d["body"], d.get("first")) for d in mine)]
             old = [d for d in mine if d["state"] == "draft" and not d.get("edited") and (d.get("err") or {}).get("kind") != "unsure"
                    and not any(body in (d["body"], d.get("first")) for _, body in said)]
@@ -527,7 +567,7 @@ def take_drafts(text, task, sid):
                     if (old[i].get("err") or {}).get("kind") != "who":
                         old[i]["err"] = None
                 else:
-                    draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid)
+                    draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid, **({"ch": ch} if ch else {}))
                 n += 1
     return n
 
@@ -567,14 +607,16 @@ def msg_account(st, conf):
 
 def msg_queue(did, text=None, to=None, shown=None):
     """Starts the countdown to sending it, with the text and to the person the user saw (`shown`: the
-    name on the button). Where the name turns out to be somebody's of another name, it stays a draft
-    that shows who: they click again."""
+    name on the button). Where the name turns out to be somebody's of another name, or a comment's issue
+    or page wasn't known yet, it stays a draft that shows it: they click again."""
     msg_not_inside()
+    st = msg_state()
+    ch = msg_draft(st, did).get("ch")
     try:
-        conf = zulip_conf()
+        conf = atlassian_conf() if ch else zulip_conf()
     except FeedError as e:
         die(str(e))
-    if not msg_account(msg_state(), conf):
+    if not ch and not msg_account(st, conf):
         die("Zulip hasn't been fetched with this account yet: fetch first, then send")
     d = msg_change(did, text, to)
     if shown is not None and msg_norm(shown) != msg_norm(d.get("name")):
@@ -582,23 +624,29 @@ def msg_queue(did, text=None, to=None, shown=None):
     saw = {k: d.get(k) for k in ("body", "name", "to")}
     if not d["body"].strip():
         die("the message is empty")
-    if len(d["body"]) > MSG_MAX_CHARS:
-        die(f"the message has {len(d['body'])} characters; Zulip takes {MSG_MAX_CHARS}")
-    if not d.get("to"):
-        try:
-            msg_resolve_open(conf, d["id"])
-        except FeedError as e:
-            die(str(e))
+    most = COMMENT_MAX_CHARS if ch else MSG_MAX_CHARS
+    if len(d["body"]) > most:
+        die(f"the message has {len(d['body'])} characters; {COMMENT_NAMES.get(ch, 'Zulip')} takes {most}")
+    people = None
+    try:
+        if not d.get("to"):
+            msg_look_up(d["id"]) if ch else msg_resolve_open(conf, d["id"])
+        if ch:
+            people = comment_people(conf, d["body"])
+    except FeedError as e:
+        die(str(e))
     with msg_edit() as st:
         d = msg_draft(st, did)
         if d["state"] != "draft":
             return d
         if d["body"] != saw["body"] or (saw["to"] and d.get("to") != saw["to"]):
             die("the draft changed meanwhile: look at it again before sending")
-        if d.get("to") and msg_norm(d["name"]) == msg_norm(saw["name"]):
+        if d.get("to") and msg_norm(d["name"]) == msg_norm(saw["name"]) and (saw["to"] or not ch):
             c = st["convs"].get(d.get("key") or "")
             # edited: from here on it is the user's, and no session's newer version replaces it.
             d.update(state="queued", send_at=time.time() + MSG_DELAY, err=None, edited=True, shown=last_in(c) if c else 0)
+            if people:
+                d["people"] = people
         return d
 
 
@@ -614,8 +662,9 @@ def msg_send(did):
     """Posts a draft whose countdown has run out. What Zulip refused stays a draft that says so; when it
     can't be known whether the message arrived, it says that, and nothing is sent again by itself."""
     msg_not_inside()
+    ch = msg_draft(msg_state(), did).get("ch")
     try:
-        conf, err = zulip_conf(), None
+        conf, err = atlassian_conf() if ch else zulip_conf(), None
     except FeedError as e:
         conf, err = None, {"kind": "refused", "text": str(e)}
     with msg_edit() as st:
@@ -625,19 +674,24 @@ def msg_send(did):
         left = d["send_at"] - time.time()
         if left > 0:
             die(f"{d['id']} goes out in {left:.0f}s")
-        if not err and not msg_account(st, conf):
-            err = {"kind": "refused", "text": "the Zulip account changed"}
+        if not err and not (msg_account(st, conf) if not ch else all(d["to"].get(k) == conf[k] for k in ("site", "email"))):
+            err = {"kind": "refused", "text": f"the {COMMENT_NAMES.get(ch, 'Zulip')} account changed"}
+            if ch:
+                d["to"] = None      # looked up again as the new one
         if err:
             d.update(state="draft", send_at=None, err=err)
             return d
         d.update(state="sending", send_at=None, sending=now_iso())
         d = dict(d)
-    mid = None
+    mid = link = None
     try:
-        mid = zulip_post(conf, d["to"], d["body"])
+        if ch:
+            link = comment_post(conf, d["to"], d["body"], d.get("people"))
+        else:
+            mid = zulip_post(conf, d["to"], d["body"])
     except FeedError as e:
         err = {"kind": "refused" if e.code else "network", "text": str(e)}
-    except MsgUnsure as e:
+    except Unsure as e:
         err = {"kind": "unsure", "text": str(e)}
     with msg_edit() as st:
         d = msg_draft(st, did)
@@ -645,6 +699,8 @@ def msg_send(did):
             d.update(state="draft", err=err)
             return d
         d.update(state="sent", ended=now_iso(), err=None)
+        if link:
+            d["link"] = link
         c = st["convs"].get(d.get("key") or "")
         if c:
             if mid and all(m["id"] != mid for m in c["msgs"]):
@@ -652,10 +708,6 @@ def msg_send(did):
                 c["msgs"].sort(key=lambda m: m["id"])
             c["done"] = max(c.get("done") or 0, d.get("shown") or 0)       # not what came in since the click
         return d
-
-
-class MsgUnsure(Exception):
-    """The connection broke after the message went out: Zulip may have it."""
 
 
 def zulip_post(conf, to, body):
@@ -678,13 +730,13 @@ def zulip_post(conf, to, body):
         except (ValueError, AttributeError, OSError, http.client.HTTPException):
             msg = e.reason
         if e.code >= 500:
-            raise MsgUnsure(f"HTTP {e.code} {msg}")
+            raise Unsure(f"HTTP {e.code} {msg}")
         raise FeedError(f"HTTP {e.code} {msg}", code=e.code)
     except (OSError, ValueError, http.client.HTTPException) as e:
         why = getattr(e, "reason", None) or e
         if isinstance(why, (ConnectionRefusedError, socket.gaierror)):
             raise FeedError(str(why))       # never connected
-        raise MsgUnsure(str(why))
+        raise Unsure(str(why))
     if d.get("result") != "success":
         raise FeedError(str(d.get("msg") or "failed"), code=400)
     return d.get("id")
@@ -852,6 +904,9 @@ def cmd_messages(args):
     elif a == "settle":
         with msg_edit():        # what msg_settle does
             out = {}
+    elif a == "lookup":
+        msg_look_up()
+        out = {}
     elif a == "fetch":
         if not msg_on():
             die("Messages is off (hq messages on)")
@@ -893,4 +948,4 @@ def msg_print(v):
     for c in v["convs"]:
         print(f"  {c['key']}  {c['name']}" + (f"  ({c['new']} new)" if c["new"] else "") + f": {clip(c['msgs'][-1].get('text') or '', 80)}")
     for d in v["drafts"]:
-        print(f"  {d['id']}  → {d['name']} [{d['state']}]: {clip(d['body'], 80)}")
+        print(f"  {d['id']}  → {COMMENT_NAMES[d['ch']] + ' ' if d.get('ch') else ''}{d['name']} [{d['state']}]: {clip(d['body'], 80)}")
