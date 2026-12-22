@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 
 from .core import card_lock, die, now_iso, ok_workdir, snoozed, STATUS_ALIASES, STATUSES
 from .sessions import bound_task, load_state, save_state, session_id, state_lock
@@ -19,7 +20,7 @@ from .asks import (
     add_ask, append_event, await_answer, CLOSED_STATUSES, find_ask, read_asks, resolve_ask, settle_status,
     snooze_ask, snooze_until,
 )
-from .protocol import open_asks_text, protocol
+from .protocol import card_snapshot, open_asks_text, protocol
 from .focus import focus_add, focus_state, load_focus, new_card, save_focus, set_card_goal
 from .peek import pet_session
 
@@ -165,6 +166,10 @@ def cmd_bind(args):
             state[sid]["brief"] = brief_hash(brief)
             state[sid]["prefs"] = brief_hash(prefs)
             state[sid]["asks_seen"] = shown        # printed below: its first prompt needn't repeat them
+            # The turn it was bound in is the first on this task: what changes on the card from here
+            # on, and a turn that never updates it, are noticed as in any later one.
+            t = time.time()
+            state[sid].update(card_seen=card_snapshot(meta), turn_start=t, work_start=t, turn_open=True)
         save_state(state)
     if prev and prev != meta["id"]:
         print(f"(re-bound from {prev})")

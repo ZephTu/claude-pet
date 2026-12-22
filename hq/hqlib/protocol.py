@@ -1,9 +1,11 @@
 """The text a bound session is given: the task protocol, its open asks and todos."""
 import os
+import re
 
-from .core import HQ_BIN, read_text, snoozed
+from .core import clip, HQ_BIN, read_text, snoozed
 from .sessions import PET_SESSIONS, session_alive
-from .projects import INTAKE_MANUAL_DONE, load_project
+from .cards import card_state_lines
+from .projects import brief_hash, INTAKE_MANUAL_DONE, load_project
 from .asks import read_asks
 
 
@@ -40,7 +42,7 @@ ref: <short title> <full URL>
 workdir: <absolute path you started working in>
 project: <an existing project's name — only to move the task to it>
 ```
-   owner: me = the user, claude, or a person's name. Anything the user has to DO (send, review,
+   owner: me = the user, claude (also when left out), or a person's name. Anything the user has to DO (send, review,
    decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
    block (rule 2). An @me todo is one step the user can do in one go: PRs to review and merge are
    one todo, installing is another. When it moves on (another PR joins, the wording is stale),
@@ -142,6 +144,103 @@ def open_asks_text(meta, limit=10, sid=None, state=None, seen=None, shown=None):
     if len(asks) > limit:
         lines.append(f"- … {len(asks) - limit} more (`{HQ_BIN} asks {meta['id']}`)")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- what changed on the card meanwhile
+# A session reads its card once. What the user then does on the board — ticks a todo, sets the status
+# or the next step — reached it only as a refusal, when it tried to `change:` a todo long closed. So
+# each bound session's entry keeps the card as the session knows it (`card_seen`), and its next
+# prompt tells what differs, once.
+CARD_CHANGES_MAX = 10
+
+
+CARD_CHANGES_CHARS = 3000
+
+
+def todo_key(t):
+    return (f"@{t['owner']} " if t.get("owner") else "") + " ".join(t["text"].split())
+
+
+def card_snapshot(meta):
+    """What `card_seen` keeps: status, next, a hash of the status section, the open todos (as
+    todo_key writes them: two owners may have the same text)."""
+    return {"task": meta["id"], "status": meta.get("status") or "", "next": str(meta.get("next") or ""),
+            "state": brief_hash("\n".join(card_state_lines(meta.get("body") or ""))),
+            "todos": [todo_key(t) for t in meta.get("todos", []) if t["state"] == "open"]}
+
+
+def seen_after_write(seen, before, after, said=()):
+    """(`card_seen`, notes) once a Stop hook made one write to the card. `before` / `after`: the card
+    around it, both read under its lock. What the write changed, the session knows; what had already
+    changed under the turn and the write left alone stays as last seen, so the next prompt still
+    tells it. `said`: the fields the reply's block set. One of them the user had changed too, to
+    something else, is lost from the card: that is a note, for the next prompt."""
+    if not isinstance(seen, dict) or seen.get("task") != before["task"]:
+        return after, []
+    out, notes = dict(after), []
+    for k in ("status", "next", "state"):
+        if k not in said and after[k] == before[k]:
+            out[k] = seen.get(k, after[k])
+        elif (k in said and before[k] not in (seen.get(k), after[k])
+              and (k, seen.get(k), before[k]) != ("status", "waiting-on-me", "active")):
+            what = "the status section had been edited" if k == "state" else f"{k} had been set to \"{clip(before[k], 300)}\""
+            notes.append(f"- {what} while you worked; your hq-update replaced it")
+    known, was, now = (set(x.get("todos") or []) for x in (seen, before, after))
+    out["todos"] = sorted((known - (was - now)) | (now - was))
+    return out, notes
+
+
+def card_changes_text(meta, seen, now, notes=(), answered=False):
+    """What changed on the card since the session last knew it (and `notes`, what its own block
+    replaced), or "" when nothing did. `answered`: this prompt also brings the user's answers."""
+    if not isinstance(seen, dict) or seen.get("task") != now["task"]:
+        return ""
+    lines = list(notes)
+    known = seen.get("todos") or []
+    gone, new = [t for t in known if t not in now["todos"]], [t for t in now["todos"] if t not in known]
+    # Off waiting-on-me is HQ's own move once nothing is left on the user: the answer, or the @me todo
+    # ticked, says it. With neither here (another session's ask) it is told.
+    moved = (seen.get("status"), now["status"]) == ("waiting-on-me", "active") and (
+        answered or any(t.startswith("@me ") for t in gone))
+    if now["status"] != seen.get("status") and not moved:
+        lines.append(f"- status: {seen.get('status') or '-'} → {now['status'] or '-'}")
+    if now["next"] != seen.get("next"):
+        lines.append(f"- next: {clip(now['next'], 300) or '(emptied)'}")
+    if now["state"] != seen.get("state"):
+        lines.append("- the status section, now: " + (clip(" / ".join(card_state_lines(meta.get("body") or "")), 600) or "(empty)"))
+    if gone:
+        closed = {todo_key(t): t["state"] for t in meta.get("todos", []) if t["state"] != "open"}
+        if any(t not in closed for t in gone):      # past the card budget: moved to HISTORY.md
+            from .core import TODO_RE
+            from .cards import todo_fields
+            from .history import read_history
+            for m in (TODO_RE.match(i.split("\n", 1)[0]) for i in read_history(meta["path"])["Todos"]):
+                if m:
+                    f = todo_fields(m)
+                    closed.setdefault(todo_key(f), f["state"])
+        bare = lambda t: re.sub(r"^@\S+ ", "", t)
+        for t in gone:
+            to = None if t in closed else next((n for n in new if bare(n) == bare(t)), None)
+            if to:                                  # the same words, someone else's now
+                new.remove(to)
+                lines.append(f"- todo given to someone else, now: {to}")
+            else:
+                lines.append(f"- todo {closed.get(t, 'reworded or removed')}: {clip(t, 200)}")
+    # In full: `done:` and `change:` match a todo by its text.
+    lines += [f"- new todo: {t}" for t in new]
+    if not lines:
+        return ""
+    keep, used = 0, 0
+    for l in lines[:CARD_CHANGES_MAX]:
+        used += len(l) + 1
+        if keep and used > CARD_CHANGES_CHARS:
+            break
+        keep += 1
+    if keep < len(lines):
+        lines = lines[:keep] + [f"- … {len(lines) - keep} more: Read the card"]
+    return (f"Changed on {meta['id']}'s card since you last saw it, other than by your hq-update (the user on the "
+            "board, another session, HQ itself, or a command you ran). Go by this, not your memory of the card:\n"
+            + "\n".join(lines))
 
 
 CLAUDE_TODOS_MAX = 20          # items, and characters of todo text, a SessionStart list shows

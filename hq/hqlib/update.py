@@ -57,6 +57,17 @@ def todo_repeats(new, old):
     return None
 
 
+def plain_state(v):
+    """A `state:` line as plain text. A heading would open a section of its own on the card (a forged
+    `## Log`; HQ reads `##Log` as one too), a checkbox would be a real todo: their marks go, the words
+    stay. `#3346 is in review` starts with a PR number, not a heading mark, and is left alone."""
+    while True:
+        new = re.sub(r"^(?:#{2,}\s*|#(?:\s+|$)|-\s*\[[ xX\-]\]\s*)", "", v.strip())
+        if new == v:
+            return v
+        v = new
+
+
 def match_todo(todos, kind, want, settled=()):
     """The todo a `done:` / `drop:` line means: (todo, None) to change, (None, None) when it is
     already settled (a repeat, or ticked on the board meanwhile), (None, problem) otherwise.
@@ -229,6 +240,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
+    unowned = set()        # `todo:` lines that named no owner, by index
     auto_logs = set()      # log lines HQ adds itself (a project move): not the session's, not counted
     text = open(card, encoding="utf-8").read()
     lines = text.split("\n")
@@ -237,6 +249,10 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
     settled = [(todo_owner(t.group(3)), todo_plain(t.group(3)).casefold())
                for t in (TODO_RE.match(i.split("\n", 1)[0]) for i in hist["Todos"]) if t]
     picked = set()
+    # The state lines replace the section together, so none of them is refused beside a good one:
+    # the session, told to send just the refused line again, would wipe the others with it.
+    entries = [(k, plain_state(v) if k == "state" else v) for k, v in entries]
+    has_state = any(k == "state" and v and not is_placeholder(v) for k, v in entries)
     for idx, (k, v) in enumerate(entries):
         def flag(p, idx=idx):
             problems.append(p)
@@ -244,6 +260,8 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
         if k not in UPDATE_KEYS:
             flag(f"not an hq-update line: {v if k is None else k + ': ' + v}")
         elif k == "touch":
+            continue
+        elif k == "state" and has_state and (not v or is_placeholder(v)):
             continue
         elif not v:
             flag(f"`{k}:` with nothing after it")
@@ -261,13 +279,15 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
                 flag(f"status must be one of {', '.join(STATUSES)} (got {v!r})")
         elif k == "next":
             fields["next"] = v
-        elif k == "state" and v.lstrip().startswith("#"):
-            # A heading here would start a section of its own (a forged `## Log`, say).
-            flag(f"`state: {v}` — a state line can't be a heading; write it as plain text")
         elif k == "state":
-            # A checkbox here would turn into a real todo in the Status section.
-            state.append(re.sub(r"^-\s*\[[ xX\-]\]\s*", "", v))
+            state.append(v)
         elif k in ("todo", "todo!"):
+            if via == "session":
+                v = re.sub(r"^＠", "@", re.sub(r"^\[[ xX\-]\]\s+", "", v))
+            if via == "session" and v[0] != "@":
+                # With no owner it would show in nobody's list, yours or Claude's.
+                v = "@claude " + v
+                unowned.add(idx)
             adds.append((v, k == "todo!", idx))
         elif k in ("done", "drop"):
             pick, problem = match_todo(todos, k, v, settled)
@@ -334,10 +354,12 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
             log_tick(card, f"todo #{num} → {k} ({via}): {TODO_TIME_RE.sub('', t.group(3))}")
         for (i, num, t, _), new in changes:
             log_tick(card, f"todo #{num} → changed ({via}): {TODO_TIME_RE.sub('', t.group(3))} ⇒ {new}")
-    for item, *_ in adds:
+    for item, _, idx in adds:
         have = {(todo_owner(x[2].group(3)), x[3].casefold())
                 for x in card_todos(open(card, encoding="utf-8").read().split("\n")) if x[2].group(2) == " "}
-        if (todo_owner(item), " ".join(todo_plain(item).split()).casefold()) not in have:
+        text = " ".join(todo_plain(item).split()).casefold()
+        # One that named no owner is there already whoever has it.
+        if (todo_owner(item), text) not in have and not (idx in unowned and text in {x for _, x in have}):
             add_todo(card, item)
             count("todo")
     if state:

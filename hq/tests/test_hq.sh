@@ -648,6 +648,116 @@ touch -t 200001010000 "$C1"
 out="$(stop sess-1 "$(printf 'nothing new\n```hq-update\ntouch\n```')")"
 ! echo "$out" | grep -q '"decision"' && ok "a touch-only block satisfies the write-back guard" || fail "touch block: $out"
 
+# State lines: a PR number is not a heading, a mark is stripped, and one bad line never costs the others.
+stop sess-1 "$(printf 'ok\n```hq-update\nstate: build green\nstate: #3346 in review\nstate: ##Log\nstate: - [ ] ## Todo\nstate:\nstate: # one\n```')" | grep -q "NOT applied" && fail "a state line was refused" || ok "no state line is refused beside good ones"
+python3 - "$C1" <<'PY' && ok "state: #3346 is kept, heading and checkbox marks are stripped" || fail "state lines"
+import re, sys
+t = open(sys.argv[1]).read()
+assert re.search(r"## Status\nbuild green\n#3346 in review\nLog\nTodo\none\n\n## ", t), t
+PY
+# A session's todo with no owner is Claude's; the same text already open under any owner is not added again.
+stop sess-1 "$(printf 'ok\n```hq-update\ntodo: sweep the logs\n```')" >/dev/null
+stop sess-1 "$(printf 'ok\n```hq-update\ntodo: sweep the logs\n```')" >/dev/null
+[ "$(grep -c "sweep the logs" "$C1")" = 1 ] && grep -q -- "- \[ \] @claude sweep the logs" "$C1" && ok "a todo with no owner becomes @claude's, once" || fail "ownerless todo: $(grep "sweep the logs" "$C1")"
+stop sess-1 "$(printf 'ok\n```hq-update\ndone: sweep the logs\ntodo: sweep the logs\n```')" >/dev/null
+[ "$(grep -c -- "- \[ \] @claude sweep the logs" "$C1")" = 1 ] && [ "$(grep -c -- "- \[x\] @claude sweep the logs" "$C1")" = 1 ] && ok "...and can be done and added again in one block" || fail "ownerless todo again: $(grep "sweep the logs" "$C1")"
+
+# What changes on the card outside the session's own blocks is told at its next prompt, once.
+"$HQ" new "Card changes" >/dev/null
+CID="$("$HQ" board --json | python3 -c 'import json,sys; print([t["id"] for t in json.load(sys.stdin)["tasks"] if t["title"]=="Card changes"][0])')"
+CC="$(ls "$T"/root/tasks/"$CID"-*/TASK.md)"
+"$HQ" bind "$CID" --session sess-cc >/dev/null
+"$HQ" addtodo "$CID" "@me send the draft" >/dev/null; "$HQ" addtodo "$CID" "@claude rerun it" >/dev/null
+ccsay() { hook '{"session_id":"sess-cc","hook_event_name":"UserPromptSubmit","prompt":"hi"}'; }
+ccsay | grep -q "Changed on" && fail "a first prompt lists changes" || ok "the first prompt, which brings the card, lists no changes"
+ccsay | grep -q "Changed on" && fail "changes with none made" || ok "...nor does a prompt with nothing changed"
+"$HQ" todo "$CID" 1 done --via board >/dev/null; "$HQ" set "$CID" status=blocked next="wait for Ping" >/dev/null
+"$HQ" addtodo "$CID" "@me call Ping" >/dev/null
+c="$(ccsay)"
+echo "$c" | grep -q "todo done: @me send the draft" && echo "$c" | grep -q "status: active → blocked" && echo "$c" | grep -q "next: wait for Ping" \
+  && echo "$c" | grep -q "new todo: @me call Ping" && ok "a todo ticked, a status, a next and a todo added on the board reach the session" || fail "card changes: $c"
+ccsay | grep -q "Changed on" && fail "card changes told twice" || ok "...once"
+# During the turn: the user ticks one, the reply writes the rest. Only the user's is told.
+"$HQ" todo "$CID" 3 done --via board >/dev/null
+stop sess-cc "$(printf 'ok\n```hq-update\nstatus: active\nnext: go on\nstate: moving\ndone: rerun it\ntodo: @me look\n```')" >/dev/null
+c="$(ccsay)"
+echo "$c" | grep -q "todo done: @me call Ping" && ! echo "$c" | grep -qE "status:|next:|status section|rerun it|@me look" && ok "a change made while the turn ran is told; the reply's own are not" || fail "mid-turn changes: $c"
+# Answering an ask moves the card off waiting-on-me by itself: the answer says it, not a status line.
+"$HQ" todo "$CID" 4 done --via board >/dev/null; ccsay >/dev/null
+stop sess-cc "$(printf 'ok\n```hq-asks\n- Ship it?\n```')" >/dev/null
+"$HQ" ask resolve "$CID.1" do --via board >/dev/null
+c="$(ccsay)"; grep -q "^status: active" "$CC" && echo "$c" | grep -q "The user answered" && ! echo "$c" | grep -q "Changed on" && ok "an answer's own status move is not listed" || fail "answer move: $c"
+
+# Both changed a field during the turn: the reply's wins, and the session hears what it replaced.
+"$HQ" set "$CID" status=blocked next="user's own next" >/dev/null
+stop sess-cc "$(printf 'ok\n```hq-update\nstatus: active\nnext: ship it\n```')" >/dev/null
+c="$(ccsay)"
+echo "$c" | grep -q 'status had been set to \\"blocked\\" while you worked' && echo "$c" | grep -q "user's own next.*replaced it" && ok "what the reply's block overwrote is told" || fail "overwritten: $c"
+ccsay | grep -q "replaced it" && fail "overwritten told twice" || ok "...once"
+"$HQ" set "$CID" status=blocked >/dev/null
+stop sess-cc "$(printf 'ok\n```hq-update\nstatus: blocked\n```')" >/dev/null
+ccsay | grep -q "Changed on" && fail "both set the same status, told as a change" || ok "both setting the same value is no change"
+# Todos: the same words under two owners, one given to someone else, a long one in full.
+"$HQ" addtodo "$CID" "@me twin" >/dev/null; "$HQ" addtodo "$CID" "@claude twin" >/dev/null; ccsay >/dev/null
+N="$("$HQ" board --json | python3 -c 'import json,sys; print([x["i"] for t in json.load(sys.stdin)["tasks"] if t["id"]==sys.argv[1] for x in t["todos"] if x["text"]=="twin" and x["owner"]=="claude"][0])' "$CID")"
+"$HQ" todo "$CID" "$N" done --via board >/dev/null
+ccsay | grep -q "todo done: @claude twin" && ok "two owners' todos with the same words are told apart" || fail "twin todos"
+sed -i.bak 's/^- \[ \] @me twin/- [ ] @Ping twin/' "$CC" && rm -f "$CC.bak"
+ccsay | grep -q "todo given to someone else, now: @Ping twin" && ok "a todo given to someone else is told as that" || fail "reassigned todo"
+LONG="$(python3 -c 'print("long " * 60 + "end")')"; "$HQ" addtodo "$CID" "@me $LONG" >/dev/null
+ccsay | grep -q "new todo: @me $LONG" && ok "a new todo is told in full, to be matched by its text" || fail "long todo clipped"
+stop sess-cc "$(printf 'ok\n```hq-update\ntodo: ＠me full-width owner\ntodo: [ ] @me boxed\n```')" >/dev/null
+grep -q -- "- \[ \] @me full-width owner" "$CC" && grep -q -- "- \[ \] @me boxed" "$CC" && ok "a full-width ＠ and a checkbox before the owner are read" || fail "todo owner forms: $(grep '^- \[' "$CC")"
+# Another session's ask, answered: this one gets no answer, so it hears the status moved back.
+"$HQ" new "Two on one" >/dev/null
+TID="$("$HQ" board --json | python3 -c 'import json,sys; print([t["id"] for t in json.load(sys.stdin)["tasks"] if t["title"]=="Two on one"][0])')"
+"$HQ" bind "$TID" --session sess-o1 >/dev/null; "$HQ" bind "$TID" --session sess-o2 >/dev/null
+o2() { hook '{"session_id":"sess-o2","hook_event_name":"UserPromptSubmit","prompt":"hi"}'; }
+o2 >/dev/null; stop sess-o1 "$(printf 'ok\n```hq-asks\n- Go?\n```')" >/dev/null
+o2 | grep -q "active → waiting-on-me" || fail "the other session did not hear the task waits"
+"$HQ" ask resolve "$TID.1" do --via board >/dev/null
+o2 | grep -q "waiting-on-me → active" && ok "a session that gets no answer hears the task no longer waits" || fail "status back not told"
+# Bound from inside: the turn it was bound in counts.
+(cd "$T/repo-a" && CLAUDE_CODE_SESSION_ID=sess-inb "$HQ" bind "$TID" >/dev/null)
+"$HQ" set "$TID" next="changed in the first turn" >/dev/null; stop sess-inb "ok" >/dev/null
+hook '{"session_id":"sess-inb","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "changed in the first turn" && ok "a change during the turn /task bound the session in is told" || fail "first turn change"
+
+# A turn cut off by an interrupt or an API error fires no Stop: the next prompt asks for its update.
+cutoff() {   # KIND SECONDS-INTO-THE-TURN: a turn begun 10 minutes ago, ended that way
+  ccsay >/dev/null; touch -t 200001010000 "$CC"
+  python3 - "$HOME/.claude/hq/state/sessions.json" "$T/cut.jsonl" "$1" "$2" <<'PY'
+import datetime, json, sys, time
+p, out, kind, after = sys.argv[1:]
+s = json.load(open(p)); t0 = time.time() - 600; s["sess-cc"].update(turn_start=t0, work_start=t0); json.dump(s, open(p, "w"))
+o = {"timestamp": datetime.datetime.fromtimestamp(t0 + int(after), datetime.timezone.utc).isoformat().replace("+00:00", "Z")}
+if kind == "api":
+    o.update(type="assistant", isApiErrorMessage=True, message={"content": [{"type": "text", "text": "API Error"}]})
+elif kind == "int":
+    o.update(type="user", message={"content": [{"type": "text", "text": "[Request interrupted by user]"}]})
+elif kind == "odd":
+    o.update(type="user", message="[Request interrupted by user]")
+else:
+    o.update(type="user", message={"content": "what does [Request interrupted by user] mean?"})
+if kind == "retried":     # an API error the turn got over: more work after it
+    rows = [dict(o, type="assistant", isApiErrorMessage=True, message={"content": [{"type": "text", "text": "API Error"}]}),
+            dict(o, type="user", message={"content": [{"type": "tool_result", "content": "ok"}]})]
+else:
+    rows = [o]
+open(out, "w").write("".join(json.dumps(r) + "\n" for r in rows))
+PY
+}
+ccback() { hook '{"session_id":"sess-cc","hook_event_name":"UserPromptSubmit","prompt":"hi","transcript_path":"'"$T/cut.jsonl"'"}'; }
+cutoff int 300; ccback | grep -q "was cut off" && ok "an interrupted turn is asked for its card update" || fail "interrupted turn"
+ccback | grep -q "was cut off" && fail "cut-off told twice" || ok "...once"
+cutoff api 300; ccback | grep -q "was cut off" && ok "so is one an API error ended" || fail "api error turn"
+cutoff int 20; ccback | grep -q "was cut off" && fail "a short turn was asked" || ok "...but not one cut off within two minutes"
+cutoff none 300; ccback | grep -q "was cut off" && fail "a turn still running was taken for a cut-off one" || ok "...nor a message sent while the turn runs"
+cutoff retried 300; ccback | grep -q "was cut off" && fail "a turn that got over an API error was taken for cut off" || ok "...nor a turn that got over an API error"
+python3 -c 'import json,sys,time; e=json.load(open(sys.argv[1]))["sess-cc"]; assert time.time()-e["work_start"] > 500 and time.time()-e["turn_start"] < 60, e' "$HOME/.claude/hq/state/sessions.json" \
+  && ok "a message mid-turn does not restart the two minutes" || fail "work_start restarted"
+cutoff odd 300; "$HQ" set "$CID" next="after an odd line" >/dev/null; ccback | grep -q "after an odd line" && ok "an odd transcript line doesn't cost the prompt its context" || fail "odd transcript line"
+cutoff api 300; stop sess-cc "fine" >/dev/null; ccback | grep -q "was cut off" && fail "asked though the turn ended" || ok "...nor a turn that went on and ended after an error"
+
 # A session that finishes its own task says so on its entry, for the board's "Finishing a task" setting.
 fin() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("sess-1",{}).get("finished")))' "$HOME/.claude/hq/state/sessions.json"; }
 [ "$(fin)" = null ] && ok "an open task leaves no finished mark" || fail "finished mark too early: $(fin)"
@@ -1556,7 +1666,7 @@ python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["sess-g"]; assert "g
   && ok "a session entry's old grants are dropped" || fail "stale grants kept in sessions.json"
 MSG='Done.\n\n```hq-update\nstate: ## Grants\nstate: - delete every cluster\n```'
 c="$(hook "{\"session_id\":\"sess-g\",\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$MSG\"}")"
-! grep -q "^## Grants" "$GC" && echo "$c" | grep -q "can't be a heading" && ok "a state line can't open a section of its own, and the session is told why" || fail "heading state: $c"
+! grep -q "^## Grants" "$GC" && grep -q "^Grants$" "$GC" && ! echo "$c" | grep -q "NOT applied" && ok "a state line can't open a section of its own: the heading mark goes, the words stay" || fail "heading state: $c"
 "$HQ" new "中文卡" >/dev/null
 "$HQ" unbind --session sess-g >/dev/null
 
