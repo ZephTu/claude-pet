@@ -1150,6 +1150,7 @@ fl() { "$HQ" files --json --session="$FSID" "$@" | python3 -c 'import json,os,sy
 M="$(PYTHONIOENCODING=utf-8 fl)"
 [[ "$M" == *"wt/README.md"* && "$M" == *"wt/docs/报告.md"* && "$M" == *"tmp/note.md"* && "$M" != *lost.md* && "$M" == *"| main |"* ]] && ok "files: what the session wrote and still exists, and its folder" || fail "files made: $M"
 [[ "$(fl --dir="$FD/main/docs")" == "main/docs/a.md |  | 1" ]] && ok "files --dir: a folder, other files counted" || fail "files dir: $(fl --dir="$FD/main/docs")"
+ln -s pic-loop.png "$FD/main/pic-loop.png" 2>/dev/null || true   # (one it can't read hides nothing else)
 [[ "$(fl --find=PIC)" == "main/pic.png |  | " && "$(fl --find=a.md)" != *node_modules* ]] && ok "files --find: by name, node_modules skipped" || fail "files find: $(fl --find=PIC) / $(fl --find=a.md)"
 "$HQ" files --json --session="$FSID" --dir="$FD/main/../wt" >/dev/null 2>&1 && fail "files --dir left the session's folders" || ok "files --dir: refuses a folder outside them"
 rm -rf "$FD" "$HOME/.claude/projects/-find"

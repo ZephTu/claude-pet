@@ -182,7 +182,9 @@ async function rdPage(path, text) {
   const doc = new DOMParser().parseFromString(text, "text/html"), got = new Map();
   // <base>: on the web, relative addresses are the web's; a folder here, they start from it.
   const baseEl = doc.querySelector("base[href]"), base = baseEl ? baseEl.getAttribute("href").trim() : "";
-  const webBase = /^(https?:)?\/\//i.test(base), from = base && !webBase ? base.replace(/[^/]*$/, "") : "";
+  const webBase = /^(https?:)?\/\//i.test(base);
+  const from = webBase || (/^[a-z][a-z0-9+.-]*:/i.test(base) && !/^file:\/\/\//i.test(base)) ? ""
+    : base.replace(/^file:\/\/(\/[a-z]:)?/i, (_, d) => (d ? d.slice(1) : "")).replace(/[#?].*$/, "").replace(/(^|\/)(\.\.?)$/, "$1$2/").replace(/[^/]*$/, "");
   const dir = from ? rdJoin(rdDir(path), from) : rdDir(path);
   if (base && !webBase) baseEl.removeAttribute("href");
   const local = (u) => !webBase && u && !/^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(u.trim());
@@ -247,7 +249,7 @@ window.addEventListener("message", (ev) => {
   const pane = f.closest(".rd-pane");
   rdFocusSide(Number(pane.dataset.side));
   const p = rdJoin(rdDir(rdCur().path), h);
-  if (rdIsDoc(p)) return openDoc(p, "", { inPlace: !ev.data.tab });
+  if (rdIsDoc(p)) return openDoc(p, "", { inPlace: !ev.data.tab, page: true });
   toast(T(`Not opened from the page: ${p}`, `网页里的这个链接没有打开：${p}`));
 });
 
@@ -263,11 +265,15 @@ async function rdRead(path, cwd, since) {
   if (since) args.since = since;
   const r = await apiObj(rdIsPic(path) ? "read-asset" : "read-doc", args);
   if (!rdIsPage(path) || !r.text || !r.text.includes("\ufffd")) return r;
-  const set = (/<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i.exec(r.text.slice(0, 4096)) || [])[1];
-  if (!set || /^utf-?8$/i.test(set)) return r;
+  const wide = r.text.startsWith("\ufffd\ufffd");   // (UTF-16 begins with a mark of its own)
+  let set = (/<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i.exec(r.text.slice(0, 4096)) || [])[1];
+  if (!wide && (!set || /^utf-?8$/i.test(set))) return r;
   try {
     const a = await apiObj("read-asset", { path: r.path });
-    r.text = new TextDecoder(set).decode(Uint8Array.from(atob(a.url.split(",")[1]), (c) => c.charCodeAt(0)));
+    const bytes = Uint8Array.from(atob(a.url.split(",")[1]), (c) => c.charCodeAt(0));
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) set = "utf-16le";
+    else if (bytes[0] === 0xfe && bytes[1] === 0xff) set = "utf-16be";
+    if (set) r.text = new TextDecoder(set).decode(bytes);
   } catch (e) { /* a set the browser doesn't know: as it came */ }
   return r;
 }
@@ -298,7 +304,11 @@ async function openDoc(raw, cwd, opt = {}) {
   try { r = await rdRead(raw, cwd); }
   catch (e) { if (!opt.quiet) toast(String(e.message || e), true); return false; }
   const path = r.path;
-  if (r.tooBig) { act2("openPath", { path }); return true; }   // too big to show here: in its own app
+  if (r.tooBig) {   // too big to show here: in its own app (not when a page asks: its script could)
+    if (opt.page) toast(T(`Too big to show here: ${path}`, `太大了，这里不显示：${path}`), true);
+    else act2("openPath", { path });
+    return "app";
+  }
   const doc = rdGot(r);
   const cur = rdCur();
   const have = rd.tabs.findIndex((t) => t.path === path);
@@ -327,8 +337,9 @@ async function openAll(paths, at) {
   let first = null, missed = [];
   for (const raw of paths) {
     const p = await locateFile(raw, at, true);
-    if (p && (await openDoc(p, at.cwd, { quiet: true }))) first = first || (rdCur() && rdCur().path);
-    else missed.push(rdName(raw));
+    const got = p && (await openDoc(p, at.cwd, { quiet: true }));   // true: in a tab, "app": in its own app
+    if (got === true) first = first || rdCur().path;
+    else if (!got) missed.push(rdName(raw));
   }
   const i = rd.tabs.findIndex((t) => t.path === first);
   if (i >= 0) rdShow(i);

@@ -1349,13 +1349,16 @@ def search_dirs(roots, q, hits=100, most=40_000):
                     for e in it:
                         if e.name.startswith("."):
                             continue
-                        if e.is_dir(follow_symlinks=False):
-                            if e.name not in SKIP_DIRS:
-                                below.append(e.path)
-                            continue
-                        seen += 1
-                        if q in e.name.lower() and viewable(e.name) and e.is_file():
-                            rows[e.path] = file_row(e.path)
+                        try:
+                            if e.is_dir(follow_symlinks=False):
+                                if e.name not in SKIP_DIRS:
+                                    below.append(e.path)
+                                continue
+                            seen += 1
+                            if q in e.name.lower() and viewable(e.name) and e.is_file():
+                                rows[e.path] = file_row(e.path)
+                        except OSError:   # a link to itself, a file just deleted: only that one
+                            pass
             except OSError:
                 pass
         level = below
