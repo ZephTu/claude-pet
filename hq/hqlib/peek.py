@@ -1336,22 +1336,31 @@ def list_dir(d):
 
 
 def search_dirs(roots, q, hits=100, most=40_000):
-    """Files the reading area shows whose name holds `q`, newest first; gives up after `most` files."""
-    rows, seen, q = {}, 0, q.lower()
-    for root in roots:
-        for d, dirs, names in os.walk(root):
-            dirs[:] = [x for x in dirs if not x.startswith(".") and x not in SKIP_DIRS]
-            seen += len(names)
-            for n in names:
-                if q in n.lower() and viewable(n) and not n.startswith("."):
-                    try:
-                        rows[os.path.join(d, n)] = file_row(os.path.join(d, n))
-                    except OSError:
-                        pass
+    """Files the reading area shows whose name holds `q`, newest first. The folders nearest the
+    top are searched first; after `most` files the deeper ones are left out (`partial`)."""
+    rows, seen, q, level = {}, 0, q.lower(), list(roots)
+    while level and seen <= most:
+        below = []
+        for d in level:
             if seen > most:
                 break
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        if e.name.startswith("."):
+                            continue
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name not in SKIP_DIRS:
+                                below.append(e.path)
+                            continue
+                        seen += 1
+                        if q in e.name.lower() and viewable(e.name) and e.is_file():
+                            rows[e.path] = file_row(e.path)
+            except OSError:
+                pass
+        level = below
     found = sorted(rows.values(), key=lambda r: r["mtime"], reverse=True)
-    return {"files": found[:hits], "more": len(found) > hits or seen > most}
+    return {"files": found[:hits], "more": len(found) > hits, "partial": seen > most}
 
 
 def cmd_files(args):
@@ -1377,6 +1386,10 @@ def cmd_files(args):
         out = search_dirs(tops, args.find)
     else:
         out = {"files": files, "roots": tops}
+    if os.sep != "/":   # the board's paths have forward slashes
+        fix = lambda p: p.replace(os.sep, "/")
+        out = {**out, "files": [{**r, "path": fix(r["path"])} for r in out["files"]],
+               **{k: [fix(p) for p in out[k]] for k in ("dirs", "roots") if k in out}}
     if args.json:
         print(json.dumps(out, ensure_ascii=False))
         return

@@ -63,7 +63,7 @@ enum PetBoard {
             let found = QuickPhrases.suggest(historyLines: text.split(separator: "\n").map(String.init), have: have)
             return (["suggestions": found.map { ["text": $0.text, "count": $0.count] }], nil)
         case "read-asset":
-            return DocReader.assetReply(str("path"), since: (body["since"] as? NSNumber)?.doubleValue)
+            return DocReader.assetReply(str("path"), cwd: str("cwd"), page: str("page"), since: (body["since"] as? NSNumber)?.doubleValue)
         case "read-doc":
             // BoardWindow.readDoc.
             switch DocReader.read(str("path"), cwd: str("cwd"), since: (body["since"] as? NSNumber)?.doubleValue) {
@@ -75,7 +75,7 @@ enum PetBoard {
                 return (nil, L("relative path and no working directory", "是相对路径，但没有工作目录"))
             case .failure(.notFound(let p)): return (nil, L("not found: \(p)", "找不到：\(p)"))
             case .failure(.notDocument(let p)): return (nil, L("not a document the reading area shows: \(p)", "阅读区不能显示这种文件：\(p)"))
-            case .failure(.tooBig(let p)): return (nil, L("too big to show here (over 4 MB): \(p)", "太大了，这里不显示（超过 4 MB）：\(p)"))
+            case .failure(.tooBig(let p)): return (["path": p, "tooBig": true], nil)   // (the board opens it with its own app)
             case .failure(.unreadable(let p)): return (nil, L("can't read \(p)", "读不了 \(p)"))
             }
         case "prompt":

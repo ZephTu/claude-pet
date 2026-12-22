@@ -52,6 +52,19 @@ enum DocReaderTests {
             t.check("a picture is read", true)
             t.check("and not again while it is the same", { if case .success(.unchanged) = DocReader.asset(png.path, since: m) { return true }; return false }())
         } else { t.check("a picture is read", false) }
+        // What a page may load: its folder's files and its repository's, nothing else.
+        let site = dir.appendingPathComponent("site/pages"), repo = dir.appendingPathComponent("repo/docs")
+        for d in [site, repo, dir.appendingPathComponent("repo/.git"), dir.appendingPathComponent("repo/img")] {
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        }
+        try? Data([1]).write(to: site.appendingPathComponent("a.png")); try? Data([1]).write(to: dir.appendingPathComponent("repo/img/b.png"))
+        try? FileManager.default.createSymbolicLink(at: site.appendingPathComponent("out.png"), withDestinationURL: png)
+        func loads(_ file: String, _ page: URL, home: String = "/nobody") -> Bool {
+            if case .success = DocReader.asset(file, cwd: page.path, page: page.appendingPathComponent("x.html").path, home: home) { return true }; return false }
+        t.check("a page loads files of its folder", loads("a.png", site))
+        t.check("not from above it, by .., a full path or a link", !loads("../../p.png", site) && !loads(png.path, site) && !loads("out.png", site))
+        t.check("a page in a repository loads the repository's", loads("../img/b.png", repo) && !loads("../../p.png", repo))
+        t.check("a page in the home folder loads only what is next to it", loads("p.png", dir, home: dir.path) && !loads("site/pages/a.png", dir, home: dir.path))
         t.check("no other file is handed over as one", [key.path, fake.path, dir.path].allSatisfy {
             if case .failure(.notDocument) = DocReader.asset($0) { return true }; return false })
         if case .failure(.notFound) = DocReader.read("nope.md", cwd: dir.path) { t.check("a missing file is not found", true) } else { t.check("a missing file is not found", false) }
