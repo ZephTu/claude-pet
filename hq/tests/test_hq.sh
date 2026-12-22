@@ -2310,7 +2310,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/v1/users":
             return self.reply(200, {"result": "success", "members": [
                 {"user_id": i, "full_name": n, "is_active": True, "is_bot": b} for i, n, b in
-                ((1, "Me", False), (7, "Alice Wu", False), (9, "Bob Li", False), (12, "Bob Chen", False), (13, "Dana Roy", False), (50, "QA-Kevin", True))]})
+                ((1, "Me", False), (7, "Alice Wu", False), (9, "Bob Li", False), (12, "Bob Chen", False), (13, "Dana Roy", False), (14, "Wu, Carol", False), (50, "QA-Kevin", True))]})
         if u.path.startswith("/api/v1/user_uploads/"):
             return self.reply(200, {"result": "success", "url": "/temp/" + u.path.rsplit("/", 1)[1]})
         if u.path.startswith("/api/v1/users/"):
@@ -2348,6 +2348,8 @@ class H(http.server.BaseHTTPRequestHandler):
         open(os.path.join(D, "posted"), "a").write(json.dumps(dict(q, auth=self.headers.get("Authorization"))) + "\n")
         if how == "drop":          # taken, and the answer lost
             return self.connection.close()
+        if how == "cut":           # taken, and the answer cut short
+            self.send_response(200); self.send_header("Content-Length", "500"); self.end_headers(); self.wfile.write(b'{"res'); return
         self.reply(200, {"result": "success", "id": 5000})
     def reply(self, code, d):
         b = json.dumps(d).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
@@ -3269,6 +3271,8 @@ D1="$(msg reply dm:7 --json | mj 'assert v["body"]=="" and v["by"]=="me" and v["
 msg queue "$D1" --text "-n Yes, it is known: 重试即可 & more" --json | mj 'import time; assert v["state"]=="queued" and 6 < v["send_at"]-time.time() <= 8, v' && { msg send "$D1" 2>&1 || true; } | grep -q "goes out in" && [ ! -e "$ZM/posted" ] && ok "messages queue: nothing goes out before the countdown ends" || fail "messages queue"
 msg unqueue "$D1" --json | mj 'assert v["state"]=="draft" and v["body"].startswith("-n Yes"), v' && msg send "$D1" --json | mj 'assert v["state"]=="draft", v' && [ ! -e "$ZM/posted" ] && ok "messages: taken back, it stays a draft and isn't sent" || fail "messages unqueue"
 msg queue "$D1" >/dev/null; ripe 300; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="stopped", v' && [ ! -e "$ZM/posted" ] && ok "messages: a countdown nobody finished (the pet quit) sends nothing later" || fail "messages stale countdown"
+msg queue "$D1" >/dev/null; ripe 30; msg settle; msg --json | mj 'd=v["drafts"][0]; assert d["state"]=="draft" and d["err"]["kind"]=="stopped", d' && [ ! -e "$ZM/posted" ] && ok "messages settle: such a countdown is a draft again" || fail "messages settle"
+{ msg queue "$D1" --shown "Dana Roy" 2>&1 || true; } | grep -q "goes to Alice Wu now" && msg --json | mj 'assert v["drafts"][0]["state"]=="draft", v' && msg queue "$D1" --shown "Alice Wu" --json | mj 'assert v["state"]=="queued", v' && msg unqueue "$D1" >/dev/null && ok "messages queue: only to the name that was on the button" || fail "messages queue shown"
 msg queue "$D1" >/dev/null
 python3 - "$T/root/secretary/messages/state.json" <<'PY'
 import json, sys             # the pet went away while Zulip was being called
@@ -3278,6 +3282,7 @@ for d in s["drafts"]:
 json.dump(s, open(p, "w"))
 PY
 { msg unqueue "$D1" >/dev/null 2>&1 || true; }; msg --json | mj 'd=v["drafts"][0]; assert d["state"]=="draft" and d["err"]["kind"]=="unsure", d' && ok "messages: a send cut off half-way is a draft again that may have gone out" || fail "messages stuck sending: $(msg --json)"
+echo cut > "$ZM/how"; msg queue "$D1" >/dev/null; ripe; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="unsure", v' && rm "$ZM/posted" && ok "messages: an answer cut short is an answer lost" || fail "messages cut answer"
 for how in refuse away; do echo $how > "$ZM/how"; msg queue "$D1" >/dev/null; ripe; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="refused" and v["body"], v' || fail "messages $how"; done; ok "messages: refused by Zulip (or redirected), the draft stays and says so"
 echo drop > "$ZM/how"; msg queue "$D1" >/dev/null; ripe; msg send "$D1" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="unsure", v' && [ "$(wc -l <"$ZM/posted" | tr -d ' ')" = 1 ] && ok "messages: when the answer was lost it says the message may have gone out, and doesn't send again" || fail "messages unsure"
 rm -f "$ZM/how" "$ZM/posted"; zmsg 204 dm 7 "Alice Wu" "Also, before 5pm please"; msg fetch >/dev/null
@@ -3287,6 +3292,22 @@ import json, sys
 p = [json.loads(x) for x in open(sys.argv[1])]
 assert len(p) == 1 and p[0]["type"] == "private" and json.loads(p[0]["to"]) == [7] and p[0]["content"] == "-n Yes, it is known: 重试即可 & more", p
 PY
+# Something came in just before that was sent, and wasn't seen: sending is no answer to it.
+zmsg 4999 dm 7 "Alice Wu" "STOP, not yet"; zmsg 5000 dm 1 "Me" "-n Yes, it is known: 重试即可 & more"; zmsg 5001 dm 1 "Me" "from my phone"
+python3 - "$ZM/messages.json" <<'PY'
+import json, sys
+ms = json.load(open(sys.argv[1])); json.dump(ms[:-1], open(sys.argv[1], "w")); json.dump(ms[-1:], open(sys.argv[1] + ".late", "w"))
+PY
+python3 - "$T/root/secretary/messages/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); s["last_id"] = 204; json.dump(s, open(p, "w"))
+PY
+msg fetch >/dev/null; msg --json | mj 'c=v["convs"][0]; assert c["new"]==1 and [m["text"] for m in c["msgs"] if m["id"]>c["cut"] and not m.get("me")]==["STOP, not yet"], c' && ok "messages: what came in before a reply went out, unseen, still shows as new" || fail "messages unseen before send: $(msg --json)"
+python3 - "$ZM/messages.json" <<'PY'
+import json, sys
+p = sys.argv[1]; json.dump(json.load(open(p)) + json.load(open(p + ".late")), open(p, "w"))
+PY
+msg fetch >/dev/null; msg --json | mj 'assert not v["convs"], v["convs"]' && ok "messages: an answer given in Zulip itself deals with it" || fail "messages own answer after send"
 # Drafts from a session's replies.
 say() { python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"hook_event_name":"Stop","last_assistant_message":sys.stdin.read()}))' "$1" | "$HQ" hook; }
 printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: email\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft on the Messages page" \
@@ -3296,15 +3317,28 @@ draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v2"
 D2="$(msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="merged, v2", d; print(d[0]["id"])')" && ok "a new version takes the place of the old; the same one again adds nothing" || fail "messages draft versions"
 msg edit "$D2" --text "my words" >/dev/null; draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v3"
 msg --json | mj 'assert sorted(d["body"] for d in v["drafts"])==["merged, v3","my words"], v["drafts"]' && ok "a draft the user edited is never overwritten" || fail "messages edited draft"
+stop_two() { printf '```draft\nto: Alice Wu\nvia: Zulip\n\n%s\n```\n```draft\nto: Alice Wu\nvia: Zulip\n\n%s\n```\n' "$1" "$2" | say sess-m1 >/dev/null; }
+bodies() { msg --json | mj 'print("|".join(sorted(d["body"] for d in v["drafts"])))'; }
+V3="$(msg --json | mj 'print([d["id"] for d in v["drafts"] if d["body"]=="merged, v3"][0])')"; msg drop "$V3" >/dev/null
+stop_two "PR 40 is fine" "perf run is done"; stop_two "PR 40 is fine, merged" "perf run is done"; B1="$(bodies)"; draft "Alice Wu" "PR 40: reverted"; B2="$(bodies)"
+[ "$B1" = "PR 40 is fine, merged|my words|perf run is done" ] && [ "$B2" = "PR 40 is fine, merged|PR 40: reverted|my words|perf run is done" ] && ok "a new version replaces the draft it is a version of, and none when that can't be told" || fail "messages versions of two: $B1 / $B2"
+for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if "PR 40" in d["body"] or "perf" in d["body"]])'); do msg drop "$d" >/dev/null; done
+printf '````draft\nto: Alice Wu\nvia: Zulip\n\nRun:\n```bash\nmake\n```\nthen tell me\n````\n' | say sess-m1 >/dev/null; bodies | grep -q "then tell me" || fail "messages draft with code"
+msg drop "$(msg --json | mj 'print(v["drafts"][0]["id"])')" >/dev/null; msg restore "$V3" >/dev/null; ok "a draft with a code block in it, in four backticks"
 msg drop "$D2" >/dev/null; msg --json | mj 'assert len(v["drafts"])==1' && msg restore "$D2" >/dev/null && msg --json | mj 'assert len(v["drafts"])==2' && ok "messages drop / restore" || fail "messages drop"
 draft "bob" "hello bob"; msg --json | mj 'd=v["drafts"][0]; assert not d.get("to") and not d.get("err") and d["name"]=="bob", d'
 msg fetch >/dev/null; D3="$(msg --json | mj 'd=v["drafts"][0]; assert d["err"]["kind"]=="who" and "Bob Li" in d["err"]["text"] and "Bob Chen" in d["err"]["text"], d; print(d["id"])')" && ok "a name that fits two people is asked about, not guessed" || fail "messages ambiguous"
 msg queue "$D3" --json | mj 'assert v["state"]=="draft"' && msg queue "$D3" --to "Bob Li" --json | mj 'assert v["state"]=="queued" and v["to"]["ids"]==[9], v' && ok "messages: no countdown until it is known who it goes to" || fail "messages who"
+# Only a full name is taken without asking Zulip; one person's name may have a comma; the click says who it is.
+draft "Alice" "part of a name"; msg --json | mj 'd=v["drafts"][0]; assert not d.get("to"), d'
+D5="$(msg --json | mj 'print(v["drafts"][0]["id"])')"; msg queue "$D5" --json | mj 'assert v["state"]=="draft" and v["name"]=="Alice Wu" and v["to"]["ids"]==[7], v' && msg queue "$D5" --json | mj 'assert v["state"]=="queued", v' && msg unqueue "$D5" >/dev/null && msg drop "$D5" >/dev/null \
+  && ok "messages: a part of a name is looked up, and who it is shown before anything goes out" || fail "messages part of a name"
+draft "Wu, Carol" "one person"; msg fetch >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert d["to"]["ids"]==[14] and d["name"]=="Wu, Carol", d' && msg drop "$(msg --json | mj 'print(v["drafts"][0]["id"])')" >/dev/null && ok "messages: a name with a comma is one person" || fail "messages comma name"
 draft "Dana, Alice Wu" "both of you"; draft "#QE team > release 4.2.7" "to the topic"; msg fetch >/dev/null
 msg --json | mj 'a,b=v["drafts"][:2]; assert b["to"]=={"type":"dm","ids":[7,13]} and a["to"]=={"type":"channel","name":"QE team","topic":"release 4.2.7"}, v["drafts"]' && ok "messages: drafts to a group, and to a channel's topic" || fail "messages group"
 D4="$(msg --json | mj 'print(v["drafts"][0]["id"])')"; rm -f "$ZM/posted"; msg queue "$D4" >/dev/null; ripe; msg send "$D4" >/dev/null; grep -q '"to": "QE team"' "$ZM/posted" && grep -q '"topic": "release 4.2.7"' "$ZM/posted" && ok "messages send: to a channel's topic" || fail "messages channel"
 # Claude's draft, one call, only when asked for.
-rm -f "$FAKE_DIR/args"; zmsg 205 dm 13 "Dana Roy" "x"; python3 - "$ZM/messages.json" <<'PY'
+rm -f "$FAKE_DIR/args"; zmsg 5005 dm 13 "Dana Roy" "x"; python3 - "$ZM/messages.json" <<'PY'
 import json, sys
 ms = json.load(open(sys.argv[1])); ms[-1]["display_recipient"][1] = {"id": 13, "full_name": "Dana Roy"}; ms[-1]["content"] = "Is 4.2.7 out?"; json.dump(ms, open(sys.argv[1], "w"))
 PY
@@ -3322,6 +3356,11 @@ rm -f "$IK/claude-args"; msg review dm:7 --url https://github.com/acme/web/pull/
 zmsg 5007 dm 7 "Alice Wu" "one more commit"; msg fetch >/dev/null; "$HQ" bind "$RT" --session sess-m2 >/dev/null
 printf '```draft\nto: Alice Wu\nvia: Zulip\n\nLooks good.\n```\n' | say sess-m2 >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert d["body"]=="Looks good." and d["late"]["text"]=="one more commit", d' && ok "messages: a review's reply says what came in since the review began" || fail "messages review late"
 { msg review dm:7 --url "https://evil.example/acme/web/pull/40" 2>&1 || true; } | grep -q "not a GitHub PR link" && ok "messages review: GitHub PRs only" || fail "messages review url"
+# Another account: ids are other people there. Neither the click nor a countdown under way sends.
+rm -f "$ZM/posted"; D6="$(msg --json | mj 'print([d["id"] for d in v["drafts"] if d["body"]=="Looks good."][0])')"; msg queue "$D6" >/dev/null; ripe
+cp "$HOME/.zuliprc" "$ZM/rc"; sed 's/^email=.*/email=other@example.com/' "$ZM/rc" > "$HOME/.zuliprc"
+msg send "$D6" --json | mj 'assert v["state"]=="draft" and "account changed" in v["err"]["text"], v' && { msg queue "$D6" 2>&1 || true; } | grep -q "fetch first" && [ ! -e "$ZM/posted" ] && ok "messages: nothing goes out as another account before a fetch" || fail "messages other account"
+cp "$ZM/rc" "$HOME/.zuliprc"
 printf '[api]\nemail=me@example.com\nkey=wrong\nsite=http://127.0.0.1:%s\n' "$(cat "$ZM/port")" > "$HOME/.zuliprc"
 ! msg fetch >/dev/null 2>&1 && msg --json | mj 'assert "401" in v["error"] and v["convs"] and v["drafts"], v' && ok "messages: a failed fetch is shown, and loses nothing" || fail "messages fetch error"
 msg off >/dev/null; draft "Alice Wu" "while off"; msg --json | mj 'assert v["on"] is False and all(d["body"]!="while off" for d in v["drafts"])' && ok "messages off: drafts stay in the session" || fail "messages off again"

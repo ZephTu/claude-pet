@@ -1145,7 +1145,7 @@ async function readBoard(force) {
   try {
     const [boardText, sessionsText, agentsText, unreadText, jobsSig, msgsText] = await Promise.all([api("board"), api("sessions"), api("agents"),
       api("pet").catch(() => "{}"), (ui.mode === "jobs" || ui.mode === "projects") && typeof loadJobs === "function" ? loadJobs() : "",
-      api("messages").catch(() => "{}")]);   // (Windows, or an older pet: no Messages page)
+      api("messages").catch(() => null)]);   // not read: what it said last stands (Windows never answers: no page)
     // Reads overlap (a timer's, one after a save); an older one finishing last must not put back
     // what a newer one has already shown.
     if (readNo < ui.readDone) { if (force !== "timer") render(); return; }
@@ -1154,10 +1154,10 @@ async function readBoard(force) {
     // What only a session's dot and status words show (what it is running, its context) changes
     // with every tool call: that repaints those words in place (paintLive), not the whole page.
     const sessions = JSON.parse(sessionsText);
-    sig = boardText + "\u0001" + shapeOfSessions(sessions) + "\u0001" + agentsText + "\u0001" + JSON.stringify(Object.assign({}, pet, { dots: shapeOfDots(pet.dots) })) + "\u0001" + jobsSig + "\u0001" + msgsText
+    sig = boardText + "\u0001" + shapeOfSessions(sessions) + "\u0001" + agentsText + "\u0001" + JSON.stringify(Object.assign({}, pet, { dots: shapeOfDots(pet.dots) })) + "\u0001" + jobsSig + "\u0001" + (msgsText ?? ui.msgsText)
       + "\u0001" + dayIn(0);   // a new day brings back what was put off until it
     ui.board = JSON.parse(boardText);
-    if (typeof takeMessages === "function") takeMessages(msgsText);   // see messages.js
+    if (msgsText !== null && typeof takeMessages === "function") { ui.msgsText = msgsText; takeMessages(msgsText, readNo); }   // see messages.js
     for (const [id, p] of Object.entries(ui.statusPending)) {
       if (p.after !== undefined && readNo > p.after) delete ui.statusPending[id];   // read after the save: hq has it
       else { const t = taskById(id); if (t) t.status = p.status; }
@@ -7846,7 +7846,7 @@ document.addEventListener("mousemove", (ev) => {
   if (ui.pointerDown && ev.buttons === 0) { ui.pointerDown = false; flushPending(); }
 }, true);
 document.addEventListener("mouseover", (ev) => {
-  const over = Boolean(ev.target.closest && ev.target.closest(".approve"));
+  const over = Boolean(ev.target.closest && ev.target.closest('.approve, [data-action="mx-send"]'));
   if (over === Boolean(ui.overApprove)) return;
   ui.overApprove = over;
   if (!over) flushPending();

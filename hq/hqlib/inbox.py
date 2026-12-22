@@ -763,7 +763,9 @@ def claude_answer(claude, prompt, system, schema, model, images=None):
            "--json-schema", json.dumps(schema), "--system-prompt", system]
     dirs = sorted({os.path.dirname(i) for i in images or []})
     if dirs:
-        cmd += ["--tools", "Read", "--allowedTools", "Read"] + [a for d in dirs for a in ("--add-dir", d)]
+        # Not --allowedTools Read: that lets it read any file, and what it is shown was written by others.
+        # In these folders Read needs no permission; elsewhere it is refused (nobody is there to ask).
+        cmd += ["--tools", "Read"] + [a for d in dirs for a in ("--add-dir", d)]
     else:
         cmd += ["--tools", ""]
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_SESSION") and k not in FEED_SECRET_ENV}

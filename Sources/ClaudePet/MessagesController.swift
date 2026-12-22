@@ -13,7 +13,10 @@ final class MessagesController {
     private var timer: Timer?
     private var fetching = false
 
-    func start() { schedule(15) }
+    func start() {
+        schedule(15)
+        settle(after: 25)       // a countdown the last run left behind
+    }
 
     /// What the page shows: a file hq writes with every change, so reading it starts no process. Without
     /// one, whether there is a zuliprc to turn the page on with; "{}" hides the page.
@@ -41,7 +44,7 @@ final class MessagesController {
         switch what {
         case "on", "off", "fetch": timeout = 120
         case "reply", "done", "back", "drop", "restore", "unqueue": break
-        case "edit", "queue": pass("text", "to")
+        case "edit", "queue": pass("text", "to", "shown")
         case "ai", "review":
             guard let claude = await BoardBridge.findClaude() else {
                 return (nil, L("can't find the claude command", "找不到 claude 命令"))
@@ -65,8 +68,20 @@ final class MessagesController {
     private func send(_ id: String, at: Date) async {
         // A little over: hq refuses to send before the time.
         try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow) + 0.2))
-        _ = await BoardBridge.hq(["messages", "--json", "--", "send", id], timeout: 90)
+        let r = await BoardBridge.hq(["messages", "--json", "--", "send", id], timeout: 90)
         await changed()
+        if r.1 != nil { settle(after: 20) }
+    }
+
+    /// hq turns a countdown nobody finished back into a draft (15 s past its end, `MSG_LATE`), but only when
+    /// it is run: without this the card would say "Sending…" until the next fetch.
+    private func settle(after delay: TimeInterval) {
+        Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard Self.isOn, BoardBridge.hqInstalled else { return }
+            _ = await BoardBridge.hq(["messages", "--json", "--", "settle"], timeout: 30)
+            await changed()
+        }
     }
 
     private func schedule(_ delay: TimeInterval) {
