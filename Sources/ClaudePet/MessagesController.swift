@@ -43,7 +43,8 @@ final class MessagesController {
         var timeout: TimeInterval = 30
         switch what {
         case "on", "off", "fetch": timeout = 120
-        case "reply", "done", "back", "drop", "restore", "unqueue", "lookup": break
+        case "reply", "done", "back", "drop", "restore", "unqueue": break
+        case "lookup": timeout = 90
         case "edit", "queue": pass("text", "to", "shown")
         case "ai", "review":
             guard let claude = await BoardBridge.findClaude() else {

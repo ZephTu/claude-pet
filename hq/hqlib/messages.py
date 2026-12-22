@@ -19,7 +19,7 @@ from .comments import (
     atlassian_conf, COMMENT_MAX_CHARS, COMMENT_NAMES, comment_look_up, comment_people, comment_post, Unsure,
 )
 from .feeds import (
-    feed_configured, feed_open, feed_since, FeedError, zulip_conf, zulip_conversations, zulip_get, zulip_read,
+    feed_configured, feed_open, feed_since, FeedError, site_setting, zulip_conf, zulip_conversations, zulip_get, zulip_read,
 )
 
 
@@ -284,8 +284,10 @@ def msg_fetch():
         except OSError:
             return {"new": 0, "busy": True}
         try:
-            msg_look_up()
-            return _msg_fetch()
+            try:
+                return _msg_fetch()
+            finally:
+                msg_look_up()       # after Zulip: a Jira that doesn't answer holds nothing up
         except FeedError as e:
             err = str(e)
             with msg_edit() as st:
@@ -442,7 +444,7 @@ def msg_resolve_open(conf, only=None):
     """Looks up the drafts whose recipient isn't known yet among everyone on Zulip (`only`: this one,
     and a lookup that fails is an error)."""
     st = msg_state()
-    if not any(d["state"] == "draft" and not d.get("to") and d.get("name") and only in (None, d["id"]) for d in st["drafts"]):
+    if not any(d["state"] == "draft" and not d.get("ch") and not d.get("to") and d.get("name") and only in (None, d["id"]) for d in st["drafts"]):
         return
     try:
         people = zulip_people(conf, st.get("me"))
@@ -452,7 +454,7 @@ def msg_resolve_open(conf, only=None):
         return      # the next fetch, or sending it, tries again
     with msg_edit() as st:
         for d in st["drafts"]:
-            if d["state"] == "draft" and not d.get("to") and d.get("name") and only in (None, d["id"]):
+            if d["state"] == "draft" and not d.get("ch") and not d.get("to") and d.get("name") and only in (None, d["id"]):
                 msg_address(st, d, d["name"], people)
 
 
@@ -477,7 +479,7 @@ def msg_look_up(only=None):
             if e.code != 404:
                 if only:
                     raise
-                continue            # the next fetch, or sending it, tries again
+                return          # nor would the others get an answer now: the next fetch tries again
             err = {"kind": "who", "text": str(e)}
         with msg_edit() as st:
             d = msg_draft(st, was["id"])
@@ -547,15 +549,17 @@ def take_drafts(text, task, sid):
     for b in hq_blocks(text, ("draft",)):
         meta, body = draft_parse(b["body"])
         ch = meta.get("via", "").casefold()
-        if body and meta.get("to") and (ch == "zulip" or ch in COMMENT_NAMES):
+        if body and meta.get("to") and (ch == "zulip" or ch in COMMENT_NAMES and site_setting("jira")):
             found.append((None if ch == "zulip" else ch, meta["to"], body))
     if not found:
         return 0
+    def asked(ch, to):      # a short link to a page means another one in other letters
+        return to if ch == "confluence" else msg_norm(to)
     n = 0
     with msg_edit() as st:
-        for ch, who in dict.fromkeys((ch, msg_norm(to)) for ch, to, _ in found):
-            said = list(dict.fromkeys((to, body) for c, to, body in found if (c, msg_norm(to)) == (ch, who)))
-            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and msg_norm(d.get("asked")) == who]
+        for ch, who in dict.fromkeys((ch, asked(ch, to)) for ch, to, _ in found):
+            said = list(dict.fromkeys((to, body) for c, to, body in found if (c, asked(c, to)) == (ch, who)))
+            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and asked(ch, d.get("asked")) == who]
             fresh = [(to, body) for to, body in said if not any(body in (d["body"], d.get("first")) for d in mine)]
             old = [d for d in mine if d["state"] == "draft" and not d.get("edited") and (d.get("err") or {}).get("kind") != "unsure"
                    and not any(body in (d["body"], d.get("first")) for _, body in said)]
@@ -641,7 +645,7 @@ def msg_queue(did, text=None, to=None, shown=None):
             return d
         if d["body"] != saw["body"] or (saw["to"] and d.get("to") != saw["to"]):
             die("the draft changed meanwhile: look at it again before sending")
-        if d.get("to") and msg_norm(d["name"]) == msg_norm(saw["name"]) and (saw["to"] or not ch):
+        if d.get("to") and msg_norm(d["name"]) == msg_norm(saw["name"]) and (not ch or saw["to"] and to is None):
             c = st["convs"].get(d.get("key") or "")
             # edited: from here on it is the user's, and no session's newer version replaces it.
             d.update(state="queued", send_at=time.time() + MSG_DELAY, err=None, edited=True, shown=last_in(c) if c else 0)
@@ -677,7 +681,7 @@ def msg_send(did):
         if not err and not (msg_account(st, conf) if not ch else all(d["to"].get(k) == conf[k] for k in ("site", "email"))):
             err = {"kind": "refused", "text": f"the {COMMENT_NAMES.get(ch, 'Zulip')} account changed"}
             if ch:
-                d["to"] = None      # looked up again as the new one
+                d.update(name=d["to"]["url"] if ch == "confluence" else d["name"], to=None)      # looked up again as the new one
         if err:
             d.update(state="draft", send_at=None, err=err)
             return d
@@ -905,7 +909,8 @@ def cmd_messages(args):
         with msg_edit():        # what msg_settle does
             out = {}
     elif a == "lookup":
-        msg_look_up()
+        if msg_on():
+            msg_look_up()
         out = {}
     elif a == "fetch":
         if not msg_on():

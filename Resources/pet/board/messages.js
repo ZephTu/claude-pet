@@ -36,7 +36,7 @@ function takeMessages(text, readNo) {
   for (const d of v.drafts || []) if (d.state === "queued" || d.state === "sending") mx.going.add(d.id);
   if (!v.convs) return;
   // A session's comment names an issue or a page: have its title looked up, once, for the card to show.
-  const unknown = v.drafts.filter((d) => d.ch && !d.to && !d.err && !mx.asked.has(d.id + d.name));
+  const unknown = !v.on ? [] : v.drafts.filter((d) => d.ch && !d.to && !d.err && !mx.asked.has(d.id + d.name));
   if (unknown.length) {
     unknown.forEach((d) => mx.asked.add(d.id + d.name));
     mxAct("lookup").then(() => refresh("timer"), () => { /* the next fetch tries again */ });

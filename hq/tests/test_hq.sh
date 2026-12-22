@@ -3428,12 +3428,18 @@ echo refuse > "$AT/how"; msg queue "$C3" --text "again" >/dev/null; ripe; msg se
 echo drop > "$AT/how"; msg queue "$C3" >/dev/null; ripe; msg send "$C3" --json | mj 'assert v["state"]=="draft" and v["err"]["kind"]=="unsure", v' && [ "$(wc -l <"$AT/posted" | tr -d ' ')" = 1 ] && ok "comments: refused, or the answer lost: a draft again that says so" || fail "comments unsure"
 rm -f "$AT/how" "$AT/posted"; msg queue "$C3" >/dev/null; ripe; HQ_JIRA_EMAIL=other@example.com msg send "$C3" --json | mj 'assert v["state"]=="draft" and "Jira account changed" in v["err"]["text"], v' && [ ! -e "$AT/posted" ] && msg drop "$C3" >/dev/null && ok "comments: not as another account" || fail "comments account"
 C4="$(HQ_JIRA_SITE=http://127.0.0.1:9 cdraft QA-7 Jira 'offline')"; HQ_JIRA_SITE=http://127.0.0.1:9 msg lookup >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert not d.get("to") and not d.get("err"), d' && msg fetch >/dev/null && msg --json | mj 'd=v["drafts"][0]; assert d["to"]["key"]=="QA-7", d' && msg drop "$C4" >/dev/null && ok "comments: a failed lookup is made again by the next fetch" || fail "comments lookup again"
+C5="$(cdraft 'https://[your-site].example/browse/QA-7' Jira 'odd link')"; msg fetch >/dev/null && msg --json | mj 'd=v["drafts"][0]; assert d["err"]["kind"]=="who", d' && msg fetch >/dev/null \
+  && msg --json | mj 'd=v["drafts"][0]; assert d["err"] and d["err"]["kind"]=="who" and not v["error"], (d, v["error"])' && msg drop "$C5" >/dev/null && ok "comments: a link that is no URL leaves the fetch alone, and the card keeps its error" || fail "comments odd link"
+C6="$(cdraft '[QA-7](https://x.example)' Jira 'x')"; msg drop "$C6" >/dev/null; C6="$(cdraft QA-7 Jira 'unseen title')"; msg lookup >/dev/null
+msg queue "$C6" --to QA-7 --shown QA-7 --json | mj 'assert v["state"]=="draft" and v["to"]["key"]=="QA-7", v' && msg queue "$C6" --shown QA-7 --json | mj 'assert v["state"]=="queued", v' && msg unqueue "$C6" >/dev/null && msg drop "$C6" >/dev/null \
+  && ok "comments: clicked while the card still showed the bare key, one waits for a second click" || fail "comments unseen title"
+N="$(msg --json | mj 'print(len(v["drafts"]))')"; printf '```draft\nto: QA-7\nvia: Jira\n\nno site\n```\n' | HQ_JIRA_SITE= say sess-m1 >/dev/null; [ "$(msg --json | mj 'print(len(v["drafts"]))')" = "$N" ] && ok "comments: without a Jira site none is taken" || fail "comments without a site"
 grep -rq "tok\b" "$T/root/secretary/messages" && fail "the Jira token is in the messages folder"
 stop_server "$AT" "$ATPID"; unset HQ_JIRA_SITE HQ_JIRA_EMAIL HQ_JIRA_TOKEN; "$HQ" site jira "$JSITE" >/dev/null
 python3 - "$SRC" <<'PY' && ok "Markdown to Atlassian's format: lists in lists, code, tables, quotes, links" || fail "adf"
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from hqlib.comments import adf, comment_target as t
+from hqlib.comments import adf, adf_names as names, comment_target as t
 def flat(n):
     if n["type"] == "text": return n["text"] + "".join("/" + m["type"] for m in n.get("marks", []))
     return n["type"] + ("(" + " ".join(map(flat, n["content"])) + ")" if n.get("content") else "")
@@ -3450,9 +3456,18 @@ is_("- a\ntext", "bulletList(listItem(paragraph(a))) paragraph(text)")
 is_("## h\n> q\n\n---", "heading(h) blockquote(paragraph(q)) rule")
 is_("|a|b|\n|-|-|\n|1|", "table(tableRow(tableHeader(paragraph(a)) tableHeader(paragraph(b))) tableRow(tableCell(paragraph(1)) tableCell(paragraph)))")
 is_("```\nnever closed", "codeBlock(never closed)")
+is_("|a|\n|-|\n|`p||q`|r|", "table(tableRow(tableHeader(paragraph(a)) tableHeader(paragraph)) tableRow(tableCell(paragraph(p||q/code)) tableCell(paragraph(r))))")
+is_("## Port to C#", "heading(Port to C#)")
+is_("```12:15:src/a.py\n# x\n```\ny", "paragraph(12:15:src/a.py) codeBlock(# x) paragraph(y)")
+is_("```make\nall:\n\tcc x\n```", "codeBlock(all:\n\tcc x)")
+is_("https://e.com/A_(b)", "paragraph(https://e.com/A_(b)/link)")
+got = adf("**cc @**Al Wu** now** `f(@**kw**)`", {"Al Wu": "1"})["content"][0]["content"]
+assert [n["type"] for n in got] == ["text", "mention", "text", "text", "text"] and names("**cc @**Al Wu** now** `f(@**kw**)`") == ["Al Wu"], got
+for odd in ("- " * 600 + "x", " ".join("`" * i + "x" for i in range(1, 240)), "> " * 5000 + "x"):
+    adf(odd)
 S = "https://x.atlassian.net"
 for ch, text, want in [("jira", "qa-1", "QA-1"), ("jira", S + "/browse/QA-1?focusedCommentId=3", "QA-1"), ("jira", S + "/jira/software/projects/QA/boards/1?selectedIssue=QA-2", "QA-2"),
-                       ("jira", "https://y.net/browse/QA-1", None), ("confluence", "123", "123"), ("confluence", S + "/wiki/pages/viewpage.action?pageId=77", "77"),
+                       ("jira", "https://y.net/browse/QA-1", None), ("jira", "[QA-1](" + S + "/browse/QA-1)", "QA-1"), ("jira", "https://[x].net/browse/QA-1", None), ("confluence", "123", "123"), ("confluence", S + "/wiki/pages/viewpage.action?pageId=77", "77"),
                        ("confluence", S + "/wiki/spaces/A/pages/edit-v2/88", "88"), ("confluence", S + "/wiki/x/CQA", "9"), ("confluence", "Test plan", None)]:
     assert t(ch, text, S) == want, (ch, text, t(ch, text, S))
 PY
