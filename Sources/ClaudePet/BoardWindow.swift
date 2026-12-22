@@ -509,7 +509,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "resume":
             return await resume(task: str("task"), session: str("session"), dir: str("dir"),
                                 place: str("where"), skip: body["skip"] as? Bool ?? false, name: str("name"),
-                                focus: body["focus"] as? Bool ?? true, closeOrca: body["closeOrca"] as? Bool ?? false)
+                                focus: body["focus"] as? Bool ?? true, closeOrca: body["closeOrca"] as? Bool ?? false,
+                                text: str("text"))
         case "attach": return await openInTerminal(place: str("where"), dir: NSHomeDirectory(),
                                                     command: [await claudePath() ?? "claude", "attach", str("session")],
                                                     title: "attach " + str("session").prefix(8))
@@ -732,8 +733,13 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// restart, would resume it a second time once its workspace is opened. Then nothing is
     /// done and the answer says `orcaAsleep`: the board asks, and comes back with `closeOrca`
     /// to have those tabs closed first (or resumes in Orca instead).
+    ///
+    /// `text`: a message for it, given to `claude --resume` as its prompt. `delivered` in the answer
+    /// says the command carried it. Without that — Orca wakes a sleeping tab and resumes by itself,
+    /// or it was running already — the board sends the message once the session is up.
     private func resume(task: String, session: String, dir rawDir: String, place: String, skip: Bool,
-                        name: String = "", focus: Bool = true, closeOrca: Bool = false) async -> (Any?, String?) {
+                        name: String = "", focus: Bool = true, closeOrca: Bool = false,
+                        text: String = "") async -> (Any?, String?) {
         guard session.range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#,
                             options: .regularExpression) != nil else { return (nil, L("not a session id", "不是有效的 session id")) }
         let dir = (rawDir as NSString).expandingTildeInPath
@@ -754,9 +760,11 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // Running already — in a terminal the pet records, or in an Orca tab (woken while the
             // board asked about it): a second copy in another terminal would write the same
             // conversation.
-            if Self.isLive(session) { return (nil, Self.runningAlready) }
+            // With a message to deliver that is no error: it goes to the one that runs.
+            let running: (Any?, String?) = text.isEmpty ? (nil, Self.runningAlready) : (["ok": true, "session": session, "running": true], nil)
+            if Self.isLive(session) { return running }
             let orca = await orcaHold(session: session)
-            if orca.running { return (nil, Self.runningAlready) }
+            if orca.running { return running }
             if !orca.asleep.isEmpty {
                 guard closeOrca else { return (["ok": false, "session": session, "orcaAsleep": true], nil) }
                 if let err = await closeOrcaPlaces(orca.asleep, session: session) { return (nil, err) }
@@ -765,22 +773,50 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         let bound = await hq(["bind", task, "--session=\(session)"])
         if let err = bound.1 { return (nil, err) }
         let cmd = [claude, "--resume", session] + (skip ? [Self.skipFlag] : [])
+        var promptFile: String?
+        if !text.isEmpty {
+            do { promptFile = try Self.savePrompt(text) }
+            catch { return (nil, L("could not save the message: \(error.localizedDescription)", "消息没能保存：\(error.localizedDescription)")) }
+        }
+        func answer(_ more: [String: Any], delivered: Bool = true) -> (Any?, String?) {
+            var r: [String: Any] = ["ok": true, "session": session, "where": into].merging(more) { $1 }
+            if promptFile != nil, delivered { r["delivered"] = true }
+            return (r, nil)
+        }
         // The tab keeps the session's own name, as the pet and the board show it.
         let title = name.isEmpty ? "\(task) \(session.prefix(8))" : String(name.prefix(60))
         // Orca knows which tab it has this session in, asleep after a restart too — go back there.
-        if into == "orca", let back = await resumeInOrcaPlace(session: session, dir: dir, command: cmd, focus: focus) {
+        if into == "orca", let back = await resumeInOrcaPlace(session: session, dir: dir, command: cmd, focus: focus, promptFile: promptFile) {
             return back
         }
         // A tab this session ran in before — kept by Orca or Terminal across a restart, or left
         // behind by Stop — is reused rather than opening a second one beside it.
-        if let reused = await resumeInIdleTab(place: into, title: title, dir: dir, command: cmd, focus: focus) {
-            return (["ok": true, "session": session, "where": into, "reused": reused], nil)
+        if let reused = await resumeInIdleTab(place: into, title: title, dir: dir, command: cmd, focus: focus, promptFile: promptFile) {
+            return answer(["reused": reused])
         }
-        let opened = await openInTerminal(place: into, dir: dir, command: cmd, title: title, focus: focus)
+        let opened = await openInTerminal(place: into, dir: dir, command: cmd, title: title, focus: focus, promptFile: promptFile)
         // Orca couldn't make a tab: nothing was typed anywhere, so the board offers the other
         // terminals (only for this failure — after one that may have typed the command, not).
         if into == "orca", let err = opened.1 { return (["ok": false, "session": session, "orcaNoTab": true, "message": err], nil) }
-        return opened.1 == nil ? (["ok": true, "session": session, "where": into], nil) : opened
+        return opened.1 == nil ? answer([:]) : opened
+    }
+
+    /// A message on its way into a resumed session's command line (`shellLine`'s promptFile), in a
+    /// folder only the user can read. The shell reads it a moment later, so it isn't deleted here:
+    /// the ones a day old go when the next is written.
+    private static func savePrompt(_ text: String) throws -> String {
+        let fm = FileManager.default
+        let dir = fm.homeDirectoryForCurrentUser.appending(path: ".claude/hq/state/prompts")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        for f in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let at = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let at, Date().timeIntervalSince(at) > 86400 { try? fm.removeItem(at: f) }
+        }
+        let url = dir.appending(path: UUID().uuidString.lowercased() + ".txt")
+        // A message that starts with "-" would be read as an option; a leading space keeps it the prompt.
+        try Data((text.hasPrefix("-") ? " " + text : text).utf8).write(to: url)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return url.path
     }
 
     private static var runningAlready: String {
@@ -804,9 +840,9 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// after a failed `cd`, so a tab the board opened never lingers. Every word — the task title in
     /// `--name`, the prompt with a todo's text in it — is typed, so control characters go
     /// (`BoardSend.shellLine`).
-    private static func shellLine(dir: String, command: [String]) -> String {
+    private static func shellLine(dir: String, command: [String], promptFile: String? = nil) -> String {
         // A board started with HQ_ROOT (tests, a second root) passes it on to the new session.
-        BoardSend.shellLine(dir: dir, command: command, hqRoot: ProcessInfo.processInfo.environment["HQ_ROOT"])
+        BoardSend.shellLine(dir: dir, command: command, hqRoot: ProcessInfo.processInfo.environment["HQ_ROOT"], promptFile: promptFile)
     }
 
     /// Types `command` into a tab titled `title` that sits at a shell prompt with no Claude Code
@@ -814,8 +850,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// such tab (then the caller opens a new one). Only Orca and Terminal.app can tell whether a
     /// tab is idle; anything uncertain counts as busy, so a running program is never typed into.
     private func resumeInIdleTab(place: String, title: String, dir: String, command: [String],
-                                 focus: Bool) async -> String? {
-        let line = Self.shellLine(dir: dir, command: command)
+                                 focus: Bool, promptFile: String? = nil) async -> String? {
+        let line = Self.shellLine(dir: dir, command: command, promptFile: promptFile)
         let occupied = Self.liveTerminalHandles()
         switch place {
         case "orca":
@@ -855,8 +891,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// wakes to a bare prompt and stays there (Stop had ended it before the restart). A tab Stop
     /// left at a shell prompt gets the resume command; one that already runs the session is only
     /// brought forward; one another session or program runs in is left alone.
+    /// The message in `promptFile` goes along only when the command is typed at once; a woken tab
+    /// answers without `delivered`, and gets the plain command if it needs one.
     private func resumeInOrcaPlace(session: String, dir: String, command: [String],
-                                   focus: Bool) async -> (Any?, String?)? {
+                                   focus: Bool, promptFile: String? = nil) async -> (Any?, String?)? {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID) else { return nil }
         let cli = app.appending(path: "Contents/Resources/bin/orca").path
         let asked = await Self.run(cli, ["agent", "show", session, "--json"], timeout: Self.orcaTimeout)
@@ -878,7 +916,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         let line = Self.shellLine(dir: dir, command: command)
         /// Types the resume command; an error when Orca doesn't confirm it — falling back to
         /// another tab then could type it twice.
-        func type(_ handle: String) async -> String? {
+        func type(_ handle: String, _ line: String) async -> String? {
             let sent = await Self.run(cli, ["terminal", "send", "--terminal", handle, "--text", line, "--enter", "--json"],
                                       timeout: Self.orcaSendTimeout)
             guard sent.status == 0, TerminalTarget.orcaSwitchSucceeded(sent.out) else {
@@ -901,9 +939,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             await bringForward(handle)
             return done(handle, false)
         case .type(_, let handle)?:
-            if let err = await type(handle) { return (nil, err) }
+            if let err = await type(handle, Self.shellLine(dir: dir, command: command, promptFile: promptFile)) { return (nil, err) }
             await bringForward(handle)
-            return done(handle, false)
+            let typed: [String: Any] = ["ok": true, "session": session, "where": "orca", "reused": handle]
+            return (promptFile == nil ? typed : typed.merging(["delivered": true]) { $1 }, nil)
         case nil:
             return nil   // every tab it is in runs something else
         case .wake(let place)?:
@@ -933,7 +972,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                     return (h, nil)
                 case .type(let h):
                     if h != seen { await bringForward(h) }
-                    return (h, await type(h))   // once
+                    return (h, await type(h, line))   // once
                 case .wait(let h?) where h != seen:
                     seen = h
                     await bringForward(h)
@@ -1167,8 +1206,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// `focus: false` opens the tab in the background and leaves the terminal app where it was —
     /// the user carries on from the board (its conversation window), not the terminal.
     private func openInTerminal(place: String, dir: String, command: [String], title: String,
-                                focus: Bool = true) async -> (Any?, String?) {
-        let line = Self.shellLine(dir: dir, command: command)
+                                focus: Bool = true, promptFile: String? = nil) async -> (Any?, String?) {
+        let line = Self.shellLine(dir: dir, command: command, promptFile: promptFile)
         switch place {
         case "orca":
             guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID) else {

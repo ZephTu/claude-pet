@@ -1502,7 +1502,8 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .taskwin { position: fixed; inset: 0; background: var(--scrim); z-index: 20; display: flex; align-items: center; justify-content: center;
   padding: calc(24px + var(--safe-top)) 24px 24px; }
 .taskwin[hidden] { display: none; }
-.tw-win { container: taskwin / inline-size; width: min(1240px, 100%); height: min(940px, 100%); display: flex; flex-direction: column; overflow: hidden;
+/* As big as the screen allows: nearly all of a laptop's, four fifths of a large one's width. */
+.tw-win { container: taskwin / inline-size; width: min(100%, max(1240px, 80vw), 2200px); height: 100%; display: flex; flex-direction: column; overflow: hidden;
   background: var(--panel); border-radius: 14px; box-shadow: var(--shadow), 0 0 0 1px var(--line); }
 .tw-st { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tw-st .dr-status { flex: 1; min-width: 0; }
@@ -1520,10 +1521,12 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .tw-acts .icon { opacity: 1; }
 .tw-tabs .launch { flex: none; }
 .tw-tabs .launch .menu { left: 0; right: auto; }
-.tw-two { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: minmax(0, 1fr); }
+.tw-two { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 32%, 560px); grid-template-rows: minmax(0, 1fr); }
 .tw-left { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
 #tw-conv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #tw-conv .peek-body { min-height: 0; }
+/* In a wide window words keep a line you can read back along; tables and code take the room. */
+#tw-conv .md > :is(p, ul, ol, h4, blockquote) { max-width: 1080px; }
 #tw-conv .tw-none { padding: 40px 20px; text-align: center; }
 #tw-foot { flex: none; max-height: 62%; display: flex; flex-direction: column; min-height: 0; }
 #tw-foot .pfoot { flex: none; }

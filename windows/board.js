@@ -325,7 +325,10 @@ async function launchBackground(claude, task, name, dir, prompt, skip) {
  * session in, or a tab it ended in (resumeInOrca, resumeInWT); otherwise it opens a new tab. A background place opens a terminal instead: there is nothing to attach to.
  * In Windows Terminal it first refuses a session running already, answers `orcaAsleep` when Orca
  * still keeps the session in a sleeping tab, and with `closeOrca` closes those tabs (PetResume's
- * orca-asleep / orca-close); `orcaNoTab` when Orca couldn't open a tab. */
+ * orca-asleep / orca-close); `orcaNoTab` when Orca couldn't open a tab.
+ * `text`: a message for it, given to `claude --resume` as its prompt; `delivered` in the answer
+ * says the command carried it. In an Orca tab it never does (the tab may be woken or running
+ * already): the board sends it once the session is up. */
 async function resume(body, win) {
   const sid = str(body, "session");
   if (!UUID.test(sid)) return { error: L("not a session id", "不是有效的 session id") };
@@ -343,6 +346,7 @@ async function resume(body, win) {
     // board asks first, then sends closeOrca. Before the bind: a cancelled question binds nothing.
     if (into !== "orca") {
       const a = await board({ op: "orca-asleep", session: sid }, 25000);
+      if (!a.error && a.result && a.result.running && str(body, "text")) return { result: { ok: true, session: sid, running: true } };
       if (!a.error && a.result && a.result.running) return { error: L("This session is running already — Jump to it instead of resuming it again", "这个 session 已经在跑了——用 Jump 过去，不要再续上一份") };
       if (!a.error && a.result && a.result.asleep > 0) {
         if (body.closeOrca !== true) return { result: { ok: false, session: sid, orcaAsleep: true } };
@@ -355,13 +359,20 @@ async function resume(body, win) {
     // The tab keeps the session's own name, as the pet and the board show it.
     const title = str(body, "name") ? str(body, "name").slice(0, 60) : `${task} ${sid.slice(0, 8)}`;
     const command = [claude, "--resume", sid].concat(body.skip === true ? [SKIP_FLAG] : []);
-    const back = into === "orca" ? await resumeInOrca(sid, title, dir, command, body.focus !== false)
-      : into === "terminal" ? await resumeInWT(sid, dir, command, body.focus !== false) : null;
-    if (back) return back;
-    const opened = await openInTerminal(into, dir, command, title, body.focus !== false, win);
+    const text = str(body, "text").replace(/^-/, " -");   // a leading "-" would read as an option
+    const said = text ? command.concat([text]) : command;
+    const mark = (r) => { if (text && r.result && r.result.ok) r.result.delivered = true; return r; };
+    if (into === "orca") {
+      const back = await resumeInOrca(sid, title, dir, command, body.focus !== false);
+      if (back) return back;
+    } else if (into === "terminal") {
+      const back = await resumeInWT(sid, dir, said, body.focus !== false);
+      if (back) return mark(back);
+    }
+    const opened = await openInTerminal(into, dir, said, title, body.focus !== false, win);
     // Orca couldn't make a tab: nothing typed anywhere, so the board offers the other terminal.
     if (opened.error && into === "orca") return { result: { ok: false, session: sid, orcaNoTab: true, message: opened.error } };
-    return opened.error ? opened : { result: { ok: true, session: sid, where: into } };
+    return opened.error ? opened : mark({ result: { ok: true, session: sid, where: into } });
   } finally {
     // Held a little past the answer: the tab is still starting, and a second click would open another.
     setTimeout(() => resuming.delete(sid), 3000);

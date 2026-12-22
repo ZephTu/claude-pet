@@ -187,7 +187,7 @@ function startMode() {
 const ui = {
   board: null, sessions: [], peekOpen: new Set(), peeks: {}, hlSession: null, hlTimer: 0,
   conv: null, twView: "conv", askFold: new Set(),   // the open task's window: its conversation, the half a narrow one shows, folded questions
-  drafts: {}, outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
+  drafts: {}, attBusy: new Map(), outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
   mode: startMode(),
   // The task open in the side drawer ("@sessions": the list of live sessions), and whether the
   // boards show a column of recently finished tasks.
@@ -1354,6 +1354,13 @@ function resumePlace(r) {
   const p = launchPlace();
   return { place: p === "bg" ? "terminal" : p, why: T("where new sessions open", "新 session 默认开在这里") };
 }
+// An ended session of a task that a message can bring back (`claude --resume`, with the message):
+// what Resume needs to know, or null. Not one that is running, nor one not (yet) in the task's history.
+function resumeFor(sid, task) {
+  if (!sid || sid === SEC || !task || !taskById(task) || ui.sessions.some((s) => s.sessionId === sid)) return null;
+  const r = historyRow(task, sid);
+  return r ? { task, dir: r.cwd || "", name: r.title || "", place: resumePlace(r).place } : null;
+}
 const historyRow = (task, sid) => (((ui.history[task] || {}).rows) || []).find((r) => r.sessionId === sid);
 const resumeTip = (r) => {
   const { place, why } = resumePlace(r);
@@ -1399,8 +1406,12 @@ function drawOrcaAsk() {
   box.querySelector("[data-action=orca-ask-cancel]").focus();
 }
 // The box is shared with the finish question (drawFinishAsk): only ever one of them is up.
-function closeOrcaAsk() {
+// A message that was waiting on the answer (pumpResume) goes back to "not sent" unless the
+// answer is a Resume (`answered`).
+function closeOrcaAsk(answered) {
+  const a = ui.orcaAsk;
   ui.orcaAsk = null;
+  if (a && !answered) obHeld(a.session, T("not resumed", "没有恢复"));
   const box = $("#confirm");
   if (box.dataset.ask === "orca") { box.hidden = true; box.innerHTML = ""; delete box.dataset.ask; }
 }
@@ -1622,7 +1633,7 @@ function render() {
   else for (const id of ["needs-sum", "asks-h", "mytodos-h", "notes-h", "asks", "mytodos", "notes"]) { const el = $("#" + id); if (el && el.firstChild) el.innerHTML = ""; }
   renderCaptureAtts();
   renderSettings();
-  renderDrawer();
+  keepConvScroll(renderDrawer);
 
   document.querySelectorAll(".peek[data-sid]").forEach((p) => {
     const v = scrolls[p.dataset.sid];
@@ -3081,6 +3092,20 @@ function drawerStatus(t, ln) {
       : `<button class="more ${more ? "on" : ""}" data-action="status-more" data-task="${esc(t.id)}" title="${T("More", "更多")}">⋯</button>`
         + (more ? `<button class="give-up" data-action="drawer-status" data-task="${esc(t.id)}" data-s="abandoned" title="${T("Close it without finishing", "不做了，关掉这个任务")}">${T("Abandon", "放弃")}</button>` : "")}</div>`;
 }
+// Redraws around the open task's conversation without moving it. Its list isn't touched, but
+// WebKit lays the window out once with the new head still empty (the window is a query container),
+// the list is taller for that moment, and one read near its end has its scroll cut to fit — then
+// stays cut: every refresh pushed the newest lines out of view.
+function keepConvScroll(draw) {
+  const body = $("#tw-conv .peek-body");
+  if (!body) return draw();
+  const top = body.scrollTop, end = body.scrollHeight - top - body.clientHeight < 12;
+  const r = draw();
+  if (!body.isConnected) return r;   // rebuilt: drawPeek put it where it belongs
+  const want = end ? body.scrollHeight - body.clientHeight : top;
+  if (Math.abs(body.scrollTop - want) > 1) body.scrollTop = want;   // (setting it stops a glide)
+  return r;
+}
 const drawerTask = () => (ui.drawer && ui.drawer !== "@sessions" ? taskById(ui.drawer) || null : null);
 function renderDrawer() {
   const el = $("#drawer");
@@ -3231,11 +3256,13 @@ function dockAsks(t) {
 }
 const footGiven = (t) => (ui.askFold.has(t.id) ? [] : dockAsks(t).filter(askGiven));
 const recIdx = (a) => (askOpts(a) ? a.opts.options.map((x, i) => (x.rec ? i : -1)).filter((i) => i >= 0).slice(0, a.opts.multi ? undefined : 1) : []);
-const footWords = (t) => { const n = footGiven(t).length; return n ? T(`Send ${n} answer${n === 1 ? "" : "s"}`, `发送 ${n} 个回答`) : T("Send", "发送"); };
+// The session on show has ended, and a message would resume it.
+const footBack = (t) => { const m = ui.conv; return m && !m.live && !m.starting ? resumeFor(m.sid, t.id) : null; };
+const footWords = (t) => { const n = footGiven(t).length; return !n && footBack(t) ? T("Resume and send", "恢复并发送") : n ? T(`Send ${n} answer${n === 1 ? "" : "s"}`, `发送 ${n} 个回答`) : T("Send", "发送"); };
 function footOff(t) {
   const xs = footGiven(t), m = ui.conv, s = m && ui.sessions.find((x) => x.sessionId === m.sid);
   if (dockAsks(t).some((a) => ui.resolving.has(a.id))) return true;
-  return !xs.length && !(m && m.live && canSendNow(s));
+  return !xs.length && !(m && m.live && canSendNow(s)) && !footBack(t);
 }
 function taskFoot(t) {
   const m = ui.conv, asks = dockAsks(t), fold = ui.askFold.has(t.id);
@@ -3310,13 +3337,13 @@ async function taskSend(id) {
   const given = footGiven(t);
   if (!given.length) return send(m.sid);
   const k = m && "msg:" + m.sid;
-  const note = m && m.live ? { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] } : null;
+  const note = m && (m.live || footBack(t)) ? { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] } : null;
   const target = given.map(pushTarget).find((x) => x && m && x.sessionId === m.sid);
   const said = Boolean(note && (note.text || note.atts.length));
   if (said && target) { delete ui.drafts[k]; delete ui.atts[m.sid]; }
   await resolveAll(t.id, given.map((a) => a.id), true, { note: said && target ? note : null, noteTo: target, push: true });
   // None of the answers went to the session on show (they were an ended one's): the box is a message of its own.
-  if (said && !target && canSendNow(ui.sessions.find((x) => x.sessionId === m.sid))) send(m.sid);
+  if (said && !target && (footBack(t) || canSendNow(ui.sessions.find((x) => x.sessionId === m.sid)))) send(m.sid);
 }
 
 // ------------------------------------------------------------------ Focus
@@ -4374,7 +4401,8 @@ function redrawPeek(m) {
 }
 // Just the status line and Claude's todos, in place (the reply box is not touched, so this is safe
 // mid-composition too). False when the window has not drawn them yet: then the caller rebuilds.
-function drawPeekLive(m) {
+function drawPeekLive(m) { return m === ui.conv ? keepConvScroll(() => drawPeekLive0(m)) : drawPeekLive0(m); }
+function drawPeekLive0(m) {
   const box = convBox(m), live = box && box.querySelector(".plive");
   if (!live || m.secretary) return false;
   const s = ui.sessions.find((x) => x.sessionId === m.sid) || {};
@@ -4422,13 +4450,16 @@ function peekFoot(m, opt = {}) {
   const sent = !pbar && pd && pd.promptAsk && ui.qaSent && ui.qaSent.has(pd.promptAsk);
   const onPromptText = pbar ? T("Answer the prompt above first, then message it", "先处理上面的提问，再给它发消息")
     : sent ? T("Answered — it carries on in a moment", "已回答——它马上接着干") : ON_PROMPT();
+  // Ended, but one of its task's: what you write resumes it and goes along.
+  const back = !m.live && !m.starting && opt.button ? resumeFor(key, m.task) : null;
+  const backHint = back ? T(`Ended. Sending resumes it in ${PLACES[back.place]}, in the background — you stay here.`, `session 已结束。发送后会在 ${PLACES[back.place]} 后台恢复，你留在这里。`) : "";
   const noSend = m.starting ? T("Starting the session — you can type here as soon as it is up", "session 正在启动——起来后就可以在这里输入") : !m.live ? T("This session has ended — history only", "这个 session 已结束——只能看历史") : T("Not supported in this terminal", "这个终端不支持");
-  const why = canSend ? "" : m.starting ? T("Starting the session…", "session 正在启动…") : !m.live ? T("This session has ended.", "这个 session 已结束。") : T("Messaging isn't supported for this session's terminal yet — use Jump.", "还不支持给这个 session 的终端发消息——用 Jump。");
+  const why = canSend || back ? "" : m.starting ? T("Starting the session…", "session 正在启动…") : !m.live ? T("This session has ended.", "这个 session 已结束。") : T("Messaging isn't supported for this session's terminal yet — use Jump.", "还不支持给这个 session 的终端发消息——用 Jump。");
   return `<div class="send pfoot ${canSend || opt.button ? "" : "disabled"}" title="${why}">
-      <textarea class="grow" rows="1" data-key="msg:${esc(key)}" data-session="${esc(key)}" ${canSend ? "" : "disabled"}
-        placeholder="${prompt ? onPromptText : canSend ? opt.hint || T("Reply to this session — paste or drop images too", "回复这个 session——也可以粘贴或拖入图片") : noSend}">${esc(draft("msg:" + key))}</textarea>
+      <textarea class="grow" rows="1" data-key="msg:${esc(key)}" data-session="${esc(key)}" ${canSend || back ? "" : "disabled"}
+        placeholder="${back ? opt.hint || T("Write to it — it comes back and gets this", "写给它——会自动恢复并收到这条") : prompt ? onPromptText : canSend ? opt.hint || T("Reply to this session — paste or drop images too", "回复这个 session——也可以粘贴或拖入图片") : noSend}">${esc(draft("msg:" + key))}</textarea>
       ${opt.button ? photoButton(key) + opt.button : sendButton(key, canSend && !prompt)}
-    </div>${prompt ? `<div class="onprompt">${onPromptText}</div>` : ""}${canSend ? attachStrip(key) : ""}`;
+    </div>${prompt ? `<div class="onprompt">${onPromptText}</div>` : ""}${back ? `<div class="onprompt back">${backHint}</div>` : ""}${canSend || back ? attachStrip(key) : ""}`;
 }
 function drawPeek(toBottom, m = convTop()) {
   if (ui.composing) { ui.peekPending = ui.peekPending || { toBottom: false }; ui.peekPending.toBottom ||= Boolean(toBottom); return; }
@@ -5693,7 +5724,16 @@ function thumbnail(dataURL) {
 function readAsDataURL(file) {
   return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file); });
 }
-async function addImages(sid, files) {
+// ui.attBusy: images still being saved (a large screenshot takes a moment). A Send clicked right
+// after the paste waits for them (SENDS): with no words in the box there was nothing to send yet,
+// and the click did nothing.
+const SENDS = new Set(["send", "tw-send", "card-send", "resolve", "resolve-all"]);
+function addImages(sid, files) {
+  const p = Promise.resolve(ui.attBusy.get(sid)).then(() => addImages0(sid, files)).finally(() => { if (ui.attBusy.get(sid) === p) ui.attBusy.delete(sid); });
+  ui.attBusy.set(sid, p);
+  return p;
+}
+async function addImages0(sid, files) {
   let added = 0;
   for (const f of files) {
     if (!f || !/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { toast(T("Only PNG, JPEG, GIF or WebP images", "只支持 PNG、JPEG、GIF 或 WebP 图片"), true); continue; }
@@ -5809,6 +5849,14 @@ function outboxAdd(sid, item) {
   pumpOutbox(sid);
 }
 
+// The task a message's session is on, and — when it has ended — what resuming it with the message
+// takes (resumeFor).
+function obTask(sid, task) {
+  const s = ui.sessions.find((x) => x.sessionId === sid);
+  const id = task || (s && s.task) || (ui.conv && ui.conv.sid === sid && ui.conv.task) || "";
+  const back = s ? null : resumeFor(sid, id);
+  return { ...(id ? { task: id } : {}), ...(back ? { resume: back } : {}) };
+}
 async function send(sid) {
   const key = "msg:" + sid;
   const text = (ui.drafts[key] || "").trim();
@@ -5819,7 +5867,7 @@ async function send(sid) {
   const message = [text, ...images.map((a) => a.path)].filter(Boolean).join("\n");
   delete ui.drafts[key];
   delete ui.atts[sid];
-  outboxAdd(sid, { text, atts: images, message });
+  outboxAdd(sid, { text, atts: images, message, ...obTask(sid) });
 }
 // preset: a message of the secretary window's own ("Write one now", a quick question); the draft
 // in the box stays as it is.
@@ -5838,6 +5886,8 @@ async function pumpOutbox(sid) {
   clearTimeout(ui.obTimer[sid]);
   if (sid === SEC) return pumpSecretary(head);
   const s = ui.sessions.find((x) => x.sessionId === sid);
+  if (head.hold) return;   // its Resume waits on a question (drawOrcaAsk)
+  if (!s && head.resume) return pumpResume(sid, head);
   // A background session takes a message only between turns: wait for this one to end.
   const bg = s && sendExtra(s).bg;
   if (bg && (isBusy(sid) || Date.now() - (ui.obTurn[sid] || 0) < 5000)) { ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 3000); return; }
@@ -5867,6 +5917,61 @@ async function pumpOutbox(sid) {
   if (head.state !== "sent") toast(head.state === "unsure" ? T(`Maybe not sent: ${head.err}`, `可能没发出去：${head.err}`) : T(`Not sent: ${head.err}`, `没发出去：${head.err}`), true);
   outboxChanged(sid);
   pumpOutbox(sid);
+}
+// A message to an ended session: `claude --resume` with it, in the terminal the session last used,
+// in the background. The command carries the message (`delivered`), except into a tab Orca wakes
+// and resumes by itself, or a session that turns out to be running: then it is sent once the
+// session is up. "Delivered" only when the session is seen running; otherwise "maybe", as for any other.
+const OB_UP_MS = 60000;
+async function pumpResume(sid, head) {
+  const b = head.resume, t = taskById(b.task);
+  const end = (state, err) => {
+    Object.assign(head, { state, err: err || "" }, state === "sent" ? { sentAt: Date.now() } : {});
+    if (state !== "sent") toast(state === "unsure" ? T(`Maybe not sent: ${err}`, `可能没发出去：${err}`) : T(`Not sent: ${err}`, `没发出去：${err}`), true);
+    else setTimeout(() => { outboxPrune(sid, convsOf(sid)[0] || null); outboxChanged(sid); }, OB_SENT_MS + 100);
+    outboxChanged(sid);
+    pumpOutbox(sid);
+  };
+  head.state = "sending";
+  outboxChanged(sid);
+  let delivered = false;
+  if (!b.done) {
+    if (ui.resuming.has(sid)) { head.state = "wait"; ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 2000); return; }
+    ui.resuming.add(sid);
+    try {
+      const r = await apiObj("resume", { task: b.task, session: sid, dir: b.dir || (t && launchDir(t)) || "", where: b.place, skip: skipPerms(), name: b.name, focus: false, text: head.message });
+      if (r.orcaAsleep) {
+        if (ui.finishAsk || ui.orcaAsk || ui.closeAsk) return end("failed", T("answer the question on screen first, then send again", "先回答屏幕上的问题，再重发"));
+        head.state = "wait"; head.hold = true;
+        ui.orcaAsk = { task: b.task, session: sid, dir: b.dir, name: b.name, where: b.place, pick: false };
+        drawOrcaAsk();
+        return outboxChanged(sid);
+      }
+      if (r.orcaNoTab) return end("failed", r.message || T("Orca couldn't open a tab", "Orca 开不了标签页"));
+      delivered = r.delivered === true;
+    } catch (e) { return end("failed", String(e.message || e)); } finally { ui.resuming.delete(sid); }
+    b.done = true;
+  }
+  for (const m of convsOf(sid)) if (!m.live) { m.starting = true; m.startedAt = Date.now(); redrawPeek(m); }
+  delete ui.history[b.task];
+  const until = Date.now() + OB_UP_MS, up = () => ui.sessions.some((x) => x.sessionId === sid);
+  while (!up() && Date.now() < until) { await new Promise((ok) => setTimeout(ok, 1500)); if (!up()) await refresh(); }
+  if (delivered) { if (up()) ui.obTurn[sid] = Date.now(); return up() ? end("sent") : end("unsure", T("it hasn't come up yet — check its terminal", "还没看到它起来——去终端看一眼")); }
+  if (!up()) { delete b.done; return end("failed", T("it didn't come back up", "session 没有恢复起来")); }
+  // Up a moment ago: its input box needs one too.
+  delete head.resume;
+  head.state = "wait";
+  outboxChanged(sid);
+  ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 2500);
+}
+// The message a Resume question held back: sent once the session is up, or (`err`) not sent.
+function obHeld(sid, err) {
+  const x = obList(sid).find((y) => y.hold);
+  if (!x) return;
+  delete x.hold;
+  if (err) { x.state = "failed"; x.err = err; } else x.resume.done = true;
+  outboxChanged(sid);
+  if (!err) pumpOutbox(sid);
 }
 // The secretary answers one message at a time: what you send while it replies waits here and goes
 // when it is done.
@@ -5904,7 +6009,8 @@ function outboxAct(action, sid, id) {
   const x = list.find((y) => String(y.id) === String(id));
   if (!x) return;
   const drop = () => { ui.outbox[sid] = obList(sid).filter((y) => y !== x); if (!ui.outbox[sid].length) delete ui.outbox[sid]; };
-  if (action === "ob-retry") { x.state = "wait"; x.err = ""; }
+  // (Its session has ended since: sending again resumes it.)
+  if (action === "ob-retry") { x.state = "wait"; x.err = ""; delete x.resume; Object.assign(x, obTask(sid, x.task)); }
   else if (action === "ob-ok") drop();
   else if (action === "ob-edit") {
     // The ones waiting behind it come back too, after it: left here they would go out before it.
@@ -5939,7 +6045,7 @@ function outboxHtml(sid) {
   return `<div class="outbox">${list.map((x) => {
     const waitWord = held ? T("Waits for the one above", "等上一条处理完") : sid === SEC ? T("Sends when it is done replying", "它回完就发") : T("Waiting to send", "等待发送");
     if (x.state === "failed" || x.state === "unsure") held = true;
-    const word = { wait: waitWord, sending: T("Sending…", "发送中…"), sent: x.queued ? T("Delivered — queued until its turn ends", "已送达，排队等这一轮结束") : T("Delivered", "已送达"),
+    const word = { wait: waitWord, sending: x.resume ? T("Resuming it…", "正在恢复…") : T("Sending…", "发送中…"), sent: x.queued ? T("Delivered — queued until its turn ends", "已送达，排队等这一轮结束") : T("Delivered", "已送达"),
                    failed: T("Not sent", "没发出去"), unsure: T("May not have gone in — check its terminal", "可能没提交——去终端看一眼") }[x.state];
     const b = (action, label, title) => `<button class="btn small ${action === "ob-retry" ? "" : "ghost"}" data-action="${action}" data-session="${esc(sid)}" data-id="${x.id}"${title ? ` title="${esc(title)}"` : ""}>${label}</button>`;
     const edit = b("ob-edit", T("Edit", "放回输入框"), T("Put it back in the box to change it (with the ones waiting after it)", "放回输入框里改（后面等着的也一起放回）"));
@@ -6119,6 +6225,10 @@ document.addEventListener("click", async (ev) => {
     ui.armed = null;
     clearTimeout(ui.armTimer);
   }
+  if (SENDS.has(d.action) && ui.attBusy.size) {
+    await Promise.all(ui.attBusy.values());
+    if (d.action === "tw-send" && ui.drawer !== d.task) return;   // moved on meanwhile
+  }
   switch (d.action) {
     case "resolve": {
       // one answer per ask, even if the button is clicked again while it's being sent
@@ -6275,7 +6385,7 @@ document.addEventListener("click", async (ev) => {
       const ok = (k) => k && PLACES[k] && k !== "bg";
       const place = ok(d.where) ? d.where : ok(d.place) ? d.place : resumePlace(historyRow(d.task, d.session) || { sessionId: d.session }).place;
       ui.resumeMenu = null;
-      if (ui.orcaAsk) closeOrcaAsk();
+      if (ui.orcaAsk) closeOrcaAsk(true);
       if (el.closest("#toast")) $("#toast").hidden = true;
       ui.resuming.add(d.session);
       render();
@@ -6299,8 +6409,9 @@ document.addEventListener("click", async (ev) => {
           const tab = r.reused || r.woke ? T(`its old ${PLACES[place]} tab`, `原来的 ${PLACES[place]} 标签页`) : PLACES[place];
           toast(stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
           stayWith(d.session, d.name, d.task);
+          obHeld(d.session);
         }
-      } catch (e) { toast(String(e.message || e), true); } finally { ui.resuming.delete(d.session); }
+      } catch (e) { toast(String(e.message || e), true); obHeld(d.session, String(e.message || e)); } finally { ui.resuming.delete(d.session); }
       // Nothing was done while a question is up: its row stays as it is behind it.
       if (!asked) delete ui.history[d.task];
       render();

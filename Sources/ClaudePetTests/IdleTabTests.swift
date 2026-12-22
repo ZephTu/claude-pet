@@ -114,6 +114,8 @@ enum IdleTabTests {
                 !shellTyped.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F })
         t.check("shellLine: control characters become spaces, quotes stay quoted",
                 shellTyped == #"cd '/tmp/a b' && '/bin/claude' '--name' 'T-1 x rm -rf ~ ' 'fix it now please [201~ '\''q'\'''; exit 0"#)
+        t.check("shellLine: a prompt file is read by the shell as the last word",
+                BoardSend.shellLine(dir: "/d", command: ["c"], promptFile: "/p/it's.txt") == "cd '/d' && 'c' \"$(cat '/p/it'\\''s.txt')\"; exit 0")
         t.check("shellLine: HQ_ROOT is passed on, cleaned the same way",
                 BoardSend.shellLine(dir: "/d", command: ["c"], hqRoot: "/r\u{15}") == "cd '/d' && HQ_ROOT='/r ' 'c'; exit 0")
         t.check("orca receipt: input accepted only is unproven",
