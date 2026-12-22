@@ -230,7 +230,9 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    hold a per-card lock (`~/.claude/hq/state/locks/`). A turn that runs longer than two minutes
    without touching the card is reminded at the next prompt to bring the card up to date. So is
    one cut off that late by an interrupt or an API error, which fire no Stop hook: the entry in
-   `sessions.json` still says `turn_open`, and the transcript's tail says when it was cut off.
+   `sessions.json` still says `turn_open`, and the last thing the turn did in the transcript says
+   whether it was cut off or still runs (a message sent meanwhile, an API error it got over). One
+   still running keeps its `work_start`, so messages mid-turn don't restart the two minutes.
 
    `state:` lines replace the section together, so none is refused beside a good one (sent again on
    its own it would wipe the others): a heading or checkbox mark is taken off and the words kept,
@@ -242,9 +244,11 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    knew it (`card_seen`: status, next, a hash of the status section, the open todos). At its next
    prompt it is told, once, what differs: a todo ticked, dropped, added, reworded or given to
    someone else, a new status, next or status section — by you on the board, another session, or
-   HQ itself (autoclose). At most 10 lines. What its own `hq-update` changed is not repeated; what
-   you changed while its turn ran is. The move from `waiting-on-me` to `active` is left out: your
-   answer says it.
+   HQ itself (autoclose), or an `hq` command the session ran. At most 10 lines and about 3000
+   characters. What its own `hq-update` changed is not repeated; what you changed while its turn
+   ran is. When both set the same field, the reply's value is on the card, and the session is told
+   what it replaced (`card_notes`). The move from `waiting-on-me` to `active` is left out when the
+   same prompt brings your answer or a ticked `@me` todo.
 
    **The turn's echo.** The Stop hook also shows the user one line (a `systemMessage`, which
    the session does not see) of what the turn's blocks did: the status change (including the

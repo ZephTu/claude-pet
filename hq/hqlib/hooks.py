@@ -8,7 +8,7 @@ import sys
 import time
 
 from .core import (
-    block_items, gist, hq_blocks, now_iso, OPEN_STATUSES, resolved_items, RESOLVED_RE, ts_seconds,
+    block_items, gist, hq_blocks, now_iso, OPEN_STATUSES, resolved_items, RESOLVED_RE, ts_seconds, update_lines,
     WRITEBACK_MIN_TURN_SECONDS,
 )
 from .sessions import load_state, save_reply, update_session
@@ -67,32 +67,37 @@ def stale_text(meta):
             "date in this reply's hq-update block.")
 
 
-def cut_off_at(payload, since):
-    """When the turn begun at `since` was cut off — the user interrupted it, or an API error ended it —
-    from the transcript's tail, else None. Neither fires the Stop hook."""
+def turn_fate(payload, since):
+    """What became of the turn begun at `since` when no Stop hook ended it, from the transcript's tail:
+    ("cut", when) — the user interrupted it, or an API error ended it; neither fires Stop —,
+    ("running", None) when it is still going (this prompt was sent meanwhile; after an API error it
+    may have gone on by itself), or (None, None) when it did nothing. The last thing it did tells."""
     path = payload.get("transcript_path")
     if not path or not os.path.exists(path):
-        return None
+        return None, None
     with open(path, "rb") as f:
         f.seek(0, 2)
         f.seek(max(0, f.tell() - 400_000))
         tail = f.read().decode("utf-8", "ignore").splitlines()
     for line in reversed(tail):
-        if "[Request interrupted by user" not in line and '"isApiErrorMessage"' not in line:
-            continue
         try:
             o = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(o, dict) or o.get("isSidechain"):
+        if not isinstance(o, dict) or o.get("isSidechain") or o.get("type") not in ("assistant", "user"):
             continue
-        c = (o.get("message") or {}).get("content")
-        first = c[0].get("text") if isinstance(c, list) and c and isinstance(c[0], dict) else c
-        if o.get("isApiErrorMessage") or (o.get("type") == "user" and isinstance(first, str)
-                                          and first.startswith("[Request interrupted by user")):
-            at = ts_seconds(o.get("timestamp"))
-            return at if at and at >= since else None
-    return None
+        m = o.get("message")
+        c = m.get("content") if isinstance(m, dict) else None
+        c = [x for x in c if isinstance(x, dict)] if isinstance(c, list) else []
+        cut = bool(o.get("isApiErrorMessage")) if o["type"] == "assistant" else any(
+            str(x.get("text") or "").startswith("[Request interrupted by user") for x in c[:1])
+        if not cut and o["type"] == "user" and not any(x.get("type") == "tool_result" for x in c):
+            continue                    # a message: the user's, or one the harness put in
+        at = ts_seconds(o.get("timestamp"))
+        if not at or at < since:
+            return None, None
+        return ("cut", at) if cut else ("running", None)
+    return None, None
 
 
 def cut_off_text(meta):
@@ -224,6 +229,7 @@ def _hook_main():
         return  # unbound sessions cost one small JSON read and nothing else
     # Only a bound session's hook loads the rest of hq.
     from .cards import find_card, parse_card
+    from .core import card_lock
     from .history import history_text
     from .projects import brief_hash, prefs_text, project_brief_text
     from .asks import (
@@ -231,7 +237,7 @@ def _hook_main():
         resolve_ask, settle_status, snooze_until, WITHDRAWN_VIA,
     )
     from .protocol import (
-        answer_text, ask_key, card_changes_text, card_snapshot, open_asks_text, owned_elsewhere, seen_after_turn,
+        answer_text, ask_key, card_changes_text, card_snapshot, open_asks_text, owned_elsewhere, seen_after_write,
         start_context,
     )
     from .update import apply_update
@@ -240,7 +246,6 @@ def _hook_main():
     except SystemExit:
         return
     meta = parse_card(card)
-    snap = card_snapshot(meta)      # the card as this hook found it
 
     if event == "SessionStart":
         # Every source — startup, resume, clear, compact — gets the open @claude todos: after a
@@ -251,15 +256,30 @@ def _hook_main():
 
         def note_start(e):
             e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen,
-                     card_seen=snap)
-            for k in ("grants", "grants_task"):     # what retired standing grants kept
+                     card_seen=card_snapshot(meta))
+            for k in ("card_notes", "grants", "grants_task"):     # the last two: what retired standing grants kept
                 e.pop(k, None)
+            if payload.get("source") != "compact":     # which happens mid-turn; the others begin anew
+                e.pop("turn_open", None)
         update_session(sid, note_start)
         emit(event, start_context(meta, "", [brief, prefs, history_text(meta)], [asks], payload.get("source") or ""))
 
     elif event == "UserPromptSubmit":
-        turn_start = time.time()
+        turn_start = work_start = time.time()
         lines = []
+        cut = False
+        if s.get("turn_open") and s.get("turn_start"):
+            # No Stop since that turn began: cut off, or still going. One still going keeps its start:
+            # a message or a finished background task mid-turn doesn't restart its clock.
+            since = min(s["turn_start"], s.get("work_start") or s["turn_start"])
+            try:
+                fate, at = turn_fate(payload, since)
+            except Exception as e:  # noqa: BLE001 — an odd transcript must not cost the prompt its context
+                print(f"hq hook: transcript: {type(e).__name__}: {e}", file=sys.stderr)
+                fate = None
+            if fate == "running":
+                work_start = since
+            cut = fate == "cut" and at - since > WRITEBACK_MIN_TURN_SECONDS and os.path.getmtime(card) < since
         brief, prefs = project_brief_text(meta), prefs_text(meta)
         announced = s.get("announced", True)
         start = None
@@ -288,15 +308,8 @@ def _hook_main():
             lines.append(resolved_problems_text(s["resolved_problems"]))
         if s.get("stale_card"):
             lines.append(stale_text(meta))
-        elif s.get("turn_open") and s.get("turn_start") and os.path.getmtime(card) < s["turn_start"]:
-            # No Stop since that turn began: cut off, or still going (a message sent meanwhile).
-            cut = cut_off_at(payload, s["turn_start"])
-            if cut and cut - s["turn_start"] > WRITEBACK_MIN_TURN_SECONDS:
-                lines.append(cut_off_text(meta))
-        if announced:
-            changes = card_changes_text(meta, s.get("card_seen"), snap)
-            if changes:
-                lines.append(changes)
+        elif cut:
+            lines.append(cut_off_text(meta))
         # An answer goes to the session that asked, once. Another session on the same task
         # doesn't get it — it would act on it too. Only when the asker has left the task (or
         # ended) does the next session on it take the answer over.
@@ -312,6 +325,10 @@ def _hook_main():
             for a in fresh:
                 lines.append(f"- {a['id']} \"{gist(a['text'])}\" → {answer_text(a['state'], a.get('note'))}")
         told = {a["id"] for a in fresh}
+        snap = card_snapshot(meta)
+        changes = card_changes_text(meta, s.get("card_seen"), snap, s.get("card_notes") or (), bool(fresh)) if announced else ""
+        if changes:
+            lines.append(changes)
         # Open asks: only those this session hasn't been told of. Every prompt used to repeat them
         # all, each copy staying in the conversation; a session not yet told any (just bound, or
         # from before asks_seen) gets them all.
@@ -323,9 +340,9 @@ def _hook_main():
         seen = sorted({k for k in (was or []) if k in now_open} | set(shown))
 
         def note_turn(entry):
-            entry.update(turn_start=turn_start, turn_open=True, announced=True, brief=brief_hash(brief),
+            entry.update(turn_start=turn_start, work_start=work_start, turn_open=True, announced=True, brief=brief_hash(brief),
                          prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap)
-            for k in ("update_problems", "resolved_problems", "stale_card", "grants", "grants_task"):  # the last two: retired standing grants
+            for k in ("update_problems", "resolved_problems", "stale_card", "card_notes", "grants", "grants_task"):  # the last two: retired standing grants
                 entry.pop(k, None)
             entry.pop("continued_from", None)
             entry.pop("finished", None)   # talked to again after finishing its task: not to be stopped
@@ -362,6 +379,19 @@ def _hook_main():
         new_asks, answered, wrote, held_now = [], [], {}, None   # for the echo
         status_before = meta.get("status")
 
+        writes = []          # (card before, after, fields the block set) of each write to this card
+
+        def own(write, said=()):
+            # Under the card's lock from one reading to the other: a board write in between would pass
+            # for the session's own. Never held over a write to another card (two sessions answering
+            # each other's asks would wait on one another).
+            with card_lock(card):
+                before = card_snapshot(parse_card(card))
+                r = write()
+                now = parse_card(card)
+                writes.append((before, card_snapshot(now), said() if said else ()))
+                return r
+
         def finished(after):
             # This session finished its task: say so on its entry, for the board to treat like a
             # task finished there (its "Finishing a task" setting: ask, stop, keep). The next
@@ -375,7 +405,8 @@ def _hook_main():
                 # Only at the end of the reply: one quoted or shown mid-reply is an example.
                 if b["trailing"]:
                     change = {}
-                    bad = apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True)
+                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True),
+                              lambda: {k for k, _ in update_lines(b["body"])} & {"status", "next", "state"} - set(change.get("refused") or ()))
                     problems += bad
                     refused.update(change.get("refused") or ())
                     for k, n in (change.get("wrote") or {}).items():
@@ -469,16 +500,16 @@ def _hook_main():
             if not parse_card(card).get("closing"):
                 released = None      # a status was set outright since: the hold is gone
             elif close_ready(card, sid, held, s.get("turn_start")):
-                released = release_close(card, "session")
+                released = own(lambda: release_close(card, "session"))
             if released is not False:
                 update_session(sid, lambda e: e.pop("held", None))
             if released:
                 finished(released)
         if not released and not status_said:
             if asked:
-                await_answer(card, "session", new_ask=True)
+                own(lambda: await_answer(card, "session", new_ask=True))
             elif me_ticked or card in resolved:
-                settle_status(card, "session")
+                own(lambda: settle_status(card, "session"))
         for c in resolved - {card}:
             settle_status(c, "session")
         echo = dict(had_blocks=any(b["kind"] != "hq-update" or b["trailing"] for b in blocks), status=(status_before, parse_card(card).get("status")), wrote=wrote,
@@ -494,6 +525,8 @@ def _hook_main():
         # prompt, which carries it for a few tokens. Never twice in a turn: when another Stop hook
         # already sent it back (stop_hook_active), everything waits.
         start = s.get("turn_start")
+        if start:
+            start = min(start, s.get("work_start") or start)     # messages sent mid-turn move turn_start
         stale = bool(not problems and start and time.time() - start > WRITEBACK_MIN_TURN_SECONDS
                      and os.path.getmtime(card) < start)
         urgent = bool(problems) and not payload.get("stop_hook_active") and (
@@ -505,11 +538,17 @@ def _hook_main():
             later["resolved_problems"] = unresolved
         if stale:
             later["stale_card"] = True
-        after = card_snapshot(parse_card(card))
 
         def note_stop(e):
-            e.update(later, card_seen=seen_after_turn(e.get("card_seen"), snap, after))
-            e.pop("turn_open", None)
+            seen, notes = e.get("card_seen"), list(e.get("card_notes") or [])
+            for before, after, said in writes:
+                seen, more = seen_after_write(seen, before, after, said)
+                notes += more
+            e.update(later, card_seen=seen or card_snapshot(meta))
+            if notes:
+                e["card_notes"] = notes
+            if not urgent:      # sent back: the turn goes on
+                e.pop("turn_open", None)
             if not stale:       # a reminder an earlier Stop of this turn stored is out of date
                 e.pop("stale_card", None)
         update_session(sid, note_stop)

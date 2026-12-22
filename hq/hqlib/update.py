@@ -282,7 +282,9 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
         elif k == "state":
             state.append(v)
         elif k in ("todo", "todo!"):
-            if via == "session" and v[0] not in "@＠":
+            if via == "session":
+                v = re.sub(r"^＠", "@", re.sub(r"^\[[ xX\-]\]\s+", "", v))
+            if via == "session" and v[0] != "@":
                 # With no owner it would show in nobody's list, yours or Claude's.
                 v = "@claude " + v
                 unowned.add(idx)
