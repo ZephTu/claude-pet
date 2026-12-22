@@ -17,7 +17,7 @@
 // Buttons carry data-action="mx-…"; board.js's click handler hands them to messagesAction().
 
 const mx = { v: {}, side: "in", older: new Set(), doneOpen: false, sentOpen: false, busy: new Map(), pics: new Map(),
-  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), keep: "", skew: 0, looked: 0, wait: 0 };
+  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), copied: new Map(), keep: "", skew: 0, looked: 0, wait: 0 };
 const mxAct = (what, args = {}) => apiObj("message", Object.assign({ do: what }, args));
 
 // ---- reading
@@ -45,9 +45,10 @@ function takeMessages(text, readNo) {
   for (const k of Object.keys(ui.drafts)) {
     const m = /^mx(to|sub)?:(.+)$/.exec(k), id = m && m[2], d = id && by[id];
     if (!m || mx.busy.has(id)) continue;
-    if (m[1]) { if (!d || d.to) delete ui.drafts[k]; continue; }    // known now: the box is gone, and its name with it
+    if (m[1] && !(d && d.ch === "email")) { if (!d || d.to) delete ui.drafts[k]; continue; }    // known now: the box is gone, and its name with it
     if (d) {
-      if (ui.drafts[k].trim() === d.body.trim() && !mx.save[id] && !mx.saving[id] && readNo > (mx.savedNo[id] || 0)) delete ui.drafts[k];
+      const flat = (s) => (m[1] ? s.replace(/\s+/g, " ") : s).trim();
+      if (flat(ui.drafts[k]) === flat((m[1] === "to" ? d.name : m[1] ? d.subject : d.body) || "") && !mx.save[id] && !mx.saving[id] && readNo > (mx.savedNo[id] || 0)) delete ui.drafts[k];
       continue;
     }
     // Sent from another board while something else was typed here (or typed after the click).
@@ -173,39 +174,43 @@ function mxConv(c) {
       <button class="btn small ghost" data-action="mx-done" data-id="${k}" title="${T("Folds it here; Zulip's unread marks stay as they are", "只在这里收起来，不改 Zulip 的已读状态")}">${T("No reply needed", "不用回")}</button></div></article>`;
 }
 const MX_CH = { jira: "Jira", confluence: "Confluence", email: "Email" };
-// "Bob Li <bob@example.com>, Chen": the addresses, and the names that have none.
+// "Bob Li <bob@example.com>, Chen": the addresses, and the names that have none. Rather a name too many
+// among those than one left out without a word.
 function mxAddresses(s) {
   const to = [], lost = [];
-  for (const part of String(s || "").replace(/"[^"]*"\s*(?=<)/g, "").split(/[,;，；、\n]+/)) {
-    const found = part.match(/[^\s<>()"@]+@[^\s<>()"@]+\.[^\s<>()"@]+/g);
-    if (found) to.push(...found);
-    else if (part.trim()) lost.push(part.trim());
+  const plain = String(s || "").replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 <$2>").replace(/mailto:/gi, "").replace(/[*`]/g, "").replace(/["“][^"“”]*["”]\s*(?=<)/g, "");
+  for (const part of plain.split(/[,;，；、\n]+|\s+(?:and|&)\s+|\s*[和与|/]\s*/i)) {
+    const found = part.match(/[A-Za-z0-9.!#$%&'+=?^_{}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g);
+    if (found) to.push(...found.filter((a, i) => ![...to, ...found.slice(0, i)].some((b) => b.toLowerCase() === a.toLowerCase())));
+    else if (/[^\s<>()（）"“”.]/.test(part)) lost.push(part.trim());
   }
   return { to, lost };
 }
 // Gmail's window for a new message, filled in. It refuses a link of more than about 8,000 characters
-// (a Chinese one counts as nine): then the text is left out, to be pasted.
+// (a Chinese one counts as nine): then the text is left out, to be pasted. No url: too long even so.
 const MX_MAIL_MAX = 7500;
-function mxMailLink(to, cc, subject, body) {
-  const ask = { authuser: mx.v.email, view: "cm", fs: "1", to: mxAddresses(to).to.join(","), cc: mxAddresses(cc).to.join(","), su: subject, body };
+function mxMailLink(to, more, subject, body) {
+  const all = (s) => mxAddresses(s).to.join(",");
+  const ask = { authuser: mx.v.email, view: "cm", fs: "1", to: all(to), cc: all(more.cc), bcc: all(more.bcc), su: subject, body };
   const link = (skip) => "https://mail.google.com/mail/?" + Object.entries(ask).filter(([k, v]) => v && k !== skip).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
-  const url = link(), long = url.length > MX_MAIL_MAX;
-  return { url: long ? link("body") : url, long };
+  const long = link().length > MX_MAIL_MAX, url = link(long ? "body" : "");
+  return { url: url.length > MX_MAIL_MAX ? "" : url, long };
 }
-const mxNoAddress = (to, cc) => {
-  const lost = [...mxAddresses(to).lost, ...mxAddresses(cc).lost].join(T(", ", "、"));
+const mxNoAddress = (...who) => {
+  const lost = who.flatMap((s) => mxAddresses(s).lost).join(T(", ", "、"));
   return lost ? T(`No address for ${lost}: pick them in Gmail`, `${lost} 没有邮箱地址，到 Gmail 里再选`) : "";
 };
 function mxMail(d, head, from) {
   const id = esc(d.id), box = (k, v) => ui.drafts[`${k}:${d.id}`] ?? (v || "");
-  const text = box("mx", d.body), to = box("mxto", d.name), subject = box("mxsub", d.subject), lost = mxNoAddress(to, d.cc);
-  const long = mxMailLink(to, d.cc, subject, text).long;
+  const text = box("mx", d.body), to = box("mxto", d.name), subject = box("mxsub", d.subject), lost = mxNoAddress(to, d.cc, d.bcc);
+  const long = mxMailLink(to, d, subject, text).long;
   return `<article class="mx" id="mxd-${id}">${head}
     <input data-key="mxto:${id}" aria-label="${T("To", "收件人")}" placeholder="${T("Email addresses", "收件人邮箱")}" value="${esc(to)}">
-    ${d.cc ? `<div class="mx-where">${T("Cc", "抄送")} ${esc(d.cc)}</div>` : ""}<div class="mx-where mx-lost" data-cc="${esc(d.cc || "")}">${esc(lost)}</div>
+    ${d.cc ? `<div class="mx-where">${T("Cc", "抄送")} ${esc(d.cc)}</div>` : ""}${d.bcc ? `<div class="mx-where">${T("Bcc", "密送")} ${esc(d.bcc)}</div>` : ""}<div class="mx-where mx-lost" data-cc="${esc(d.cc || "")}" data-bcc="${esc(d.bcc || "")}">${esc(lost)}</div>
     <input data-key="mxsub:${id}" aria-label="${T("Subject", "主题")}" placeholder="${T("Subject", "主题")}" value="${esc(subject)}">
     <textarea class="grow" data-key="mx:${id}" rows="2" aria-label="${T("Email to", "发给")} ${esc(d.name)}" placeholder="${T("Write the email…", "写邮件…")}">${esc(text)}</textarea>
-    ${d.opened ? `<div class="mx-where">${T(`Opened in Gmail ${mxWhen(Date.parse(d.opened) / 1000)}. `, `${mxWhen(Date.parse(d.opened) / 1000)} 在 Gmail 里打开过。`)}${long ? T("The text is too long for the link: it was copied, paste it there. ", "正文太长，放不进链接，已经复制好，在 Gmail 里粘贴。") : ""}${T("Once you have sent it, press It's sent.", "发出去以后点「已发出」收起。")}</div>` : ""}
+    ${long ? `<div class="mx-where">${mx.copied.get(d.id) === text ? T("The text is too long for the link. It is copied: paste it in Gmail.", "正文太长，放不进链接。已经复制好，在 Gmail 里粘贴。") : T("The text is too long for the link: opening Gmail copies it, for you to paste there.", "正文太长，放不进链接：打开 Gmail 时会替你复制好，在那里粘贴。")}</div>` : ""}
+    ${d.opened ? `<div class="mx-where">${T(`Opened in Gmail ${mxWhen(Date.parse(d.opened) / 1000)}. `, `${mxWhen(Date.parse(d.opened) / 1000)} 在 Gmail 里打开过。`)}${T("Once you have sent it, press It's sent.", "发出去以后点「已发出」收起。")}</div>` : ""}
     <div class="mx-row"><button class="btn small ${d.opened ? "" : "primary"}" data-action="mx-mail" data-id="${id}" ${text.trim() && !mx.busy.has(d.id) ? "" : "disabled"}>${d.opened ? T("Open again", "再打开一次") : T("Open in Gmail", "在 Gmail 里打开")}</button>
       ${d.opened ? `<button class="btn small primary" data-action="mx-mailed" data-id="${id}">${T("It's sent", "已发出")}</button>` : ""}
       <button class="btn small ghost" data-action="mx-copy" data-id="${id}" title="${T("To paste into a reply in Gmail", "回复已有邮件时，粘贴到那封邮件里")}">${T("Copy the text", "复制正文")}</button><span class="src">${from}</span></div></article>`;
@@ -300,11 +305,11 @@ function renderMessages(shown) {
 // Redraws everything but the box being typed in: a new box would forget what ⌘Z can take back, and
 // every pause in typing saves, which redraws. False: nothing is being typed.
 function mxKeepBox(box, page) {
-  const t = document.activeElement, card = t && t.tagName === "TEXTAREA" && t.closest("#msgs .mx-out .mx");
+  const t = document.activeElement, card = t && ["TEXTAREA", "INPUT"].includes(t.tagName) && t.closest("#msgs .mx-out .mx");
   if (!card) return false;
   const doc = document.createElement("template");
   doc.innerHTML = page;
-  const card2 = doc.content.getElementById(card.id), t2 = card2 && card2.querySelector("textarea");
+  const card2 = doc.content.getElementById(card.id), t2 = card2 && card2.querySelector(`[data-key="${CSS.escape(t.dataset.key)}"]`);
   if (!t2) return false;
   const around = (keep, like) => {
     const all = [...like.parentNode.childNodes], at = all.indexOf(like);
@@ -326,7 +331,7 @@ function mxCheckSend(card) {
   const send = card.querySelector('[data-action="mx-send"]'), to = card.querySelector("input"), mail = card.querySelector('[data-action="mx-mail"]');
   if (mail) {
     const lost = card.querySelector(".mx-lost");
-    lost.textContent = mxNoAddress(to.value, lost.dataset.cc);
+    lost.textContent = mxNoAddress(to.value, lost.dataset.cc, lost.dataset.bcc);
     mail.disabled = mx.busy.has(mail.dataset.id) || !card.querySelector("textarea").value.trim();
   }
   if (!send) return;
@@ -347,9 +352,11 @@ function mxFocus(id) {
 function mxSave(id) {
   clearTimeout(mx.save[id]);
   delete mx.save[id];
-  const text = ui.drafts[`mx:${id}`], d = (mx.v.drafts || []).find((x) => x.id === id);
-  if (text === undefined || !d || d.state !== "draft") return mx.saving[id] || Promise.resolve();
-  const p = Promise.resolve(mx.saving[id]).then(() => mxAct("edit", { id, text })).catch(() => { /* kept here; Send carries it */ }).then(() => {
+  const d = (mx.v.drafts || []).find((x) => x.id === id), typed = { text: ui.drafts[`mx:${id}`] };
+  if (d && d.ch === "email") { typed.to = ui.drafts[`mxto:${id}`]; typed.subject = ui.drafts[`mxsub:${id}`]; }
+  for (const k of Object.keys(typed)) if (typed[k] === undefined) delete typed[k];
+  if (!Object.keys(typed).length || !d || d.state !== "draft") return mx.saving[id] || Promise.resolve();
+  const p = Promise.resolve(mx.saving[id]).then(() => mxAct("edit", { id, ...typed })).catch(() => { /* kept here; Send carries it */ }).then(() => {
     mx.savedNo[id] = ui.readNo;
     if (mx.saving[id] === p) delete mx.saving[id];
   });
@@ -359,7 +366,7 @@ document.addEventListener("input", (ev) => {
   const m = /^mx(to|sub)?:(.+)$/.exec((ev.target.dataset && ev.target.dataset.key) || "");
   if (!m) return;
   mxCheckSend(ev.target.closest(".mx"));
-  if (m[1]) return;       // a name is looked up at the click
+  if (m[1] && !ev.target.closest(".mx").querySelector('[data-action="mx-mail"]')) return;       // a name is looked up at the click
   clearTimeout(mx.save[m[2]]);
   mx.save[m[2]] = setTimeout(() => mxSave(m[2]), 1200);
 });
@@ -444,7 +451,8 @@ async function messagesAction(d, el) {
     case "mx-mail": {
       const card = el.closest(".mx"), [to, subject] = [...card.querySelectorAll("input")].map((x) => x.value), text = card.querySelector("textarea").value;
       if (!text.trim() || mx.busy.has(id)) return;
-      const { url, long } = mxMailLink(to, ((mx.v.drafts || []).find((x) => x.id === id) || {}).cc, subject, text);
+      const { url, long } = mxMailLink(to, card.querySelector(".mx-lost").dataset, subject, text);      // as on screen, as in mx-send
+      if (!url) return toast(T("Too many recipients, or too long a subject, for Gmail's link", "收件人太多或主题太长，Gmail 的链接放不下"), true);
       // Both before any await: a phone's browser allows them only in the tap itself.
       const done = [long && api("copy", { text }), api("openURL", { url })];
       ui.drafts[`mx:${id}`] = text;
@@ -452,11 +460,10 @@ async function messagesAction(d, el) {
       delete mx.save[id];
       return mxBusy(id, "mail", async () => {
         await Promise.all(done);
+        if (long) mx.copied.set(id, text);
         await mx.saving[id];
         await mxAct("opened", { id, text, to, subject });
         mx.savedNo[id] = ui.readNo;
-        delete ui.drafts[`mxto:${id}`]; delete ui.drafts[`mxsub:${id}`];
-        saveDrafts();
         if (long) toast(T("The text is too long for the link: it is copied, paste it in Gmail", "正文太长，放不进链接，已经复制好，在 Gmail 里粘贴"));
       });
     }

@@ -58,7 +58,7 @@ MSG_IMG_TYPES = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"), (b"G
 MSG_UPLOAD_RE = re.compile(r"\[([^\]\n]*)\]\((?:https?://[^/\s)]+)?/?(user_uploads/[^\s)]+)\)")
 MSG_PR_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 MSG_DRAFT_KEYS = {"to": "to", "收件人": "to", "发给": "to", "via": "via", "channel": "via", "渠道": "via",
-                  "subject": "subject", "主题": "subject", "标题": "subject", "cc": "cc", "抄送": "cc"}   # board.js, DRAFT_KEYS
+                  "subject": "subject", "主题": "subject", "标题": "subject", "cc": "cc", "抄送": "cc", "bcc": "bcc", "密送": "bcc"}   # board.js, DRAFT_KEYS
 MSG_VIA = {"zulip": None, "email": "email", "e-mail": "email", "mail": "email", "gmail": "email", "邮件": "email",
            **{ch: ch for ch in COMMENT_NAMES}}      # a draft's "ch"
 MSG_DEFAULT_MODEL = "sonnet"
@@ -222,7 +222,7 @@ def msg_view(st):
     drafts, sent = [], []
     for d in sorted(st["drafts"], key=lambda d: d["n"], reverse=True):
         row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link",
-                                   "subject", "cc", "opened")
+                                   "subject", "cc", "bcc", "opened")
                if d.get(k) is not None}
         if d["state"] == "sent":
             sent.append(dict(row, body=clip(d["body"], 200)))
@@ -533,6 +533,10 @@ def draft_add(st, body, by, conv=None, name=None, **extra):
     return d
 
 
+def mail_norm(s):
+    return " ".join(str(s or "").split()).casefold()
+
+
 def draft_parse(code):
     """A ```draft block: its header lines and the message (board.js, draftView)."""
     lines, meta, i = code.split("\n"), {}, 0
@@ -556,25 +560,28 @@ def take_drafts(text, task, sid):
         via = meta.get("via", "").casefold()
         ch = MSG_VIA.get(via)
         if body and meta.get("to") and via in MSG_VIA and (ch not in COMMENT_NAMES or site_setting("jira")):
-            mail = {k: meta.get(k) for k in ("subject", "cc")} if ch == "email" else {}
+            mail = {k: meta.get(k) for k in ("subject", "cc", "bcc")} if ch == "email" else {}
             found.append((ch, meta["to"], body, mail))
     if not found:
         return 0
     def asked(ch, to, mail):    # a short link to a page means another one in other letters; an email is one by its subject too
-        return to if ch == "confluence" else (msg_norm(to), msg_norm(mail.get("subject"))) if ch == "email" else msg_norm(to)
+        return to if ch == "confluence" else (mail_norm(to), mail_norm(mail.get("subject"))) if ch == "email" else msg_norm(to)
+    def same(f, d):             # the text of an email already there, but to other people, is a new version
+        return f[2] in (d["body"], d.get("first")) and all(mail_norm(f[3].get(k)) == mail_norm(d.get(k)) for k in ("cc", "bcc") if f[3])
     n = 0
     with msg_edit() as st:
         for ch, who in dict.fromkeys((ch, asked(ch, to, mail)) for ch, to, _, mail in found):
-            mine = [f for f in found if (f[0], asked(f[0], f[1], f[3])) == (ch, who)]
-            mail = mine[-1][3]
-            said = list(dict.fromkeys((to, body) for _, to, body, _ in mine))
+            said = []
+            for f in found:
+                if (f[0], asked(f[0], f[1], f[3])) == (ch, who) and f not in said:
+                    said.append(f)
             mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and asked(ch, d.get("asked"), {"subject": d.get("first_subject")}) == who]
-            fresh = [(to, body) for to, body in said if not any(body in (d["body"], d.get("first")) for d in mine)]
+            fresh = [f for f in said if not any(same(f, d) for d in mine)]
             old = [d for d in mine if d["state"] == "draft" and not d.get("edited") and (d.get("err") or {}).get("kind") != "unsure"
-                   and not any(body in (d["body"], d.get("first")) for _, body in said)]
+                   and not any(same(f, d) for f in said)]
             if len(old) != len(fresh):
                 old = []            # which is a version of which can't be told: keep them all
-            for i, (to, body) in enumerate(fresh):
+            for i, (_, to, body, mail) in enumerate(fresh):
                 if old:
                     old[i].update(body=body, first=body, at=now_iso(), **mail)
                     if (old[i].get("err") or {}).get("kind") != "who":
@@ -602,11 +609,13 @@ def msg_change(did, text=None, to=None, subject=None):
             die(f"{d['id']} is {d['state']}: it can't be changed now")
         if text is not None and text != d["body"]:
             d.update(body=text, edited=True)
-        if to is not None and msg_norm(to) != msg_norm(d.get("name")):
+        if d.get("ch") == "email":
+            new = {k: " ".join(v.split()) for k, v in (("name", to), ("subject", subject)) if v is not None}
+            if any(v != (d.get(k) or "") for k, v in new.items()):
+                d.update(new, edited=True)
+        elif to is not None and msg_norm(to) != msg_norm(d.get("name")):
             d.pop("seen", None)
             msg_address(st, d, to)
-        if subject is not None and d.get("ch") == "email":
-            d["subject"] = " ".join(subject.split())
         return d
 
 
@@ -914,7 +923,7 @@ def msg_end(did, drop):
 
 def msg_mail(did, what, text=None, to=None, subject=None):
     """An email the board `opened` in Gmail, as it was then; or one the user says was `mailed`."""
-    if what == "opened":
+    if what == "opened" and msg_draft(msg_state(), did).get("ch") == "email":
         msg_change(did, text, to, subject)
     with msg_edit() as st:
         d = msg_draft(st, did)

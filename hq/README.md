@@ -985,7 +985,7 @@ Atlassian's document format when it is posted: `POST /rest/api/3/issue/KEY/comme
 `/wiki/api/v2/footer-comments`. `@**Full Name**` becomes a mention, and the name must fit exactly one
 person. Issues in a service desk project are refused, since customers see their comments.
 
-**Email.** A draft whose `via:` is `Email` (with `to:`, `subject:` and maybe `cc:`) is one hq never sends:
+**Email.** A draft whose `via:` is `Email` (with `to:`, `subject:`, and maybe `cc:` and `bcc:`) is one hq never sends:
 `queue` refuses it. The board opens it as a new message in Gmail
 (`https://mail.google.com/mail/?view=cm&…`, in the account with the Zulip address), and the user sends it
 there. Gmail refuses a link of more than about 8,000 characters, so a longer text is copied, to be pasted.

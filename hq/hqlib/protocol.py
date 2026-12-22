@@ -23,7 +23,7 @@ def protocol(meta, card_shown=False):
         if site_setting("jira"):
             text += (" A Jira or Confluence comment for the user to look over goes the same way: `via: Jira` with `to: <issue key>`, "
                      "or `via: Confluence` with `to: <page link>`; Markdown, and @**Full Name** to mention someone.")
-        text += (" An email too: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …` if any; plain text, not Markdown.")
+        text += (" An email too: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text, not Markdown.")
     return text
 
 
