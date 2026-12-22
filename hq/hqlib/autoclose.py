@@ -75,12 +75,35 @@ JENKINS_FAILED = ("FAILURE", "ABORTED", "UNSTABLE", "NOT_BUILT")
 _same_step = "merge|review|approve|land|close|resolve|fix|verify"
 AUTOCLOSE_AFTER = re.compile(
     _ascii_word(rf"then|after(?:wards)?|and(?!\s+(?:{_same_step}))") +
-    "|然后|之后|以后|随后|再|后[：:，,]|(?<![今最前背])后\s*(?![续端台面果])[^\s。.…]|(?<!合)并(?!合并|合入|关闭|关掉|解决|修复|验证|跟进)|[;；]", re.I)
+    "|然后|之后|以后|随后|再|后[：:，,]|(?<![今最前背稍售])后\s*(?![续端台面果天来])[^\s。.…]|(?<!合)并(?!合并|合入|关闭|关掉|解决|修复|验证|跟进)|[;；]", re.I)
 AUTOCLOSE_LINK_MARK = " \x00link\x00 "
 
 
 def autoclose_path():
     return os.path.join(hq_root(), "secretary", "autoclose.json")
+
+
+def autoclose_closed():
+    """The todos HQ has ticked: {"T-1 <todo text>": {"at", "state", "why"}}."""
+    st = load_json(autoclose_path(), {})
+    c = st.get("closed") if isinstance(st, dict) else None
+    return {k: v for k, v in c.items() if isinstance(v, dict)} if isinstance(c, dict) else {}
+
+
+def save_autoclose(closed, **rest):
+    """Writes autoclose.json: `closed` over what it holds by now, since `hq watch` ticks todos while
+    a run of `hq autoclose` is looking things up, and the other way round."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(os.path.join(LOCK_DIR, "autoclose-state.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            st = load_json(autoclose_path(), {})
+            st = st if isinstance(st, dict) else {}
+            keep = (dt.datetime.now() - dt.timedelta(days=AUTOCLOSE_KEEP_DAYS)).isoformat(timespec="seconds")
+            both = {k: v for k, v in dict(autoclose_closed(), **closed).items() if str(v.get("at", "")) >= keep}
+            atomic_write(autoclose_path(), json.dumps(dict(st, **rest, closed=both), ensure_ascii=False, indent=1) + "\n")
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def autoclose_has_after(text):
@@ -254,6 +277,8 @@ def autoclose_lookup(links, errors, checks=False):
             errors.append("pr: gh is not installed")
         else:
             st = pr_states([x["url"] for x in prs], extra=",statusCheckRollup" if checks else "")
+            if checks and len(st) < len(prs):       # a token that may not read checks fails the whole lookup
+                st.update(pr_states([x["url"] for x in prs if x["url"] not in st]))
             if len(st) < len(prs):
                 # One PR gh can't read is likely not a PR (#n of an issue); none read may be gh
                 # itself (logged out, offline): ask it, so that shows as a failure, not as "waiting".
@@ -436,12 +461,9 @@ def _autoclose_run(dry, now=None):
             if not dry:
                 closed[f"{meta['id']} {text}"] = {"at": now.isoformat(timespec="seconds"), "state": state, "why": why}
     if not dry:
-        keep = (now - dt.timedelta(days=AUTOCLOSE_KEEP_DAYS)).isoformat(timespec="seconds")
-        st = {"closed": {k: v for k, v in closed.items() if str(v.get("at", "")) >= keep},
-              "final": {k: r for k, r in results.items() if r.get("final")},
-              "last": {"at": now.isoformat(timespec="seconds"), "todos": len(todos),
-                       "closed": len(out["closed"]), "errors": errors}}
-        atomic_write(autoclose_path(), json.dumps(st, ensure_ascii=False, indent=1) + "\n")
+        save_autoclose(closed, final={k: r for k, r in results.items() if r.get("final")},
+                       last={"at": now.isoformat(timespec="seconds"), "todos": len(todos),
+                             "closed": len(out["closed"]), "errors": errors})
     return out
 
 

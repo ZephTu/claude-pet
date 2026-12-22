@@ -2999,8 +2999,10 @@ acst "/job/perf/31=RUNNING" "/job/perf/32=SUCCESS" "/job/perf/33={\"result\":\"R
 acq watch add "$W1" "$AS/job/perf/31/console ~12h => 通过就收数据；失败就查原因" | grep -q "^watching$" && grep -q "^watch: \[\"$AS/job/perf/31/console ~12h => 通过就收数据" "$WCARD" \
   && ok "hq watch add puts the link on the card" || fail "watch add: $(head -20 "$WCARD")"
 for bad in "$AS/job/perf/" "https://example.com/x" "http://other.example.com/job/perf/3/"; do acq watch add "$W1" "$bad" >/dev/null 2>&1 && fail "watch add took $bad" || true; done
+acq watch add "$W1" "$AS/job/perf/31/ ~12 parsecs" >/dev/null 2>&1 && fail "watch add took a time it can't read" || true
 ok "hq watch add refuses a job without a build, another site, any other page"
 "$HQ" addtodo "$W1" "@me 合并 https://github.com/o/r/pull/9 后安装" >/dev/null
+"$HQ" addtodo "$W1" "@claude #9 合并后装到测试机 https://github.com/o/r/pull/9" >/dev/null
 "$HQ" addtodo "$W1" "@claude 等 $AS/job/perf/32/ 跑完" >/dev/null
 "$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/33/" >/dev/null
 "$HQ" addtodo "$W1" "@claude 看看 https://github.com/o/r/pull/5 的描述" >/dev/null
@@ -3020,7 +3022,7 @@ acst "/job/perf/31={\"result\":\"FAILURE\",\"timestamp\":$(msnow 6),\"duration\"
 sed -i.bak 's#pull/9 OPEN#pull/9 MERGED#' "$AC/prs"
 wtell '
 x = t[0]["text"]
-assert "perf #31 失败了" in x and "你要做的：通过就收数据；失败就查原因" in x and "PR o/r#9 已合并" in x and "合并 https://github.com/o/r/pull/9 后安装" in x, x
+assert "perf #31 失败了" in x and "你要做的：通过就收数据；失败就查原因" in x and "PR o/r#9 已合并" in x and "用户自己的待办，不用你做：合并 https://github.com/o/r/pull/9 后安装" in x and "\n你的待办：#9 合并后装到测试机 https://github.com/o/r/pull/9" in x, x
 open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'
 grep -q "\[ \] @me 合并 https://github.com/o/r/pull/9 后安装" "$WCARD" && ok "watch run: a failed build and a merged PR go to the session in one message, with what to do; a todo with a step after stays open" || fail "watch todo ticked"
 "$HQ" board --json | python3 -c '
@@ -3038,6 +3040,22 @@ wtell 'assert t == [], t'
 acst "/job/perf/34=SUCCESS"; wtell 'assert "perf #34 跑完了，通过" in t[0]["text"], t'
 grep -q "\[x\] @claude 盯 $AS/job/perf/34/" "$WCARD" && ok "watch run ticks a todo that only waited for the build, and still tells its result" || fail "watch tick"
 wtell 'assert "perf #34" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
+# Two todos on one build: the one that only waited is ticked, the other is said to be open still.
+"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/36/" >/dev/null; "$HQ" addtodo "$W1" "@claude $AS/job/perf/36/ 跑完后收数据" >/dev/null; acst "/job/perf/36=RUNNING"; wtell 'assert t == [], t'
+acst "/job/perf/36=SUCCESS"
+twice='x = t[0]["text"]; assert "你的待办：盯 '"$AS"'/job/perf/36/（HQ 已经勾掉）" in x and "跑完后收数据" in x and "收数据（HQ" not in x, x'
+wtell "$twice"; wtell "$twice; open(sys.argv[1] + '.id', 'w').write('\n'.join(t[0]['ids']))"
+acq watch pending --lang zh --json | grep -q "perf #36" && ok "watch: every todo on a link is told, each with whether it was ticked; pending says the same without looking" || fail "watch pending"
+wsent
+# hq autoclose got there first.
+"$HQ" addtodo "$W1" "@claude 盯 $AS/job/perf/37/" >/dev/null; acst "/job/perf/37=RUNNING"; wtell 'assert t == [], t'
+acst "/job/perf/37=SUCCESS"; acq autoclose >/dev/null 2>&1 || true
+grep -q "\[x\] @claude 盯 $AS/job/perf/37/" "$WCARD" || fail "autoclose didn't tick 37"
+wtell 'assert "perf #37 跑完了，通过" in t[0]["text"] and "HQ 已经勾掉" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
+wtell 'assert t == [], t'; ok "watch: a todo hq autoclose ticked first is told all the same, once"
+# A link that leads nowhere.
+acq watch add "$W1" "$AS/job/perf/404/ ~1h" >/dev/null; wtell 'assert "perf #404 查不到了" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
+grep -q "^watch:" "$WCARD" && fail "a 404 stays watched" || ok "watch: a build that isn't there is said to be missing, not late"
 # From a session's hq-update.
 acst "/job/perf/35=RUNNING"
 upd() { python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"Stop","session_id":sys.argv[1],"last_assistant_message":sys.argv[2]}))' "$WS" "$1" | acenv HQ_JENKINS_TOKEN=jt "$HQ" hook; }
@@ -3048,17 +3066,32 @@ wtell 'assert t == [], t'
 upd "$(printf 'ok\n```hq-update\nunwatch: %s/job/perf/35/\n```' "$AS")" >/dev/null; grep -q "^watch:" "$WCARD" && fail "unwatch left the line" || ok "hq-update unwatch: takes it off"
 acq watch drop "$W1" "$AS/job/perf/33/" | grep -q "not watched" && acst "/job/perf/33=FAILURE" && wtell 'assert t == [], t' && ok "hq watch drop mutes a todo's own link" || fail "watch drop"
 
+# A card carried on takes its watches along, and a result told on the old one isn't told again.
+C1="$("$HQ" new "续卡盯着" --no-focus | head -1)"; "$HQ" bind "$C1" --session "$WS" >/dev/null
+acst "/job/perf/40=RUNNING" "/job/perf/41=RUNNING"; acq watch add "$C1" "$AS/job/perf/40/ => 看结果" >/dev/null; "$HQ" addtodo "$C1" "@claude $AS/job/perf/41/ 跑完后写报告" >/dev/null
+ctell() { acq watch run --json > "$AC/w.json"; python3 -c '
+import json, sys
+t = [x for x in json.load(open(sys.argv[1]))["tell"] if x["task"] == sys.argv[2]]
+exec(sys.argv[3])' "$AC/w.json" "$1" "$2" || fail "watch run for $1: $(cat "$AC/w.json")"; }
+ctell "$C1" 'assert t == [], t'; acst "/job/perf/41=SUCCESS"; ctell "$C1" 'assert "#41" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
+C2="$(acq continue "$C1" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("id") or d.get("task") or d.get("to"))')"
+grep -q "perf/40/ => 看结果" "$T"/root/tasks/"$C2"-*/TASK.md && ! grep -q "^watch:" "$T"/root/tasks/"$C1"-*/TASK.md && ctell "$C2" 'assert t == [], t' \
+  && ok "hq continue: watched links go along; a result told already isn't told again" || fail "continue watch ($C2)"
+"$HQ" set "$C2" status=done >/dev/null; "$HQ" bind "$W1" --session "$WS" >/dev/null
+
 # ---- hq finish: a task closed with its open todos settled
 "$HQ" set "$W1" project= >/dev/null 2>&1 || true
 "$HQ" ref add "$W1" "Design https://example.com/design" >/dev/null
 "$HQ" addtodo "$W1" "@me 对照看一眼" >/dev/null; "$HQ" addtodo "$W1" "@claude 清理集群" >/dev/null
+"$HQ" addtodo "$W1" "@me 同一句" >/dev/null; "$HQ" addtodo "$W1" "@claude 同一句" >/dev/null
 "$HQ" finish "$W1" --status done --move "没有这条" >/dev/null 2>&1 && fail "finish took an unknown todo" || true
 [ "$(ls "$T/root/tasks" | grep -c 后续)" = 0 ] && ! grep -q "^status: done" "$WCARD" && ok "hq finish with a todo that changed does nothing" || fail "finish half done"
-N="$(acq finish "$W1" --status done --move "对照看一眼" --move "合并 https://github.com/o/r/pull/9 后安装" --drop "清理集群" --done "看看 https://github.com/o/r/pull/5 的描述" --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert (r["moved"],r["dropped"],r["done"])==(2,1,1), r; print(r["to"])')"
+N="$(acq finish "$W1" --status done --move "对照看一眼" --move "合并 https://github.com/o/r/pull/9 后安装" --drop "清理集群" --done "看看 https://github.com/o/r/pull/5 的描述" --done "@claude 同一句" --drop "@me 同一句" --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert (r["moved"],r["dropped"],r["done"])==(2,2,2), r; print(r["to"])')"
 NCARD="$(ls "$T"/root/tasks/"$N"-*/TASK.md)"
 grep -q '^title: "盯着构建（后续）"' "$NCARD" && grep -q "\[ \] @me 对照看一眼 <!--t:" "$NCARD" && grep -q "example.com/design" "$NCARD" && grep -q "follow-up of $W1" "$NCARD" \
   && ! grep -q "\[ \] \.\.\." "$NCARD" && ok "hq finish: a follow-up card with the moved todos as they were, and the links" || fail "finish new card: $(cat "$NCARD")"
-grep -q "^status: done" "$WCARD" && grep -q "\[-\] @me 对照看一眼" "$WCARD" && grep -q "\[-\] @claude 清理集群" "$WCARD" && grep -q "\[x\] @claude 看看" "$WCARD" \
+grep -q "^status: done" "$WCARD" && grep -rqs "\[-\] @me 对照看一眼" "$(dirname "$WCARD")" && grep -q "\[-\] @claude 清理集群" "$WCARD" && grep -q "\[x\] @claude 看看" "$WCARD" \
+  && grep -q "\[x\] @claude 同一句" "$WCARD" && grep -q "\[-\] @me 同一句" "$WCARD" \
   && grep -q "2 open todo(s) moved to $N" "$WCARD" && ok "hq finish: the old card is closed, each todo as you said" || fail "finish old card: $(cat "$WCARD")"
 # Dates.
 "$HQ" todo "$N" 1 date --text "对照看一眼" --due 2026-12-25 && grep -q "对照看一眼 <!--t:[^ ]* due:2026-12-25-->" "$NCARD" \

@@ -1561,7 +1561,7 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 
 /* Needs you: a line when nothing is asked, then the columns — answer, do, jotted */
 #needs .vhead { padding-bottom: 10px; }
-#needs-calm { flex: none; margin: 0 18px 10px; }
+#needs-calm { flex: none; margin: 0 18px 10px; max-height: 45vh; overflow-y: auto; }
 #needs-calm > .calm { margin: 0; }
 #needs-calm .later-of { margin-top: 8px; max-width: 760px; }
 .ncols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .8fr); gap: 12px; padding: 0 18px 18px; }
@@ -2274,6 +2274,7 @@ a.dv-name:hover { color: var(--blue); text-decoration: underline; }
 .sec-h .w-add { margin-left: auto; color: var(--blue); }
 .stillrun.left { border-color: var(--line); background: var(--panel-2); }
 #confirm .panel.cl-panel { width: min(720px, 100%); max-height: calc(100% - 24px); }
+.cl-panel > .stitle { flex: none; white-space: normal; }
 .cl-list { overflow-y: auto; min-height: 0; }
 .cl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
 .cl-t { overflow-wrap: anywhere; line-height: 1.5; }

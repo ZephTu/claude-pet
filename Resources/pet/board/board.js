@@ -187,7 +187,7 @@ function startMode() {
 const ui = {
   board: null, sessions: [], peekOpen: new Set(), peeks: {}, hlSession: null, hlTimer: 0,
   conv: null, twView: "conv", askFold: new Set(),   // the open task's window: its conversation, the half a narrow one shows, folded questions
-  drafts: {}, attBusy: new Map(), outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
+  drafts: {}, wakeDraft: {}, attBusy: new Map(), outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
   mode: startMode(),
   // The task open in the side drawer ("@sessions": the list of live sessions), and whether the
   // boards show a column of recently finished tasks.
@@ -269,7 +269,8 @@ async function post(token, body, have) {
   try {
     r = await fetch("/api", { method: "POST", cache: "no-store", headers, body: JSON.stringify(body) });
   } catch (e) {
-    throw new Error(TM("Can't reach the Mac — is it awake, on this Wi-Fi, with phone access on?", "连不上 Mac——它醒着吗？和手机在同一个 Wi-Fi 吗？手机访问开着吗？"));
+    // (`lost`: the request may have got there before the connection went.)
+    throw Object.assign(new Error(TM("Can't reach the Mac — is it awake, on this Wi-Fi, with phone access on?", "连不上 Mac——它醒着吗？和手机在同一个 Wi-Fi 吗？手机访问开着吗？")), { lost: true });
   }
   let j = {};
   try { j = await r.json(); } catch (e) { /* not JSON: a status line says enough */ }
@@ -586,7 +587,7 @@ let outboxSeq = 0;   // the outbox's item ids (see send)
     // on its way may have gone in.
     for (const [sid, list] of Object.entries(d.outbox || {})) {
       const left = (Array.isArray(list) ? list : []).filter((x) => x && x.state !== "sent" && Date.now() - (x.at || 0) < 7 * 86400000).map((x) => Object.assign(x, {
-        id: ++outboxSeq,
+        id: ++outboxSeq, hold: false,
         state: sid !== "secretary" && (x.state === "sending" || x.state === "unsure") ? "unsure" : "failed",
         err: x.err || T("The board restarted before it was sent", "还没发出去看板就重启了") }));
       if (left.length) ui.outbox[sid] = left;
@@ -1152,7 +1153,8 @@ async function readBoard(force) {
     // What only a session's dot and status words show (what it is running, its context) changes
     // with every tool call: that repaints those words in place (paintLive), not the whole page.
     const sessions = JSON.parse(sessionsText);
-    sig = boardText + "\u0001" + shapeOfSessions(sessions) + "\u0001" + agentsText + "\u0001" + JSON.stringify(Object.assign({}, pet, { dots: shapeOfDots(pet.dots) })) + "\u0001" + jobsSig;
+    sig = boardText + "\u0001" + shapeOfSessions(sessions) + "\u0001" + agentsText + "\u0001" + JSON.stringify(Object.assign({}, pet, { dots: shapeOfDots(pet.dots) })) + "\u0001" + jobsSig
+      + "\u0001" + dayIn(0);   // a new day brings back what was put off until it
     ui.board = JSON.parse(boardText);
     for (const [id, p] of Object.entries(ui.statusPending)) {
       if (p.after !== undefined && readNo > p.after) delete ui.statusPending[id];   // read after the save: hq has it
@@ -1980,7 +1982,7 @@ function ownPatch(seen, t, e, now) {
   if (e.op === "finish") {
     const named = [...list(a.move), ...list(a.drop), ...list(a.done)];
     if (a.status && now.s === a.status) p.s = now.s;
-    add("t", t.todos.filter((x) => named.includes(x.text)).map(todoKey));
+    add("t", t.todos.filter((x) => named.includes(settleName(x)) || named.includes(x.text)).map(todoKey));
     add("lx", logEntries(t).filter((l) => /open todo\(s\) moved to T-/.test(l.text)).map(logKey));
   }
   if (e.op === "addtodo") add("t", t.todos.filter((x) => x.text && String(a.text || "").includes(x.text)).map(todoKey));
@@ -3081,6 +3083,7 @@ const LANE_OF_STATUS = { active: "ready", "waiting-on-me": "you", blocked: "bloc
 // Why a task sits in another column than its status's: only Needs you and Running can pull it away.
 function laneWhy(t, ln) {
   if (ln === "run") return T("a session is working on it", "有 session 在干活");
+  if (ln === "ready" && t.status === "waiting-on-me" && laterTodos(t).length) return T("your todos on it are put off until later", "它的待办你推到以后了");
   if (ln !== "you") return "";
   if (liveFor(t.id).some((s) => liveState(s) === "waiting")) return T("a session stopped to wait on you (a permission or a question)", "有 session 停下来等你（授权或提问）");
   if (openAsks(t).length || myTodos(t).length) return T("it has an open ask or a todo of yours", "它有没答的问题或你的待办");
@@ -3351,14 +3354,15 @@ async function taskSend(id) {
   }
   const given = footGiven(t);
   if (!given.length) return send(m.sid);
-  const k = m && "msg:" + m.sid;
-  const note = m && (m.live || footBack(t)) ? { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] } : null;
+  // (Worked out now: once the answers are in, the board is read again and may not have it.)
+  const k = m && "msg:" + m.sid, back = footBack(t);
+  const note = m && (m.live || back) ? { text: (ui.drafts[k] || "").trim(), atts: ui.atts[m.sid] || [] } : null;
   const target = given.map(pushTarget).find((x) => x && m && x.sessionId === m.sid);
   const said = Boolean(note && (note.text || note.atts.length));
   if (said && target) { delete ui.drafts[k]; delete ui.atts[m.sid]; }
   await resolveAll(t.id, given.map((a) => a.id), true, { note: said && target ? note : null, noteTo: target, push: true });
   // None of the answers went to the session on show (they were an ended one's): the box is a message of its own.
-  if (said && !target && (footBack(t) || canSendNow(ui.sessions.find((x) => x.sessionId === m.sid)))) send(m.sid);
+  if (said && !target && (back || canSendNow(ui.sessions.find((x) => x.sessionId === m.sid)))) send(m.sid, t.id, back);
 }
 
 // ------------------------------------------------------------------ Focus
@@ -5882,7 +5886,8 @@ function obTask(sid, task) {
   const back = s ? null : resumeFor(sid, id);
   return { ...(id ? { task: id } : {}), ...(back ? { resume: back } : {}) };
 }
-async function send(sid) {
+// `task`, `back`: its task and what resuming it takes, when the caller worked them out already.
+async function send(sid, task, back) {
   const key = "msg:" + sid;
   const text = (ui.drafts[key] || "").trim();
   const images = ui.atts[sid] || [];
@@ -5892,7 +5897,10 @@ async function send(sid) {
   const message = [text, ...images.map((a) => a.path)].filter(Boolean).join("\n");
   delete ui.drafts[key];
   delete ui.atts[sid];
-  outboxAdd(sid, { text, atts: images, message, ...obTask(sid) });
+  // A watched result put back to be changed is still that result, while its link is in the words.
+  const w = ui.wakeDraft[sid];
+  delete ui.wakeDraft[sid];
+  outboxAdd(sid, { text, atts: images, message, ...(w && text.includes(w.url) ? { watch: w.ids } : {}), ...obTask(sid, task), ...(back ? { resume: back } : {}) });
 }
 // preset: a message of the secretary window's own ("Write one now", a quick question); the draft
 // in the box stays as it is.
@@ -5938,7 +5946,7 @@ async function pumpOutbox(sid) {
       setTimeout(refresh, 1200);
     }
   } catch (e) {
-    head.state = "failed"; head.err = String(e.message || e);
+    head.state = e.lost ? "unsure" : "failed"; head.err = String(e.message || e);
   }
   if (head.state !== "sent") toast(head.state === "unsure" ? T(`Maybe not sent: ${head.err}`, `可能没发出去：${head.err}`) : T(`Not sent: ${head.err}`, `没发出去：${head.err}`), true);
   outboxChanged(sid);
@@ -5949,6 +5957,8 @@ async function pumpOutbox(sid) {
 // and resumes by itself, or a session that turns out to be running: then it is sent once the
 // session is up. "Delivered" only when the session is seen running; otherwise "maybe", as for any other.
 const OB_UP_MS = 60000;
+const OB_RESUME_MS = 120000;      // no answer about the resume by then: maybe sent
+const ASK_FIRST = () => T("answer the question on screen first, then send again", "先回答屏幕上的问题，再重发");
 async function pumpResume(sid, head) {
   const b = head.resume, t = taskById(b.task);
   const end = (state, err) => {
@@ -5960,30 +5970,34 @@ async function pumpResume(sid, head) {
   };
   head.state = "sending";
   outboxChanged(sid);
-  let delivered = false;
+  let delivered = false, doubt = "";
   if (!b.done) {
     if (ui.resuming.has(sid)) { head.state = "wait"; ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 2000); return; }
     ui.resuming.add(sid);
     try {
-      const r = await apiObj("resume", { task: b.task, session: sid, dir: b.dir || (t && launchDir(t)) || "", where: b.place, skip: skipPerms(), name: b.name, focus: false, text: head.message });
+      const r = await Promise.race([apiObj("resume", { task: b.task, session: sid, dir: b.dir || (t && launchDir(t)) || "", where: b.place, skip: skipPerms(), name: b.name, focus: false, text: head.message }),
+        new Promise((ok) => setTimeout(() => ok({ silent: true }), OB_RESUME_MS))]);
+      if (r.silent) return end("unsure", T("no answer about resuming it — check its terminal", "一直没等到恢复的结果——去它的终端看一眼"));
       if (r.orcaAsleep) {
-        if (ui.finishAsk || ui.orcaAsk || ui.closeAsk) return end("failed", T("answer the question on screen first, then send again", "先回答屏幕上的问题，再重发"));
+        if (ui.finishAsk || ui.orcaAsk || ui.closeAsk) return end("failed", ASK_FIRST());
         head.state = "wait"; head.hold = true;
         ui.orcaAsk = { task: b.task, session: sid, dir: b.dir, name: b.name, where: b.place, pick: false };
         drawOrcaAsk();
         return outboxChanged(sid);
       }
       if (r.orcaNoTab) return end("failed", r.message || T("Orca couldn't open a tab", "Orca 开不了标签页"));
-      delivered = r.delivered === true;
-    } catch (e) { return end("failed", String(e.message || e)); } finally { ui.resuming.delete(sid); }
+      // Typed, perhaps: seen running, it went in.
+      if (r.unsure) doubt = r.message || " ";
+      delivered = r.delivered === true || Boolean(r.unsure);
+    } catch (e) { return end(e.lost ? "unsure" : "failed", String(e.message || e)); } finally { ui.resuming.delete(sid); }
     b.done = true;
-    watchTold(sid, head);
   }
   for (const m of convsOf(sid)) if (!m.live) { m.starting = true; m.startedAt = Date.now(); redrawPeek(m); }
   delete ui.history[b.task];
   const until = Date.now() + OB_UP_MS, up = () => ui.sessions.some((x) => x.sessionId === sid);
   while (!up() && Date.now() < until) { await new Promise((ok) => setTimeout(ok, 1500)); if (!up()) await refresh(); }
-  if (delivered) { if (up()) ui.obTurn[sid] = Date.now(); return up() ? end("sent") : end("unsure", T("it hasn't come up yet — check its terminal", "还没看到它起来——去终端看一眼")); }
+  if (delivered && up()) { ui.obTurn[sid] = Date.now(); watchTold(sid, head); return end("sent"); }
+  if (delivered) return end("unsure", doubt.trim() || T("it hasn't come up yet — check its terminal", "还没看到它起来——去终端看一眼"));
   if (!up()) { delete b.done; return end("failed", T("it didn't come back up", "session 没有恢复起来")); }
   // Up a moment ago: its input box needs one too.
   delete head.resume;
@@ -6037,7 +6051,7 @@ function outboxAct(action, sid, id) {
   if (!x) return;
   const drop = () => { ui.outbox[sid] = obList(sid).filter((y) => y !== x); if (!ui.outbox[sid].length) delete ui.outbox[sid]; };
   // (Its session has ended since: sending again resumes it.)
-  if (action === "ob-retry") { x.state = "wait"; x.err = ""; delete x.resume; Object.assign(x, obTask(sid, x.task)); }
+  if (action === "ob-retry") { x.state = "wait"; x.err = ""; delete x.hold; delete x.resume; Object.assign(x, obTask(sid, x.task)); }
   else if (action === "ob-ok") drop();
   else if (action === "ob-edit") {
     // The ones waiting behind it come back too, after it: left here they would go out before it.
@@ -6047,6 +6061,8 @@ function outboxAct(action, sid, id) {
     const key = "msg:" + sid, cur = (ui.drafts[key] || "").trim();
     ui.drafts[key] = [...back.map((y) => y.text), cur].filter(Boolean).join("\n\n");
     const atts = back.flatMap((y) => y.atts || []);
+    const w = back.find((y) => y.watch), link = w && (w.text.match(/https?:\/\/[^\s，。)）]+/) || [])[0];
+    if (link) ui.wakeDraft[sid] = { ids: w.watch, url: link };
     if (atts.length) ui.atts[sid] = [...atts, ...(ui.atts[sid] || [])];
     if (back.length > 1) toast(T(`Back in the box, with the ${back.length - 1} after it (in order)`, `已放回输入框，后面 ${back.length - 1} 条也一起放回（顺序不变）`));
     // To its conversation, where the box is.
@@ -6254,8 +6270,15 @@ document.addEventListener("click", async (ev) => {
     clearTimeout(ui.armTimer);
   }
   if (SENDS.has(d.action) && ui.attBusy.size) {
-    await Promise.all(ui.attBusy.values());
-    if (d.action === "tw-send" && ui.drawer !== d.task) return;   // moved on meanwhile
+    // Its own pictures: the box's session's, and those of the answers going out.
+    const sid = d.action === "tw-send" ? (ui.conv || {}).sid : d.session;
+    const own = [...ui.attBusy].filter(([k]) => k === sid || (d.action !== "send" && k.startsWith("ask:"))).map(([, p]) => p);
+    if (own.length) {
+      el.disabled = true;
+      el.textContent = T("Adding the picture…", "正在放图片…");
+      await Promise.all(own);
+      if (d.action === "tw-send" && (ui.drawer !== d.task || (ui.conv || {}).sid !== sid)) return render();   // moved on meanwhile
+    }
   }
   switch (d.action) {
     case "resolve": {
@@ -6424,9 +6447,10 @@ document.addEventListener("click", async (ev) => {
         if (r.orcaAsleep) {
           asked = true;
           // One question at a time: the finish question is up — this waits for it.
-          if (ui.finishAsk || ui.closeAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true);
+          if (ui.finishAsk || ui.closeAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true), obHeld(d.session, ASK_FIRST());
           else { ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1" }; drawOrcaAsk(); }
         } else if (r.orcaNoTab) {
+          obHeld(d.session, r.message || T("Orca couldn't open a tab", "Orca 开不了标签页"));
           // Orca made no tab, so nothing was typed anywhere: the same Resume in each other
           // terminal, one click away. (Only for this failure: after one that may have typed the
           // command into a tab, another terminal would run the session twice.)

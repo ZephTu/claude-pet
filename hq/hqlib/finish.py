@@ -1,13 +1,16 @@
 """`hq finish`: closing a task with its open todos settled — moved to a follow-up card, dropped or done."""
 import json
+import os
 import re
 
-from .core import atomic_write, card_lock, die, STATUS_ALIASES, STATUSES, TODO_RE
+from .core import atomic_write, card_lock, die, STATUS_ALIASES, STATUSES, TODO_RE, TODO_TIME_RE
 from .cards import _set_fields, append_log, card_todos, find_card, parse_card, set_fields, todo_owner
-from .asks import settle_status
+from .asks import CLOSED_STATUSES, settle_status
 from .continuation import section_span
 from .focus import focus_add, load_focus, new_card, save_focus, set_card_goal
 from .history import enforce_budget, log_tick
+from .projects import INTAKE_MANUAL_DONE, intake_lang, intake_manual
+from .watch import carry_watch
 
 CJK = re.compile(r"[　-鿿＀-￯]")
 FOLLOW_UP = re.compile(r"\s*(?:（后续）|\(follow-up\))\s*$")
@@ -24,11 +27,14 @@ def _open(lines):
 
 def _pick(lines, wanted, tid):
     """{line index: (pick, action)} for each (action, text) wanted; dies when one is not an open todo
-    any more. The same text twice names two todos."""
+    any more. The text may start with its "@owner", for two that differ only in that; the same text
+    twice names two todos."""
     todos, out = _open(lines), {}
     for action, text in wanted:
         want = " ".join(text.split())
-        p = next((x for x in todos if x[3] == want and x[0] not in out), None)
+        left = [x for x in todos if x[0] not in out]
+        whole = lambda x: " ".join(TODO_TIME_RE.sub("", x[2].group(3)).split())
+        p = next((x for x in left if whole(x) == want), None) or next((x for x in left if x[3] == want), None)
         if not p:
             die(f"{tid} no longer has the open todo {text!r} — refresh and try again")
         out[p[0]] = (p, action)
@@ -39,38 +45,36 @@ def finish_task(card, status=None, move=(), drop=(), done=(), title=None, via="c
     """Settles the todos named (by their text) and sets the status, if one is given. The moved ones
     go to a new card with the task's project, folders and links, as written (owner, time, date).
     Works on a card closed already, too: the todos it was closed with."""
-    old = parse_card(card)
-    tid = old["id"]
-    wanted = [("move", t) for t in move] + [("drop", t) for t in drop] + [("done", t) for t in done]
-    # Checked before anything is written: a new card for todos that have changed would be wrong.
-    _pick(open(card, encoding="utf-8").read().split("\n"), wanted, tid)
-    out = {"task": tid, "to": None, "path": None, "title": None, "moved": len(move), "dropped": len(drop),
-           "done": len(done), "status": status or old.get("status")}
-    new = None
-    if move:
-        title = (title or "").strip() or follow_up_title(old.get("title") or tid)
-        dirs = old.get("workdirs") if isinstance(old.get("workdirs"), list) else []
-        new_id, new = new_card(title, project=old.get("project") or None, workdirs=dirs, focus=False,
-                               lead=old.get("lead") if old.get("lead") not in (None, "", "-") else None)
-        out.update(to=new_id, path=new, title=title)
     with card_lock(card):
+        old = parse_card(card)
+        tid = old["id"]
+        if status in CLOSED_STATUSES and old.get("intake") and os.environ.get("CLAUDE_CODE_SESSION_ID") and intake_manual(card):
+            die(f"{tid}: {INTAKE_MANUAL_DONE[intake_lang(card)]}")
+        wanted = [("move", t) for t in move] + [("drop", t) for t in drop] + [("done", t) for t in done]
         lines = open(card, encoding="utf-8").read().split("\n")
         picks = _pick(lines, wanted, tid)
-        moved = []
-        for i, ((_, num, t, text), action) in picks.items():
-            if action == "move":
-                moved.append(f"- [ ] {t.group(3)}")
+        out = {"task": tid, "to": None, "path": None, "title": None, "moved": len(move), "dropped": len(drop),
+               "done": len(done), "status": status or old.get("status")}
+        watch = old.get("watch") if isinstance(old.get("watch"), list) else []
+        new, fields = None, {}
+        if move:
+            # The new card first, with its todos: stopped halfway, they are on both rather than on neither.
+            title = (title or "").strip() or follow_up_title(old.get("title") or tid)
+            dirs = old.get("workdirs") if isinstance(old.get("workdirs"), list) else []
+            new_id, new = new_card(title, project=old.get("project") or None, workdirs=dirs, focus=False,
+                                   lead=old.get("lead") if old.get("lead") not in (None, "", "-") else None)
+            out.update(to=new_id, path=new, title=title)
+            _fill(new, old, [f"- [ ] {t.group(3)}" for (_, _, t, _), action in picks.values() if action == "move"], watch)
+            carry_watch(tid, new_id)
+        for i, ((_, _, t, _), action) in picks.items():
             lines[i] = f"{t.group(1)}- [{'x' if action == 'done' else '-'}] {t.group(3)}"
         if picks:
             atomic_write(card, "\n".join(lines))
         for (_, num, t, text), action in picks.values():
             if action != "move":
                 log_tick(card, f"todo #{num} → {action} ({via}): {text}")
-        fields = {}
-        watch = old.get("watch") if isinstance(old.get("watch"), list) else []
         if new:
-            _fill(new, old, moved, watch)
-            append_log(card, f"{len(moved)} open todo(s) moved to {out['to']} ({title})", touch=False)
+            append_log(card, f"{len(move)} open todo(s) moved to {out['to']} ({title})", touch=False)
             if watch:
                 fields["watch"] = None
         if status:

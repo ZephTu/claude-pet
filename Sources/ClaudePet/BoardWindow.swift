@@ -829,6 +829,13 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// A message on its way into a resumed session's command line (`shellLine`'s promptFile), in a
     /// folder only the user can read. The shell reads it a moment later, so it isn't deleted here:
     /// the ones a day old go when the next is written.
+    /// A message as `claude`'s prompt argument. One that starts with "-" would be read as an option,
+    /// and one like "update" or "install it" as a subcommand: a leading space keeps it the prompt.
+    static func promptArgument(_ text: String) -> String {
+        guard let c = text.unicodeScalars.first, c == "-" || (c.isASCII && c.properties.isAlphabetic) else { return text }
+        return " " + text
+    }
+
     private static func savePrompt(_ text: String) throws -> String {
         let fm = FileManager.default
         let dir = fm.homeDirectoryForCurrentUser.appending(path: ".claude/hq/state/prompts")
@@ -838,8 +845,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             if let at, Date().timeIntervalSince(at) > 86400 { try? fm.removeItem(at: f) }
         }
         let url = dir.appending(path: UUID().uuidString.lowercased() + ".txt")
-        // A message that starts with "-" would be read as an option; a leading space keeps it the prompt.
-        try Data((text.hasPrefix("-") ? " " + text : text).utf8).write(to: url)
+        try Data(promptArgument(text).utf8).write(to: url)
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         return url.path
     }
@@ -964,7 +970,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             await bringForward(handle)
             return done(handle, false)
         case .type(_, let handle)?:
-            if let err = await type(handle, Self.shellLine(dir: dir, command: command, promptFile: promptFile)) { return (nil, err) }
+            if let err = await type(handle, Self.shellLine(dir: dir, command: command, promptFile: promptFile)) {
+                // With a message in it, the board says it may have gone in rather than that it didn't.
+                return promptFile == nil ? (nil, err) : (["ok": false, "session": session, "unsure": true, "message": err], nil)
+            }
             await bringForward(handle)
             let typed: [String: Any] = ["ok": true, "session": session, "where": "orca", "reused": handle]
             return (promptFile == nil ? typed : typed.merging(["delivered": true]) { $1 }, nil)
@@ -1680,7 +1689,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         let state = Self.currentState(session)
         if BoardSend.refuses(state: state) { return false }
         var bg = ""
-        if terminal(of: session).map({ !["terminal", "iterm2", "orca", "ghostty"].contains($0.kind) }) ?? true {
+        if terminal(of: session).map({ !["terminal", "iterm2", "orca"].contains($0.kind) }) ?? true {
             // In no terminal the pet can type into: a background session, if `claude agents` has it.
             let r = await handle(["op": "agents"])
             let rows = (r.0 as? String)?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
@@ -1774,9 +1783,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                FileManager.default.fileExists(atPath: cwd) { dir = cwd }
         }
         guard let dir else { return (nil, L("can't tell which folder that session ran in", "不知道那个 session 是在哪个文件夹运行的")) }
-        // A message that starts with "-" would be read as an option; a leading space keeps it the prompt.
-        let prompt = text.hasPrefix("-") ? " " + text : text
-        let r = await Self.run(claude, ["--bg", "--resume", session] + (skip ? [Self.skipFlag] : []) + [prompt], cwd: dir)
+        let r = await Self.run(claude, ["--bg", "--resume", session] + (skip ? [Self.skipFlag] : []) + [Self.promptArgument(text)], cwd: dir)
         guard r.status == 0 else { return (nil, "claude --bg --resume: " + (r.err.isEmpty ? r.out : r.err).prefix(300)) }
         return (["ok": true, "resumed": true], nil)
     }

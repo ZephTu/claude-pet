@@ -9,13 +9,17 @@ final class WatchController {
     static let shared = WatchController()
     static let prefKey = "hq-watch"
     /// Between looks. A message put off (the session waits on a prompt, or you are typing in its
-    /// terminal) is tried again sooner, from what hq already knows.
+    /// terminal) is tried again sooner, from what hq already knows: nothing is looked up for it.
     private static let every: TimeInterval = 300
     private static let soon: TimeInterval = 60
 
     private var timer: Timer?
     private var running = false
     private var again = false
+    /// When the builds and PRs are looked up next; until then only what is still to tell is asked for.
+    private var lookAt = Date.distantPast
+    /// Told, but not written down (hq failed): only that is tried again, never the telling.
+    private var unmarked: [String: [String]] = [:]
     private let bridge = BoardBridge()
 
     static var isOn: Bool { BoardPrefs.current[prefKey] != "0" }
@@ -25,7 +29,10 @@ final class WatchController {
     }
 
     /// Look now: a link was just added, or the board's setting was turned on.
-    func checkSoon() { schedule(1) }
+    func checkSoon() {
+        lookAt = .distantPast
+        schedule(1)
+    }
 
     private func schedule(_ delay: TimeInterval) {
         if running { again = again || delay < Self.soon; return }
@@ -38,9 +45,12 @@ final class WatchController {
     private func check() async {
         guard !running else { return }
         running = true
-        var next = Self.every
+        let look = Date() >= lookAt
+        if look { lookAt = Date().addingTimeInterval(Self.every) }
+        var retry = false
         if Self.isOn, BoardBridge.hqInstalled {
-            let r = await BoardBridge.hq(["watch", "--json", "--lang=\(UILanguage.isChinese ? "zh" : "en")", "--", "run"], timeout: 120)
+            for (sid, ids) in unmarked { await mark(sid, ids) }
+            let r = await BoardBridge.hq(["watch", "--json", "--lang=\(UILanguage.isChinese ? "zh" : "en")", "--", look ? "run" : "pending"], timeout: 120)
             if let text = r.0 as? String, let data = text.data(using: .utf8),
                let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                doc["busy"] as? Bool != true {
@@ -48,11 +58,12 @@ final class WatchController {
                 for t in doc["tell"] as? [[String: Any]] ?? [] {
                     guard t["live"] as? Bool == true, let sid = t["session"] as? String,
                           let message = t["text"] as? String, let ids = t["ids"] as? [String], !ids.isEmpty else { continue }
+                    if !Set(ids).isDisjoint(with: unmarked[sid] ?? []) { continue }
                     switch await bridge.tell(session: sid, text: message) {
                     case true?:
-                        _ = await BoardBridge.hq(["watch", "--session=\(sid)", "--", "sent"] + ids)
+                        await mark(sid, ids)
                         told = true
-                    case false?: next = Self.soon
+                    case false?: retry = true
                     case nil: break     // nothing the pet can type into: the board shows the result
                     }
                 }
@@ -64,7 +75,14 @@ final class WatchController {
             }
         }
         running = false
-        if again { again = false; next = 1 }
+        let left = max(1, lookAt.timeIntervalSinceNow)
+        let next = again ? 1 : retry || !unmarked.isEmpty ? min(Self.soon, left) : left
+        again = false
         schedule(next)
+    }
+
+    private func mark(_ sid: String, _ ids: [String]) async {
+        let r = await BoardBridge.hq(["watch", "--session=\(sid)", "--", "sent"] + ids)
+        unmarked[sid] = r.1 == nil ? nil : Array(Set((unmarked[sid] ?? []) + ids))
     }
 }

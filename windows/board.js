@@ -66,6 +66,7 @@ let onClickTarget = () => {};
 let onChanged = () => {};
 // Phone access (remote.js), set by main.js: the board's `remote*` settings ops.
 let remote = null;
+let typing = () => false;   // whether you are at the keyboard, outside the board (main.js)
 // Sessions a Resume is under way for: a double click must not open the session twice. And those
 // whose woken Orca tab is still watched after Resume answered (resumeInOrca).
 const resuming = new Set();
@@ -359,9 +360,10 @@ async function resume(body, win) {
     // The tab keeps the session's own name, as the pet and the board show it.
     const title = str(body, "name") ? str(body, "name").slice(0, 60) : `${task} ${sid.slice(0, 8)}`;
     const command = [claude, "--resume", sid].concat(body.skip === true ? [SKIP_FLAG] : []);
-    const text = str(body, "text").replace(/^-/, " -");   // a leading "-" would read as an option
+    const text = promptArg(str(body, "text"));
     const said = text ? command.concat([text]) : command;
-    const mark = (r) => { if (text && r.result && r.result.ok) r.result.delivered = true; return r; };
+    // Ended at its timeout, the command may be in: the board says "maybe", not "not sent".
+    const mark = (r) => { if (text && r.timedOut) return { result: { ok: false, session: sid, unsure: true, message: r.error } }; if (text && r.result && r.result.ok) r.result.delivered = true; return r; };
     if (into === "orca") {
       const back = await resumeInOrca(sid, title, dir, command, body.focus !== false);
       if (back) return back;
@@ -372,7 +374,7 @@ async function resume(body, win) {
     const opened = await openInTerminal(into, dir, said, title, body.focus !== false, win);
     // Orca couldn't make a tab: nothing typed anywhere, so the board offers the other terminal.
     if (opened.error && into === "orca") return { result: { ok: false, session: sid, orcaNoTab: true, message: opened.error } };
-    return opened.error ? opened : mark({ result: { ok: true, session: sid, where: into } });
+    return opened.error ? mark(opened) : mark({ result: { ok: true, session: sid, where: into } });
   } finally {
     // Held a little past the answer: the tab is still starting, and a second click would open another.
     setTimeout(() => resuming.delete(sid), 3000);
@@ -441,6 +443,10 @@ async function agents() {
   if (!a.error) lastAgents = a.result;
   return { result: a.error ? (lastAgents || "[]") : a.result };
 }
+
+/** BoardWindow.promptArgument: a message as claude's prompt argument. A leading "-" would read as
+ * an option, a word like "update" as a subcommand; a space before it keeps it the prompt. */
+const promptArg = (text) => (/^[-A-Za-z]/.test(text) ? " " + text : text);
 
 /** BoardWindow.sendBackground: a background session has no terminal to type into. One between
  * turns takes the message the way `claude --bg --resume` allows: stopped (its conversation is
@@ -695,7 +701,7 @@ async function perform(body, win) {
       switch (str(body, "action")) {
         case "add": {
           const r = await hq(["watch", "--", "add", str(body, "task"), str(body, "text")]);
-          if (!r.error) checkWatch(1000);
+          if (!r.error) { lookAt = 0; checkWatch(1000); }
           return r;
         }
         case "drop": return hq(["watch", "--", "drop", str(body, "task"), str(body, "url")]);
@@ -832,6 +838,7 @@ function configure(opts) {
   if (opts.onSeen) onSeen = opts.onSeen;
   if (opts.onClickTarget) onClickTarget = opts.onClickTarget;
   if (opts.remote) remote = opts.remote;
+  if (opts.typing) typing = opts.typing;
   if (opts.onChanged) onChanged = opts.onChanged;
 }
 
@@ -855,6 +862,15 @@ function hqRootDir() {
 // is left alone: its card shows the result and a button to resume it.
 const WATCH_EVERY = 300000, WATCH_SOON = 60000;
 let watchTimer = null, watchRunning = false, watchAgain = false;
+// When links are looked up next (until then only what is still to tell is asked for), and what was
+// told but not written down (hq failed): only that is tried again, never the telling.
+let lookAt = 0;
+const unmarked = new Map();
+async function markTold(sid, ids) {
+  const r = await hq(["watch", `--session=${sid}`, "--", "sent"].concat(ids));
+  if (r.error) unmarked.set(sid, [...new Set((unmarked.get(sid) || []).concat(ids))]);
+  else unmarked.delete(sid);
+}
 function checkWatch(delay) {
   if (watchRunning) { watchAgain = watchAgain || delay < WATCH_SOON; return; }
   clearTimeout(watchTimer);
@@ -863,23 +879,30 @@ function checkWatch(delay) {
 }
 async function watchOnce() {
   watchRunning = true;
-  let next = WATCH_EVERY;
+  const look = Date.now() >= lookAt;
+  if (look) lookAt = Date.now() + WATCH_EVERY;
+  let retry = false;
   try {
     const store = await board({ op: "store" });
     if (((store.result || {}).prefs || {})["hq-watch"] !== "0") {
-      const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, "--", "run"], 120000);
+      for (const [sid, ids] of [...unmarked]) await markTold(sid, ids);
+      const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, "--", look ? "run" : "pending"], 120000);
       const doc = r.error ? {} : JSON.parse(r.result);
+      let news = Boolean(doc.asked);
       for (const t of doc.busy ? [] : doc.tell || []) {
         if (!t.live || !t.session || !(t.ids || []).length) continue;
+        if (t.ids.some((i) => (unmarked.get(t.session) || []).includes(i))) continue;
         const told = await tellSession(t.session, t.text);
-        if (told) await hq(["watch", `--session=${t.session}`, "--", "sent"].concat(t.ids));
-        else if (told === false) next = WATCH_SOON;
+        if (told) { await markTold(t.session, t.ids); news = true; }
+        else if (told === false) retry = true;
       }
-      if (doc.asked) { dropReads(); onChanged(); }
+      if (news) { dropReads(); onChanged(); }
     }
   } catch (_) { /* hq missing or unreadable: the next look says so again */ }
   watchRunning = false;
-  if (watchAgain) { watchAgain = false; next = 1000; }
+  const left = Math.max(1000, lookAt - Date.now());
+  const next = watchAgain ? 1000 : retry || unmarked.size ? Math.min(WATCH_SOON, left) : left;
+  watchAgain = false;
   checkWatch(next);
 }
 // true: sent; false: not now, try again soon; null: it is in nothing the pet can type into.
@@ -893,8 +916,11 @@ async function tellSession(sid, text) {
   if (state === "waiting") return false;
   const body = { op: "send", session: sid, text, queue: state === "busy", outbox: true };
   let r;
-  if (kind) r = await board(body);
-  else {
+  if (["orca", "wt", "console"].includes(kind)) {
+    // A key went down just now, not on the board: the words could land in the middle of yours.
+    if (typing()) return false;
+    r = await board(body);
+  } else {
     if (state === "busy") return false;
     const a = await agents();
     let rows = [];

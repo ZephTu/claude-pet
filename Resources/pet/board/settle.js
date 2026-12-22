@@ -75,7 +75,9 @@ const wakeItem = (sid, w) => obList(sid).find((x) => list(x.watch).includes(w.ev
 function watchRow(t, w, full) {
   const [cls, words] = watchWords(w);
   const r = untold(w) ? watchSession(t) : null;
-  const going = r && wakeItem(r.sessionId, w), busy = going && ["wait", "sending"].includes(going.state);
+  const going = r && wakeItem(r.sessionId, w);
+  // (Behind a message that failed it waits on you, not on the session: the button says so when clicked.)
+  const busy = going && (going.state === "sending" || (going.state === "wait" && !obTrouble(r.sessionId)));
   const wake = r ? `<button class="btn small" data-action="watch-wake" data-task="${esc(t.id)}" data-key="${esc(w.key)}" ${busy ? "disabled" : ""}
       title="${esc(T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background with this result`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这个结果告诉它`))}">${busy ? T("Resuming…", "正在恢复…") : T("Resume and tell it", "恢复并告诉它")}</button>` : "";
   const told = !full || !w.event ? "" : w.event.status === "sent" ? T("Its session was told", "已告诉 session")
@@ -95,7 +97,7 @@ function paintWatches() {
 function watchOnCard(t, max) {
   if (!isOpen(t)) return "";
   const rank = { bad: 0, ok: 1, late: 2, run: 3 };
-  const xs = list(t.watch).filter((w) => untold(w) || !["done", "failed", "drop"].includes(w.state))
+  const xs = list(t.watch).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || (w.state === "none" && w.event)))
     .sort((a, b) => untold(b) - untold(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
   return xs.slice(0, max).map((w) => watchRow(t, w)).join("") + (xs.length > max ? `<div class="w-more">${T(`${xs.length - max} more watched`, `还盯着 ${xs.length - max} 个`)}</div>` : "");
 }
@@ -125,6 +127,11 @@ function watchWake(task, key) {
   const r = w && untold(w) && w.msg ? watchSession(t) : null;
   if (!r) return refresh();
   const sid = r.sessionId, was = wakeItem(sid, w), text = w.msg[T("en", "zh")];
+  const stuck = obTrouble(sid);
+  if (stuck && stuck !== was) {
+    toast(T("An earlier message to it wasn't sent — send it again or drop it first", "之前有一条给它的消息没发出去——先重发或删掉那条"), true);
+    return openTaskAt(task, sid);
+  }
   if (was && ["wait", "sending"].includes(was.state)) return;
   if (was) outboxAct("ob-retry", sid, was.id);
   else outboxAdd(sid, { text, atts: [], message: text, watch: [w.event.id], ...obTask(sid, task) });
@@ -149,6 +156,8 @@ function askClose(id, status) {
   const b = $("#confirm [data-action=close-go]");
   if (b) b.focus();
 }
+// A todo as `hq finish` is told it: with its owner, as two people's may read the same.
+const settleName = (x) => (x.owner ? `@${x.owner} ${x.text}` : x.text);
 const closeKey = (x) => `${x.owner || ""}|${x.text}`;
 function drawCloseAsk() {
   const a = ui.closeAsk, box = $("#confirm");
@@ -201,7 +210,7 @@ async function doClose() {
   const a = ui.closeAsk;
   if (!a || a.busy) return;
   const settle = { move: [], drop: [], done: [] };
-  for (const x of openTodosOf(taskById(a.task))) settle[a.picks[closeKey(x)] || a.dflt].push(x.text);
+  for (const x of openTodosOf(taskById(a.task))) settle[a.picks[closeKey(x)] || a.dflt].push(settleName(x));
   a.busy = true;
   drawCloseAsk();
   if (a.status) {

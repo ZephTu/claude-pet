@@ -35,7 +35,7 @@ if os.name == "nt":   # the Windows pet's hook: "$HOME/.claude/pet/pet-emit", wh
 DOCTOR_DAYS = 30            # a binding whose session has been quiet this long is over
 DOCTOR_LIVE_SECONDS = 86400  # without the pet to say, a transcript written this recently may be running
 # Lock files HQ takes besides one per card (its folder's name) and one per project (its name).
-FIXED_LOCKS = {"new-card", "inbox", "feed-state", "intake", "autoclose"}
+FIXED_LOCKS = {"new-card", "inbox", "feed-state", "intake", "autoclose", "autoclose-state", "watch", "watch-state"}
 
 
 def counted(n, one, many=None):

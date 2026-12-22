@@ -1076,14 +1076,18 @@ too, without being written.
 and prints the results no session was told, one entry a task: `{"tell": [{task, session, live, ids,
 text}], "busy", "errors", "asked"}`. A result is news when the PR merged or closed unmerged, the
 build passed or failed, the issue is done, or it is late: over 1.5 × the time written, else over 2 ×
-Jenkins's estimate and 30 minutes. A todo naming several waits for all of them, unless one went
+Jenkins's estimate and 30 minutes; or the link can't be found (404). The text names every todo that
+waits for the link and whose it is (the user's or another person's: not the session's to do). A todo naming several waits for all of them, unless one went
 wrong; one that only waited is ticked as autoclose does, even with that job off. What had finished
 before its todo was written is no news. `hq watch sent ID…` marks results told (a written watch with
-a final one then leaves the card, logged), `dismiss ID…` drops them. State is
+a final one then leaves the card, logged), `dismiss ID…` drops them; `hq watch pending` prints what is
+still to tell without looking anything up. `hq continue` and `hq finish` carry what is watched to the
+new card. State is
 `<root>/secretary/watch.json`; told results stay on the board for a few days.
 
 Claude Pet runs it every 5 minutes (Settings → Sessions → Watch builds and PRs, on by default) and
-types each text into the task's live session. A session that has ended is left alone: the card gets
+types each text into the task's live session; one put off (a prompt is up in it, or you are typing in
+a terminal) is tried again a minute later, from `pending`. A session that has ended is left alone: the card gets
 a **Resume and tell it** button.
 
 `hq site [jira|jenkins [URL | -]]` shows or sets this machine's sites, kept in
@@ -1171,8 +1175,9 @@ and reaches a later one with an import inside the function that needs it.
 | `protocol` | the text a bound session is given |
 | `focus` | the Focus list, new cards |
 | `update` | applying an hq-update block, repeated @me todos |
-| `continuation`, `finish` | `hq continue`, `hq finish` |
+| `continuation` | `hq continue` |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
+| `finish` | `hq finish` |
 | `peek`, `onboard`, `status`, `garden`, `reports` | live sessions and Peek, scan/import, status, garden, the secretary's reports |
 | `board`, `commands` | `hq board` / `hq show`, and the small card commands |
 | `hooks`, `cli` | the hook entry, and the command line |

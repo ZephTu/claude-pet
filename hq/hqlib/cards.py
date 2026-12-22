@@ -6,7 +6,7 @@ import re
 import sys
 
 from .core import (
-    atomic_write, card_lock, CATEGORY_RE, DEFAULT_CATEGORIES, die, hq_root, is_placeholder, load_json,
+    atomic_write, card_lock, CATEGORY_RE, DEFAULT_CATEGORIES, die, HOME_DIR, hq_root, is_placeholder, load_json,
     now_iso, read_text, tasks_dir, today, TODO_RE, TODO_TIME_RE,
 )
 
@@ -49,13 +49,22 @@ def todo_stamp(raw):
 
 def date_todo(card, lines, pick, key, day):
     """Gives a todo a date (`key` due | later), or takes its date away (`key` None)."""
-    i, _, t, _ = pick
+    i, _, t, plain = pick
     stamp = todo_stamp(t.group(3))
+    if not stamp["created"]:        # written by hand: the time HQ first saw it (board.stamp_todos)
+        seen = load_json(os.path.join(HOME_DIR, "state", "todo-seen.json"), {})
+        at = seen.get(f"{parse_card(card)['id']}|{plain}") if isinstance(seen, dict) else None
+        stamp["created"] = at if isinstance(at, str) else None
     text = TODO_TIME_RE.sub("", t.group(3)).rstrip()
     date = f" {key}:{day}" if key else ""
     lines[i] = f"{t.group(1)}- [{t.group(2)}] {text} <!--t:{stamp['created'] or now_iso()}{date}-->"
     atomic_write(card, "\n".join(lines))
     set_fields(card, {})
+
+
+def put_off(t):
+    """Whether a parsed todo is to come back on a later day: until then it counts nowhere."""
+    return str(t.get("later") or "") > dt.date.today().isoformat()
 
 
 def todo_fields(t):
