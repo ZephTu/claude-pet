@@ -100,7 +100,7 @@ const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.termina
 // How sessions start (skip permissions, where they open) and what finishing a task does to its
 // live sessions are one choice for the Mac's board and every phone's: the app keeps it
 // (BoardPrefs), and the "pet" read brings it with every refresh.
-const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop"];
+const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch"];
 let sharedPrefs = null;   // null until the first read
 // A choice just made, until a read started after its save brings it back (one sent before has the
 // old value): key → { value, after: the last read started when the save landed }.
@@ -306,7 +306,7 @@ function keepMemo(key, tag, result) {
 // did is read from the moment it is made (ownPatch), and recorded once the read after it is in
 // (absorbOwn). Only what the change itself names — not whatever else differs from the last read,
 // which may be old (a phone left locked) — so what someone else changed meanwhile stays marked.
-const OWN_OPS = new Set(["resolve", "reopen", "snooze", "delivered", "todo", "set", "log", "ref", "workdir", "addtodo"]);
+const OWN_OPS = new Set(["resolve", "reopen", "snooze", "delivered", "todo", "set", "log", "ref", "workdir", "addtodo", "todo-date", "finish", "watch"]);
 function ownTask(op, args) {
   if (!OWN_OPS.has(op) || !args) return "";
   if (args.task) return String(args.task);
@@ -1087,6 +1087,7 @@ const agoSpan = (s, short) => `<span data-sago="${esc(s.sessionId)}"${short ? ` 
 // change anyway — the dots and status words (what a session is running, its context) and the
 // "3m ago"s. No rebuild, so no click lost under the pointer and no box losing its cursor.
 function paintLive() {
+  paintWatches();
   const byId = new Map(list(ui.sessions).map((s) => [s.sessionId, s]));
   const put = (el, v) => { if (el.textContent !== v) el.textContent = v; };
   document.querySelectorAll("[data-sago]").forEach((el) => { const s = byId.get(el.dataset.sago); if (s) put(el, sessAgo(s, el.dataset.short)); });
@@ -1630,7 +1631,7 @@ function render() {
   if (ui.mode === "projects" && typeof renderProjectsView === "function") renderProjectsView();   // see projects.js
   // Needs you as well: drawn only while it shows (its count on the tab comes from the data).
   if (ui.mode === "needs") renderNeeds();
-  else for (const id of ["needs-sum", "asks-h", "mytodos-h", "notes-h", "asks", "mytodos", "notes"]) { const el = $("#" + id); if (el && el.firstChild) el.innerHTML = ""; }
+  else for (const id of ["needs-calm", "asks-h", "mytodos-h", "notes-h", "asks", "mytodos", "notes"]) { const el = $("#" + id); if (el && el.firstChild) el.innerHTML = ""; }
   renderCaptureAtts();
   renderSettings();
   keepConvScroll(renderDrawer);
@@ -1668,6 +1669,7 @@ function render() {
   }
   phraseBarSync();
   slashPlace();
+  if (ui.closeAsk) drawCloseAsk();   // its todos as they are now
 }
 
 // Every task id on the page — chips, row ids — takes its task's status colour.
@@ -1685,7 +1687,7 @@ function paintTaskIds() {
 function needCount() {
   const open = tasks().filter(isOpen);
   return unsortedNotes().length + tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length +
-    open.reduce((n, t) => n + t.todos.filter((x) => x.state === "open" && x.owner === "me").length + (t.waiting_on_me ? 1 : 0), 0);
+    open.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
 }
 // The status bar at the bottom: where things stand, at a glance — sessions by state, tasks by
 // status, what is waiting on you (click → Needs you), and the quota on the right.
@@ -1694,7 +1696,7 @@ function renderCounts() {
   const by = (st) => ui.sessions.filter((x) => x.state === st).length;
   const asks = tasks().reduce((n, t) => n + openAsks(t).length, 0);
   const later = tasks().reduce((n, t) => n + laterAsks(t).length, 0);
-  const mine = all.reduce((n, t) => n + t.todos.filter((x) => x.state === "open" && x.owner === "me").length + (t.waiting_on_me ? 1 : 0), 0);
+  const mine = all.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
   const part = (n, label, cls = "") => n ? `<span class="sp ${cls}"><b>${n}</b> ${label}</span>` : "";
   const loose = unsortedNotes().length;
   // Task counts are on the tabs; the status bar says what the sessions are doing, what waits on
@@ -1792,7 +1794,7 @@ function renderAsks() {
   const head = "";
   if (!items.length && total) return head + live + `<div class="group-title">${T("Claude is asking", "Claude 在问")}</div>` + filterNote(0, total) + laterHtml;
   if (!items.length && live) return head + live + laterHtml;
-  if (!items.length) return head + `<div class="calm"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>${T("Claude has nothing waiting on an answer from you.", "Claude 没有在等你回答的问题。")}</div>` + laterHtml;
+  if (!items.length) return head + `<div class="calm"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>${T("Claude has nothing waiting on an answer from you", "Claude 没有在等你回答的问题")}</div>` + laterHtml;
   const byTask = new Map();
   for (const [t, a] of items) byTask.set(t, (byTask.get(t) || []).concat([a]));
   return head + live + `<div class="group-title">${T("Claude is asking", "Claude 在问")} <span class="meta">${items.length}</span></div>` + filterNote(items.length, total) + [...byTask].map(([t, asks]) => renderAskGroup(t, asks)).join("") + laterHtml;
@@ -1975,6 +1977,12 @@ function ownPatch(seen, t, e, now) {
     if (k === "next" && (t.next || "") === v) p.n = now.n;
   }
   if (e.op === "todo") add("t", t.todos.filter((x) => x.text === a.text).map(todoKey));
+  if (e.op === "finish") {
+    const named = [...list(a.move), ...list(a.drop), ...list(a.done)];
+    if (a.status && now.s === a.status) p.s = now.s;
+    add("t", t.todos.filter((x) => named.includes(x.text)).map(todoKey));
+    add("lx", logEntries(t).filter((l) => /open todo\(s\) moved to T-/.test(l.text)).map(logKey));
+  }
   if (e.op === "addtodo") add("t", t.todos.filter((x) => x.text && String(a.text || "").includes(x.text)).map(todoKey));
   if (e.op === "resolve" || e.op === "reopen") add("a", now.a.filter((id) => id === a.id));
   if (e.op === "log") add("lx", logEntries(t).filter((l) => l.text.trim() === String(a.message || "").trim()).map(logKey));
@@ -2394,7 +2402,7 @@ function renderMyTodos() {
   const items = [];
   let total = 0;
   for (const t of tasks().filter(isOpen))
-    for (const x of t.todos) if (x.state === "open" && x.owner === "me") { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
+    for (const x of myTodos(t).concat(laterTodos(t))) { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
   // A card may still carry the old free-text "waiting on you" field (written before it was
   // folded into @me todos). Show it here as a todo rather than lose it; ticking clears it.
   const waiting = tasks().filter((t) => isOpen(t) && t.waiting_on_me);
@@ -2419,27 +2427,34 @@ function renderMyTodos() {
     const x = t && t.todos.find((y) => y.i === r.i);
     return x && x.state !== "open" && taskMatches(t, r.text);
   });
+  // By date first, the overdue on top; then the ones with none; what you put off folds at the end.
+  const dated = items.filter(([, x]) => !putOff(x) && x.due).sort((a, b) => a[1].due.localeCompare(b[1].due));
+  const undated = items.filter(([, x]) => !putOff(x) && !x.due);
+  const off = items.filter(([, x]) => putOff(x)).sort((a, b) => a[1].later.localeCompare(b[1].later));
   const src = (t) => `<div class="meta src"><span class="tid link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span> ${esc(t.title)}${t.status === "blocked" ? T(" · blocked", " · 卡住") : ""}</div>`;
   const note = filterNote(items.length + legacy.length, total);
-  if (!items.length && !recent.length && !legacy.length) return `<div class="group-title">${T("Your todos", "你的待办")}</div>${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
-  return `<div class="group-title">${T("Your todos", "你的待办")} <span class="meta">${items.length + legacy.length}</span></div>${note}<div class="inbox-list">` + legacy.map((t) => `
+  if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
+  const grp = (name, n) => `<div class="tgrp">${name} <span>${n}</span></div>`;
+  const row = ([t, x]) => `
+    <div class="todo it">
+      <span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span>
+      <div class="it-t"><span class="t clickable" title="${T("Show context", "查看上下文")}" data-action="ctx" data-kind="todo" data-task="${esc(t.id)}" data-i="${x.i}">${esc(x.text)}</span>${src(t)}</div>
+      ${age(x.created)}${dateButton(t, x, "needs")}
+      <button class="icon x" title="${T("Won't do (you can undo)", "不做（可以撤销）")}" data-confirm="${T("Won't do?", "不做？")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="drop" data-from="open" data-text="${esc(x.text)}">✕</button>
+    </div>`;
+  return `${note}<div class="inbox-list">` + (dated.length ? grp(T("With a date", "有日期"), dated.length) + dated.map(row).join("") : "") +
+    (legacy.length + undated.length ? grp(T("No date", "没定日期"), legacy.length + undated.length) : "") + legacy.map((t) => `
     <div class="todo it">
       <span class="box" title="${T("Handled (you can undo)", "处理好了（可以撤销）")}" data-action="clear-waiting" data-task="${esc(t.id)}"></span>
       <div class="it-t"><span class="t clickable" title="${T("Show context", "查看上下文")}" data-action="ctx" data-kind="waiting" data-task="${esc(t.id)}">${esc(t.waiting_on_me)}</span>${src(t)}</div>
       ${age(t.waiting_since)}
-    </div>`).join("") + items.map(([t, x]) => `
-    <div class="todo it">
-      <span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span>
-      <div class="it-t"><span class="t clickable" title="${T("Show context", "查看上下文")}" data-action="ctx" data-kind="todo" data-task="${esc(t.id)}" data-i="${x.i}">${esc(x.text)}</span>${src(t)}</div>
-      ${age(x.created)}
-      <button class="icon x" title="${T("Won't do (you can undo)", "不做（可以撤销）")}" data-confirm="${T("Won't do?", "不做？")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="drop" data-from="open" data-text="${esc(x.text)}">✕</button>
-    </div>`).join("") + recent.map((r) => `
+    </div>`).join("") + undated.map(row).join("") + recent.map((r) => `
     <div class="todo it ${r.to === "drop" ? "dropped" : "done"}">
       <span class="box ${r.to === "drop" ? "dropped" : "done"}">${r.to === "drop" ? "–" : "✓"}</span>
       <div class="it-t"><span class="t">${esc(r.text)}</span>
         <div class="meta src">${r.to === "drop" ? T("won't do", "不做") : T("done", "已完成")} ${ago(new Date(r.at).toISOString())} · ${T("undo available for an hour", "1 小时内可以撤销")} · <span class="tid link" data-action="goto" data-task="${esc(r.task)}">${esc(r.task)}</span></div></div>
       <button class="btn small" data-action="undo-todo" data-task="${esc(r.task)}" data-i="${r.i}">${T("Undo", "撤销")}</button>
-    </div>`).join("") + `</div>`;
+    </div>`).join("") + (off.length ? `<button class="tgrp fold" data-action="later-todos" aria-expanded="${Boolean(ui.laterTodos)}">${ui.laterTodos ? "▾" : "▸"} ${T(`${off.length} for later, not counted`, `以后再提 ${off.length}，不计入角标`)}</button>${ui.laterTodos ? off.map(row).join("") : ""}` : "") + `</div>`;
 }
 
 // The scrolling boxes render() rebuilds (Needs you's columns are drawn once): in Focus a lane's card list and the lanes' grid where it scrolls as a
@@ -2467,29 +2482,23 @@ function restoreLaneScrolls() {
   for (const [el, k] of laneScrollKeys()) if (ui.laneScroll[k]) el.scrollTop = ui.laneScroll[k];
 }
 
-// Needs you: three columns — what Claude asks, what you are to do, what you jotted down — under a
-// line of totals.
+// Needs you: what Claude asks (a line instead of a column when nothing), what you are to do, what
+// you jotted down.
 function renderNeeds() {
   const asks = tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length;
-  const later = tasks().reduce((n, t) => n + laterAsks(t).length, 0);
-  const open = tasks().filter(isOpen);
-  const todos = open.flatMap((t) => myTodos(t).map((x) => x.created).concat(t.waiting_on_me ? [t.waiting_since] : []));
-  const oldest = todos.map((iso) => Date.parse(iso || "") || 0).filter(Boolean).sort((a, b) => a - b)[0];
-  const oldDays = oldest ? Math.floor((Date.now() - oldest) / 86400000) : 0;
+  const todos = tasks().filter(isOpen).reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
   const unsorted = unsortedNotes().length;
-  const recent = notes().filter((x) => x.state !== "unsorted" && x.state !== "dropped" && Date.now() - (Date.parse(x.at) || 0) < 2 * 86400000).length;
-  const stat = (ln, n, label, sub) => `<div class="stat l-${ln}"><span class="n">${n}</span><span class="l">${label}</span><span class="s">${sub}</span></div>`;
-  $("#needs-sum").innerHTML =
-    stat("you", asks, T("to answer", "个问题要回答"), later ? T(`${later} for later`, `${later} 条稍后再答`) : "") +
-    stat("ready", todos.length, T("to do", "件事要你去做"), oldDays >= 1 ? T(`oldest ${oldDays}d`, `最久的 ${oldDays} 天`) : "") +
-    stat("run", unsorted, T("notes to sort", "条记下的没分拣"), recent ? T(`${recent} sorted lately`, `最近分好 ${recent} 条`) : "");
   const h = (ln, name, n, hint) => `<span class="ld"></span><span class="name">${name}</span><span class="cnt">${n}</span><span class="hint">${hint}</span>`;
   const rec = recAll(), recN = rec.asks.length + rec.prompts.reduce((n, x) => n + x.n, 0);
   $("#asks-h").innerHTML = h("you", T("Answer", "回答"), asks, T("Claude is asking", "Claude 在问")) + (recN ? `<button class="btn small all-rec" data-action="all-rec"
     title="${T("Send every choice as it stands — untouched ones as Claude recommended — and every question menu waiting in a terminal that has an answer for each question. Yes/No questions are left for you", "把每道选择题按现在的样子发出——没动过的按 Claude 的推荐；终端在等的提问，每题都有答案的也一起交回。只回答可以/不要的问题不动，留给你")}">${T(`All as recommended (${recN})`, `全部按推荐（${recN}）`)}</button>` : "");
-  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos.length, T("your todos, newest first", "你的待办，新的在前"));
+  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos, T("what is due comes first", "到期的在前"));
   $("#notes-h").innerHTML = h("run", T("Jotted", "记下的"), unsorted, T("unsorted, and the last two days", "未分拣的，和最近两天的"));
-  $("#asks").innerHTML = renderAsks();
+  $("#asks").innerHTML = asks ? renderAsks() : "";
+  $("#asks-lane").hidden = !asks;
+  $("#needs-calm").hidden = Boolean(asks);
+  $("#needs-calm").innerHTML = asks ? "" : renderAsks();
+  $("#needs-cols").classList.toggle("noask", !asks);
   $("#mytodos").innerHTML = renderMyTodos();
   $("#notes").innerHTML = renderNotes();
 }
@@ -2874,7 +2883,11 @@ const LANE_HINT = {
 };
 const STATUS_OF = { you: "waiting-on-me", ready: "active", blocked: "blocked", done: "done" };
 const DONE_DAYS = 3;
-const myTodos = (t) => t.todos.filter((x) => x.state === "open" && x.owner === "me");
+// Yours to do now; the ones put off (`later`, a day still to come) wait out of the counts and lanes.
+const putOff = (x) => Boolean(x.later) && x.later > dayIn(0);
+const myOpen = (t) => t.todos.filter((x) => x.state === "open" && x.owner === "me");
+const myTodos = (t) => myOpen(t).filter((x) => !putOff(x));
+const laterTodos = (t) => myOpen(t).filter(putOff);
 function lane(t) {
   if (!isOpen(t)) return "done";
   const live = liveFor(t.id);
@@ -2883,7 +2896,9 @@ function lane(t) {
   // Blocked (waiting on someone else) wins over its asks and @me todos: they still show on the
   // card and in Needs you. A new ask moves it back to waiting-on-me (hq does that).
   if (t.status === "blocked") return "blocked";
-  if (openAsks(t).length || myTodos(t).length || t.waiting_on_me || t.status === "waiting-on-me") return "you";
+  if (openAsks(t).length || myTodos(t).length || t.waiting_on_me) return "you";
+  // Waiting on you only for what you put off: not yet.
+  if (t.status === "waiting-on-me" && !laterTodos(t).length) return "you";
   return "ready";
 }
 // By the day it was closed (hq stamps `closed`), not its last update: a note on a task finished
@@ -2970,7 +2985,7 @@ function kcard(t, opt = {}) {
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在 Focus 里——点击拿掉") : T("Add to Focus", "加进 Focus")}">${star ? "★" : "☆"}</button>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>
-    ${you}${next}
+    ${you}${watchOnCard(t, opt.compact ? 1 : 2)}${next}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
@@ -3656,7 +3671,7 @@ function renderTaskBody(t) {
     return `<div class="todo ${x.state}${chg.todos.includes(todoKey(x)) ? " chg" : ""}">
       <span class="box ${x.state}" title="${x.state === "open" ? T("Mark done", "标为完成") : T("Reopen", "恢复")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="${next}" data-from="${x.state}" data-text="${esc(x.text)}">${mark}</span>
       ${who}<span class="t">${esc(x.text)}</span>
-      ${doItButton(t, x)}
+      ${x.state === "open" && x.owner === "me" ? dateButton(t, x, "win") : ""}${doItButton(t, x)}
       ${x.state === "open" ? `<button class="icon x" title="${T("Won't do", "不做")}" data-confirm="${T("Won't do?", "不做？")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="drop" data-from="open" data-text="${esc(x.text)}">✕</button>` : ""}</div>`;
   };
   const claudeChg = !claudeShown && openTodos.some((x) => x.owner === "claude" && chg.todos.includes(todoKey(x)));
@@ -3734,8 +3749,10 @@ function renderTaskBody(t) {
     ${head}
     ${laterLine(t)}
     ${stillRunning(t)}
+    ${leftOpen(t)}
     <div class="tcols">
       <div class="tmain">
+        ${watchSection(t)}
         ${secHead(T("Todos", "待办"), t, "todo", T("Add a todo", "加一条待办"), null, todoState)}
         ${adding("todo") ? `<div class="row nowrap addbox">
             <input class="note" data-key="${k("addtodo")}" data-task="${esc(t.id)}" data-enter="addtodo" placeholder="${T("e.g. @me send the reply to …   (@me = you, @claude, or a name)", "如 @me 把回复发给 …   （@me = 你，@claude，或人名）")}" value="${esc(draft(k("addtodo")))}">
@@ -3847,7 +3864,10 @@ const finishStop = () => pref("hq-finish-stop", "ask");   // ask | stop | keep
 // Until a read started after the save, refreshes keep showing the pick (ui.statusPending). Saves of
 // one task run one after another, so quick re-picks land in order and the last one wins; only the
 // last pick goes on to stop its sessions or ask about them.
-async function setStatus(id, status) {
+// Closing one with todos still open asks about them first (askClose); it comes back here with what
+// to do with each (`settle`), and calls `saved` once that is done.
+async function setStatus(id, status, settle, saved) {
+  if (!settle && closing(taskById(id), status)) { askClose(id, status); return false; }
   const seq = ui.statusSeq[id] = (ui.statusSeq[id] || 0) + 1;
   const latest = () => ui.statusSeq[id] === seq;
   const live = isOpen({ status }) ? [] : liveFor(id);
@@ -3858,9 +3878,10 @@ async function setStatus(id, status) {
   const own = { task: id, op: "set", args: { fields: [`status=${status}`] } };
   ui.ownEdits.push(own);
   render();
-  const save = (ui.statusQ[id] || Promise.resolve()).then(() => api("set", { task: id, fields: [`status=${status}`] }));
+  const save = (ui.statusQ[id] || Promise.resolve()).then(() => (settle ? apiObj("finish", { task: id, status, ...settle }) : api("set", { task: id, fields: [`status=${status}`] })));
   ui.statusQ[id] = save.catch(() => {});
-  try { await save; own.after = ui.readNo; }
+  let done;
+  try { done = await save; own.after = ui.readNo; if (saved) saved(); }
   catch (e) {
     ui.ownEdits = ui.ownEdits.filter((x) => x !== own);
     toast(String(e.message || e), true);
@@ -3869,11 +3890,12 @@ async function setStatus(id, status) {
   }
   if (ui.statusPending[id] === pend) pend.after = ui.readNo;
   if (!latest()) return true;
-  if (live.length && finishStop() === "stop") { await stopAll(live, T("Status saved; ", "状态已保存；")); return true; }
-  toast(T("Status saved", "状态已保存"));
+  const words = settle ? closedWords(id, done, true) : T("Status saved", "状态已保存");
+  if (live.length && finishStop() === "stop") { await stopAll(live, words + T("; ", "；")); return true; }
+  toast(words);
   // Asked as soon as the status is saved, from the sessions the board already has: on a phone over
   // a slow link, reading the whole board back first kept it from showing for many seconds.
-  if (live.length && finishStop() === "ask") { if (ui.orcaAsk) closeOrcaAsk(); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
+  if (live.length && finishStop() === "ask" && !ui.closeAsk) { if (ui.orcaAsk) closeOrcaAsk(); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
   await refresh();
   if (ui.finishAsk && ui.finishAsk.task === id) drawFinishAsk();   // the sessions as they are now
   return true;
@@ -3948,7 +3970,7 @@ function sessionFinishes() {
   for (const [id, finishers] of byTask) {
     const t = taskById(id), live = liveFor(id), mode = finishStop();
     if (t && !isOpen(t) && live.length && mode === "ask") {
-      if (ui.finishAsk || ui.orcaAsk) continue;   // one question at a time; this one waits for the next refresh
+      if (ui.finishAsk || ui.orcaAsk || ui.closeAsk) continue;   // one question at a time; this one waits for the next refresh
       ui.finishAsk = { task: id, status: t.status, auto: true };
       drawFinishAsk();
     } else if (t && !isOpen(t) && live.length && mode === "stop") {
@@ -4147,6 +4169,8 @@ function renderSessionSettings() {
       `<input type="checkbox" data-action="stay-board" ${stayOnBoard() ? "checked" : ""}>`)}
     ${ui.clickTarget && !REMOTE ? row(T("Clicking a session on the pet opens", "在宠物上点击 session 时打开"), T("A finish bubble, a row in the pet's list, or the jump-to-waiting shortcut. Its task's drawer opens here, with the session picked out and its conversation open; a session bound to no task still goes to its terminal. Also in the pet's right-click menu → Settings", "完成气泡、宠物列表里的一行，或“跳到等待中的 session”快捷键。打开看板上它的任务时，打开这个任务的详情侧栏，并把这个 session 高亮、打开它的对话；没绑定任务的 session 照旧跳终端。宠物右键菜单 → 设置 里也能改"),
       `<select class="bind" data-action="click-target">${[["terminal", T("Its terminal", "它的终端")], ["board", T("Its task on the board", "看板上它的任务")]].map(([k, v]) => `<option value="${k}" ${ui.clickTarget === k ? "selected" : ""}>${v}</option>`).join("")}</select>`) : ""}
+    ${row(T("Watch builds and PRs", "自动盯构建和 PR"), T("Every few minutes, look at the PRs, Jenkins builds and Jira issues your tasks wait for, and tell the task's session when one has a result, fails or runs far too long. A session that has ended is not resumed by itself: its card gets a button", "每隔几分钟看一次任务在等的 PR、Jenkins 构建和 Jira 单，有结果、失败或跑得太久时告诉它的 session。已结束的 session 不会自动恢复，卡片上会出现按钮"),
+      `<input type="checkbox" data-action="watch-pref" ${pref("hq-watch", "1") !== "0" ? "checked" : ""}>`)}
     ${row(T("Finishing a task", "结束任务时"), T("When you set a task to done or abandoned here and it still has live sessions", "在看板上把任务改成 done 或 abandoned、它还有 session 在跑时"),
       `<select class="bind" data-action="finish-stop-pref">${[["ask", T("Ask each time", "每次问")], ["stop", T("Stop its sessions", "停掉它的 session")], ["keep", T("Leave them running", "不停")]].map(([k, v]) => `<option value="${k}" ${finishStop() === k ? "selected" : ""}>${v}</option>`).join("")}</select>`)}
     ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane (Focus and a project's page), the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；每一列里（Focus 和项目页），session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
@@ -5212,6 +5236,7 @@ setInterval(() => {
 document.addEventListener("mousedown", (ev) => {
   // Backdrop only: a drag that starts inside the panel (selecting text) must not close it.
   if (ui.finishAsk && ev.target === $("#confirm")) return answerFinishAsk(null);
+  if (ui.closeAsk && ev.target === $("#confirm")) return ui.closeAsk.busy ? undefined : endCloseAsk();
   if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
   if (ui.modal && ev.target === $("#modal")) closePeek();
   if (ui.drawer && ev.target === $("#drawer")) {   // around a task's window
@@ -5908,6 +5933,7 @@ async function pumpOutbox(sid) {
     else {
       head.state = "sent"; head.sentAt = Date.now(); head.queued = Boolean(r.queued || queued);
       if (!head.queued) ui.obTurn[sid] = Date.now();
+      watchTold(sid, head);
       setTimeout(() => { outboxPrune(sid, convsOf(sid)[0] || null); outboxChanged(sid); }, OB_SENT_MS + 100);
       setTimeout(refresh, 1200);
     }
@@ -5951,6 +5977,7 @@ async function pumpResume(sid, head) {
       delivered = r.delivered === true;
     } catch (e) { return end("failed", String(e.message || e)); } finally { ui.resuming.delete(sid); }
     b.done = true;
+    watchTold(sid, head);
   }
   for (const m of convsOf(sid)) if (!m.live) { m.starting = true; m.startedAt = Date.now(); redrawPeek(m); }
   delete ui.history[b.task];
@@ -6191,6 +6218,7 @@ document.addEventListener("click", async (ev) => {
   // The "New session ▾" menu closes on any click outside it.
   if (ui.launchMenu && !ev.target.closest(".launch")) { ui.launchMenu = null; render(); }
   if (ui.resumeMenu && !ev.target.closest(".rsplit")) { ui.resumeMenu = null; render(); }
+  if (ui.dateMenu && !ev.target.closest(".dsplit")) { ui.dateMenu = null; render(); }
   const el = ev.target.closest("[data-action]");
   // The task drawer closes on a click anywhere outside it — but not one in a dialog or toast over
   // it, one that ends a text selection, or one on a card or button that opens a drawer itself
@@ -6396,7 +6424,7 @@ document.addEventListener("click", async (ev) => {
         if (r.orcaAsleep) {
           asked = true;
           // One question at a time: the finish question is up — this waits for it.
-          if (ui.finishAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true);
+          if (ui.finishAsk || ui.closeAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true);
           else { ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1" }; drawOrcaAsk(); }
         } else if (r.orcaNoTab) {
           // Orca made no tab, so nothing was typed anywhere: the same Resume in each other
@@ -6419,6 +6447,22 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     case "todo": return changeTodo(d.task, Number(d.i), d.state, d.from, d.text || "");
+    case "date-menu": {
+      ui.dateMenu = ui.dateMenu === d.key ? null : d.key;
+      render();
+      const m = document.querySelector(".dsplit .menu");
+      return m && m.scrollIntoView({ block: "nearest" });
+    }
+    case "date-pick": return pickDate(d);
+    case "later-todos": ui.laterTodos = !ui.laterTodos; return render();
+    case "watch-add": return watchAdd(d.task);
+    case "watch-drop": return act("watch", { action: "drop", task: d.task, url: d.url }, T("Not watched any more", "不盯了"));
+    case "watch-wake": return watchWake(d.task, d.key);
+    case "close-left": return askClose(d.task, "");
+    case "close-pick": return pickClose(d.k, d.key);
+    case "close-all": return pickClose(d.k);
+    case "close-cancel": return endCloseAsk();
+    case "close-go": return doClose();
     case "undo-todo": return undoTodo(d.task, Number(d.i));
     case "undo-toast": {
       const fn = ui.undoFn;
@@ -6722,7 +6766,7 @@ document.addEventListener("click", async (ev) => {
       const key = `${d.task}:${d.what}`;
       ui.adding.has(key) ? ui.adding.delete(key) : ui.adding.add(key);
       render();
-      const focus = { todo: "addtodo", log: "log" }[d.what];
+      const focus = { todo: "addtodo", log: "log", watch: "addwatch" }[d.what];
       const el = focus && document.querySelector(`[data-key="${CSS.escape(focus + ":" + d.task)}"]`);
       if (el) el.focus();
       return;
@@ -7019,6 +7063,7 @@ document.addEventListener("change", (ev) => {
   if (d.action === "push-group") { for (const id of d.ids.split(" ")) ui.drafts["push:" + id] = el.checked; saveDrafts(); return; }
   if (el.type === "checkbox" && d.key) { ui.drafts[d.key] = el.checked; saveDrafts(); return; }
   if (d.action === "launch-place") { savePref("hq-launch", el.value); return render(); }
+  if (d.action === "watch-pref") { savePref("hq-watch", el.checked ? "1" : "0"); return render(); }
   if (d.action === "skip-perms") { savePref("hq-skip-perms", el.checked ? "1" : "0"); return render(); }
   if (d.action === "remote-tailnet") {
     // A Tailscale code shown unused is cancelled with it, as Hide the code would.
@@ -7039,6 +7084,8 @@ document.addEventListener("change", (ev) => {
   if (d.action === "stay-board") { savePref("hq-stay", el.checked ? "1" : "0"); return render(); }
   // Kept by the pet, which its menu shares; shows at once, the next refresh confirms it.
   if (d.action === "click-target") { ui.clickTarget = el.value; api("click-target", { value: el.value }).catch((e) => toast(String(e.message || e), true)); return render(); }
+  // Closing with todos still open is asked about first: until then the task is what it was.
+  if (d.action === "set-status" && closing(taskById(d.task), el.value)) { ui.pointerDown = false; return setStatus(d.task, el.value); }
   // A picked status / project / phase shows at once; the refresh after saving confirms it.
   if (["set-status", "set-project", "set-phase"].includes(d.action)) {
     ui.pointerDown = false;
@@ -7477,6 +7524,8 @@ function submitButtonOf(el) {
 document.addEventListener("keydown", async (ev) => {
   const el = ev.target;
   if (ev.key === "Escape" && ui.finishAsk) { ev.preventDefault(); return answerFinishAsk(null); }
+  if (ev.key === "Escape" && ui.closeAsk) { ev.preventDefault(); return ui.closeAsk.busy ? undefined : endCloseAsk(); }
+  if (ev.key === "Escape" && ui.dateMenu) { ev.preventDefault(); ui.dateMenu = null; return render(); }
   if (ev.key === "Escape" && ui.launchMenu) { ev.preventDefault(); ui.launchMenu = null; return render(); }
   if (ev.key === "Escape" && ui.orcaAsk) { ev.preventDefault(); return closeOrcaAsk(); }
   if (ev.key === "Escape" && ui.resumeMenu) { ev.preventDefault(); ui.resumeMenu = null; return render(); }
@@ -7510,6 +7559,7 @@ document.addEventListener("keydown", async (ev) => {
     if (!text) return;
     delete ui.drafts[el.dataset.key];
     if (el.dataset.enter === "log") return act("log", { task: el.dataset.task, message: text }, T("Logged", "已记入日志"));
+    if (el.dataset.enter === "addwatch") { ui.drafts[el.dataset.key] = text; return watchAdd(el.dataset.task); }
     if (el.dataset.enter === "addtodo") return act("addtodo", { task: el.dataset.task, text }, T("Todo added", "待办已添加"));
     if (el.dataset.enter === "addref") return act("ref", { action: "add", task: el.dataset.task, ref: text }, T("Added", "已添加"));
     if (el.dataset.enter === "phrase-add") { if (!addPhrase(text)) ui.drafts[el.dataset.key] = text; saveDrafts(); return render(); }

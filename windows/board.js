@@ -680,6 +680,29 @@ async function perform(body, win) {
       const index = Number.isInteger(body.index) ? String(body.index) : str(body, "index");
       return hq(["todo", str(body, "task"), index, str(body, "state"), "--via=board"].concat(str(body, "text") ? [`--text=${str(body, "text")}`] : []));
     }
+    case "todo-date": {
+      const index = body.index === undefined ? "" : String(body.index);
+      return hq(["todo", str(body, "task"), index, "date", `--text=${str(body, "text")}`]
+        .concat(["due", "later"].filter((k) => str(body, k)).map((k) => `--${k}=${str(body, k)}`)));
+    }
+    case "finish": {
+      const args = ["finish", "--json", "--via=board"];
+      for (const k of ["status", "title"]) if (str(body, k)) args.push(`--${k}=${str(body, k)}`);
+      for (const k of ["move", "drop", "done"]) for (const t of Array.isArray(body[k]) ? body[k] : []) args.push(`--${k}=${t}`);
+      return hq(args.concat(["--", str(body, "task")]));
+    }
+    case "watch": {
+      switch (str(body, "action")) {
+        case "add": {
+          const r = await hq(["watch", "--", "add", str(body, "task"), str(body, "text")]);
+          if (!r.error) checkWatch(1000);
+          return r;
+        }
+        case "drop": return hq(["watch", "--", "drop", str(body, "task"), str(body, "url")]);
+        case "sent": return hq(["watch", `--session=${str(body, "session")}`, "--", "sent"].concat(Array.isArray(body.ids) ? body.ids : []));
+        default: return { error: "unknown watch action" };
+      }
+    }
     case "set": {
       const fields = Array.isArray(body.fields) ? body.fields.filter((f) => typeof f === "string") : [];
       if (!fields.length) return { error: L("no fields", "没有要改的字段") };
@@ -827,7 +850,63 @@ function hqRootDir() {
 /** A change on disk: the reads it can make stale are dropped (BoardPush.staleReads). `claude
  * agents` is kept: it starts a whole Claude Code, and changes only when a background session
  * starts or ends. */
+// ---- hq watch: every few minutes hq looks up the builds and PRs tasks watch and names whom to
+// tell what; a live session is told as a typed message would be (WatchController.swift). An ended one
+// is left alone: its card shows the result and a button to resume it.
+const WATCH_EVERY = 300000, WATCH_SOON = 60000;
+let watchTimer = null, watchRunning = false, watchAgain = false;
+function checkWatch(delay) {
+  if (watchRunning) { watchAgain = watchAgain || delay < WATCH_SOON; return; }
+  clearTimeout(watchTimer);
+  watchTimer = setTimeout(watchOnce, delay);
+  if (watchTimer.unref) watchTimer.unref();
+}
+async function watchOnce() {
+  watchRunning = true;
+  let next = WATCH_EVERY;
+  try {
+    const store = await board({ op: "store" });
+    if (((store.result || {}).prefs || {})["hq-watch"] !== "0") {
+      const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, "--", "run"], 120000);
+      const doc = r.error ? {} : JSON.parse(r.result);
+      for (const t of doc.busy ? [] : doc.tell || []) {
+        if (!t.live || !t.session || !(t.ids || []).length) continue;
+        const told = await tellSession(t.session, t.text);
+        if (told) await hq(["watch", `--session=${t.session}`, "--", "sent"].concat(t.ids));
+        else if (told === false) next = WATCH_SOON;
+      }
+      if (doc.asked) { dropReads(); onChanged(); }
+    }
+  } catch (_) { /* hq missing or unreadable: the next look says so again */ }
+  watchRunning = false;
+  if (watchAgain) { watchAgain = false; next = 1000; }
+  checkWatch(next);
+}
+// true: sent; false: not now, try again soon; null: it is in nothing the pet can type into.
+async function tellSession(sid, text) {
+  let state = "", kind = "";
+  try {
+    const home = petEnv().PET_HOME || path.join(os.homedir(), ".claude", "pet");
+    const d = JSON.parse(fs.readFileSync(path.join(home, "sessions", sid + ".json"), "utf8"));
+    state = d.state || ""; kind = (d.terminal || {}).kind || "";
+  } catch (_) { return null; }
+  if (state === "waiting") return false;
+  const body = { op: "send", session: sid, text, queue: state === "busy", outbox: true };
+  let r;
+  if (kind) r = await board(body);
+  else {
+    if (state === "busy") return false;
+    const a = await agents();
+    let rows = [];
+    try { rows = JSON.parse(a.result); } catch (_) {}
+    const row = rows.find((x) => x && x.sessionId === sid && x.kind === "background");
+    if (!row) return null;
+    r = await sendBackground(Object.assign(body, { bg: row.id }));
+  }
+  // Ended at its timeout: the words may be in — sending again could double them.
+  return !r.error || r.timedOut === true;
+}
 const dropReads = () => { for (const k of ["board", "sessions", "status"]) kept.delete(k); };
 
-module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads,
+module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startWatch: () => checkWatch(20000),
   HQ_CONFIG: path.join(HQ_DIR, "config.json") };

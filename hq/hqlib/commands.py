@@ -1,4 +1,5 @@
 """The small card commands: new, bind, set, todo, ref, workdir, ask, focus and the like."""
+import datetime as dt
 import json
 import os
 import sys
@@ -7,7 +8,7 @@ import time
 from .core import card_lock, die, now_iso, ok_workdir, snoozed, STATUS_ALIASES, STATUSES
 from .sessions import bound_task, load_state, save_state, session_id, state_lock
 from .cards import (
-    _set_fields, add_todo, append_log, card_paths, card_todos, category_usage, check_category, ensure_listed,
+    _set_fields, add_todo, append_log, card_paths, card_todos, category_usage, check_category, date_todo, ensure_listed,
     find_card, load_categories, mark_todo, parse_card, recategorize, save_categories, set_fields, todo_owner,
 )
 from .refs import KEY_MARK, merge_refs, ref_key, unmarked
@@ -252,6 +253,15 @@ def _cmd_todo(args, card):
                 die(f"{args.task} no longer has the todo {args.text!r} — refresh and try again")
     if not pick:
         die(f"{args.task} has no todo #{args.index}")
+    if args.state == "date":
+        # When you want to see it: by a day (--due), not before one (--later), or no date (neither).
+        key, day = ("due", args.due) if args.due else ("later", args.later) if args.later else (None, None)
+        if day:
+            try:
+                day = dt.date.fromisoformat(day).isoformat()
+            except ValueError:
+                die(f"not a date (YYYY-MM-DD): {day}")
+        return date_todo(card, lines, pick, key, day)
     mark_todo(card, lines, pick, args.state, args.via)
     if todo_owner(pick[2].group(3)) == "me":
         if args.state in ("done", "drop"):

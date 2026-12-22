@@ -111,6 +111,7 @@ hq/install.sh --root ~/claude-hq
 
 - **秘书**、**定时任务**。看板会提示"Windows 版暂不支持"。
 - **消息源**（Zulip、Jira）和**自动勾选完成的待办**。它们的凭据放在 macOS 钥匙串里。
+- **盯 Jenkins 构建和 Jira 单**，原因一样。盯 PR 可以用，需要登录好 `gh`。
 - **VS Code 里的终端**：那里的 session 没有 ↗。
 
 ## 注意事项

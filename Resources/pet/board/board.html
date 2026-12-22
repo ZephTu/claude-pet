@@ -27,9 +27,9 @@
 </main>
 <main id="needs" class="kanban" hidden>
   <div class="vhead"><h1>Needs you</h1></div>
-  <div class="needs-sum" id="needs-sum"></div>
-  <div class="ncols">
-    <section class="lane l-you"><div class="lane-h" id="asks-h"></div><div class="lane-body" id="asks"></div></section>
+  <div id="needs-calm" hidden></div>
+  <div class="ncols" id="needs-cols">
+    <section class="lane l-you" id="asks-lane"><div class="lane-h" id="asks-h"></div><div class="lane-body" id="asks"></div></section>
     <section class="lane l-ready"><div class="lane-h" id="mytodos-h"></div><div class="lane-body" id="mytodos"></div></section>
     <section class="lane l-run"><div class="lane-h" id="notes-h"></div><div class="lane-body" id="notes"></div></section>
   </div>
@@ -56,5 +56,6 @@
 <script src="projects.js"></script>
 <script src="icons.js"></script>
 <script src="reader.js"></script>
+<script src="settle.js"></script>
 </body>
 </html>

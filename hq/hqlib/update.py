@@ -240,6 +240,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
+    watches, unwatches = [], []
     unowned = set()        # `todo:` lines that named no owner, by index
     auto_logs = set()      # log lines HQ adds itself (a project move): not the session's, not counted
     text = open(card, encoding="utf-8").read()
@@ -310,6 +311,13 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
             # A key link: stays on the card even when it is one build or comment.
             refs.append(KEY_MARK + unmarked(v) if process_ref(unmarked(v)) else unmarked(v))
             pins.add(ref_key(v))
+        elif k in ("watch", "unwatch"):
+            from .watch import parse_watch
+            w = parse_watch(v)
+            if isinstance(w, str):
+                flag(f"`{k}: {v}` — {w}")
+            else:
+                (watches if k == "watch" else unwatches).append(v)
         elif k == "project":
             # Moves the task to another project — an existing one only: projects are the user's to make.
             known = {x["name"] for x in load_projects()}
@@ -384,6 +392,10 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
         known = {os.path.normpath(h) for h in have}
         fields["workdirs"] = have + [d for d in dict.fromkeys(dirs) if d not in known]
         count("workdir", len(fields["workdirs"]) - len(have))
+    if watches or unwatches:
+        from .watch import add_watch, drop_watch
+        count("unwatch", sum(drop_watch(card, v) for v in unwatches))
+        count("watch", sum(add_watch(card, v)[1] for v in watches))
     if fields.get("next") is not None and fields["next"] != str(meta.get("next") or ""):
         count("next")
     if "status" in fields:

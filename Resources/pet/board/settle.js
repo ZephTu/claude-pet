@@ -1,0 +1,233 @@
+// What a task still waits for, and closing it: the links HQ watches for it (`hq watch`), the dates on
+// your todos, and the question about the todos still open when a task is closed (`hq finish`).
+// Loaded after board.js, whose helpers it uses.
+
+// ---- dates on your todos: `due` a day, or `later`, not before a day
+const dayIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dayIn = (n) => { const d = new Date(); return dayIso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+const daysTo = (day) => { const now = new Date(); return Math.round((new Date(day + "T00:00:00") - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000); };
+function dayWord(day) {
+  const n = daysTo(day), d = new Date(day + "T00:00:00");
+  if (isNaN(d)) return day;
+  if (n === 0) return T("today", "今天");
+  if (n === 1) return T("tomorrow", "明天");
+  if (n > 1 && n < 7) return d.toLocaleDateString(T("en-US", "zh-CN"), { weekday: "short" });
+  return d.toLocaleDateString(T("en-US", "zh-CN"), { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+// `place`: the same todo can be drawn on the page and in its task's window, each with its own menu.
+function dateButton(t, x, place) {
+  const key = `${place}|${t.id}|${x.i}`, open = ui.dateMenu === key;
+  const n = x.due ? daysTo(x.due) : 0;
+  const label = putOff(x) ? T(`back ${dayWord(x.later)}`, `${dayWord(x.later)}再提`)
+    : x.due ? (n < 0 ? T(`${-n}d overdue`, `过期 ${-n} 天`) : dayWord(x.due))
+    : T("Set a date", "定日期");
+  const dow = new Date().getDay(), fri = (5 - dow + 7) % 7 || 7, mon = (1 - dow + 7) % 7 || 7;
+  const picks = [["due", dayIn(0), T("Do it today", "今天做")],
+    ["due", dayIn(fri), dow === 5 || dow === 6 || dow === 0 ? T("By next Friday", "下周五前") : T("By Friday", "周五前")],
+    ["later", dayIn(1), T("Bring it back tomorrow", "明天再提")],
+    ["later", dayIn(mon), T("Bring it back on Monday", "下周一再提")],
+    ["", "", T("No date", "不定日期")]];
+  return `<span class="dsplit"><button class="due ${putOff(x) || !x.due ? "" : n < 0 ? "over" : n === 0 ? "now" : "set"}" data-action="date-menu" data-key="${esc(key)}" aria-haspopup="menu" aria-expanded="${open}"
+      title="${T("When you want to do it, or see it again", "什么时候做，或者什么时候再提醒")}">${esc(label)}</button>${open ? `<div class="menu" role="menu">${picks.map(([k, day, w]) =>
+      `<button class="mitem" role="menuitem" data-action="date-pick" data-task="${esc(t.id)}" data-i="${x.i}" data-text="${esc(x.text)}" data-k="${k}" data-day="${day}"><span class="tick">${(k ? x[k] === day : !x.due && !x.later) ? "✓" : ""}</span>${w}</button>`).join("")}</div>` : ""}</span>`;
+}
+async function pickDate(d) {
+  ui.dateMenu = null;
+  const t = taskById(d.task), x = t && t.todos.find((y) => y.i === Number(d.i) && y.text === d.text);
+  if (x) { delete x.due; delete x.later; if (d.k) x[d.k] = d.day; }   // shows at once; the read after saving confirms it
+  render();
+  return act("todo-date", { task: d.task, index: Number(d.i), text: d.text, ...(d.k ? { [d.k]: d.day } : {}) },
+    d.k === "later" ? T(`Back ${dayWord(d.day)}`, `${dayWord(d.day)}再提`) : d.k ? T(`Due ${dayWord(d.day)}`, `定在${dayWord(d.day)}`) : T("Date removed", "已去掉日期"));
+}
+
+// ---- what HQ watches for a task: PRs, Jenkins builds, Jira issues (WatchController looks every
+// few minutes and tells the task's session; one that has ended is only told when you say so)
+const watchLen = (sec) => {
+  const m = Math.max(1, Math.round(sec / 60)), h = Math.floor(m / 60), r = m % 60;
+  if (m < 60) return T(`${m}m`, `${m} 分钟`);
+  if (h >= 48) return T(`${Math.round(h / 24)}d`, `${Math.round(h / 24)} 天`);
+  return r && h < 10 ? T(`${h}h ${r}m`, `${h} 小时 ${r} 分`) : T(`${h}h`, `${h} 小时`);
+};
+// [class, words] of one watched link.
+function watchWords(w) {
+  const ran = w.started ? ((w.finished ? Date.parse(w.finished) : Date.now()) - Date.parse(w.started)) / 1000 : 0;
+  const took = ran > 0 ? T(` after ${watchLen(ran)}`, `，跑了 ${watchLen(ran)}`) : "";
+  if (w.state === "failed") return ["bad", T("Failed", "失败") + took];
+  if (w.state === "drop") return ["late", T("Closed without merging", "没有合并就关闭了")];
+  if (w.state === "done") return ["ok", w.kind === "pr" ? T("Merged", "已合并") : w.kind === "jira" ? T("Done", "已完成") : T("Passed", "通过") + took];
+  if (w.state === "none") return ["late", T("Can't look it up", "查不到") + (w.why ? T(`: ${w.why}`, `：${w.why}`) : "")];
+  if (w.state === "new" || !w.state) return ["run", T("Just added — not looked at yet", "刚开始盯")];
+  const plan = w.expect || w.est;
+  if (w.kind === "jenkins") {
+    if (!ran) return ["run", T("Waiting to start", "还没开始跑")];
+    if (w.late) return ["late", T(`Running for ${watchLen(ran)}, past the ${plan ? watchLen(plan) : "time"} expected`, `已跑 ${watchLen(ran)}，超过预计的${plan ? ` ${watchLen(plan)}` : "时间"}`)];
+    return ["run", T(`Running for ${watchLen(ran)}`, `已跑 ${watchLen(ran)}`) + (plan ? T(`, about ${watchLen(plan)} expected`, `，预计 ${watchLen(plan)}`) : "")];
+  }
+  const over = w.late ? T(", past the time expected", "，超过预计时间") : "";
+  if (w.kind === "jira") return [w.late ? "late" : "run", T("Not done yet", "还没完成") + over];
+  const ci = { failed: T(", CI failed", "，CI 没通过"), running: T(", CI running", "，CI 在跑"), passed: T(", CI passed", "，CI 已通过") }[w.checks] || "";
+  return [w.late || w.checks === "failed" ? "late" : "run", T("Waiting to merge", "等合并") + ci + over];
+}
+const untold = (w) => Boolean(w.event && w.event.status === "new");
+// The ended session a result is for: the task's last one. The message waits in that session's outbox.
+const watchSession = (t) => (liveFor(t.id).length ? null : earlierSessions(t)[0] || null);
+const wakeItem = (sid, w) => obList(sid).find((x) => list(x.watch).includes(w.event.id));
+function watchRow(t, w, full) {
+  const [cls, words] = watchWords(w);
+  const r = untold(w) ? watchSession(t) : null;
+  const going = r && wakeItem(r.sessionId, w), busy = going && ["wait", "sending"].includes(going.state);
+  const wake = r ? `<button class="btn small" data-action="watch-wake" data-task="${esc(t.id)}" data-key="${esc(w.key)}" ${busy ? "disabled" : ""}
+      title="${esc(T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background with this result`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这个结果告诉它`))}">${busy ? T("Resuming…", "正在恢复…") : T("Resume and tell it", "恢复并告诉它")}</button>` : "";
+  const told = !full || !w.event ? "" : w.event.status === "sent" ? T("Its session was told", "已告诉 session")
+    : liveFor(t.id).length ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
+  return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t"><a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name)}</a><small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${told ? ` · ${told}` : ""}${full && w.then && !(w.event && w.event.status === "sent") ? `<br>${T("Then: ", "有结果后：")}${esc(w.then)}` : ""}</small></div>
+    ${wake}${full ? `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(w.url)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;
+}
+// "Running for 3h" moves on between rebuilds (paintLive).
+function paintWatches() {
+  document.querySelectorAll("[data-watch]").forEach((el) => {
+    const [id, key] = [el.dataset.watch.split(" ")[0], el.dataset.watch.replace(/^\S+ /, "")];
+    const w = list((taskById(id) || {}).watch).find((x) => x.key === key), s = w && watchWords(w)[1];
+    if (s && el.textContent !== s) el.textContent = s;
+  });
+}
+// On a card: what is still going or has news; a result its session knows is only in the window.
+function watchOnCard(t, max) {
+  if (!isOpen(t)) return "";
+  const rank = { bad: 0, ok: 1, late: 2, run: 3 };
+  const xs = list(t.watch).filter((w) => untold(w) || !["done", "failed", "drop"].includes(w.state))
+    .sort((a, b) => untold(b) - untold(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
+  return xs.slice(0, max).map((w) => watchRow(t, w)).join("") + (xs.length > max ? `<div class="w-more">${T(`${xs.length - max} more watched`, `还盯着 ${xs.length - max} 个`)}</div>` : "");
+}
+function watchSection(t) {
+  const xs = list(t.watch), on = ui.adding.has(`${t.id}:watch`), k = `addwatch:${t.id}`;
+  if (!isOpen(t) && !xs.length) return "";
+  return `<div class="sec-h"><h3>${T("Watching", "盯着")} ${xs.length ? `<span class="meta">${xs.length}</span>` : ""}</h3>
+      ${isOpen(t) ? `<button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="watch" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ Add a link", "＋ 加一个链接")}</button>` : ""}</div>
+    ${on ? `<div class="row nowrap addbox"><input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="addwatch" placeholder="${T("A PR, Jenkins or Jira link", "PR、Jenkins 或 Jira 链接")}" value="${esc(draft(k))}"
+        title="${T("Optional after the link: how long it should take, and what to do then — ~12h => collect the numbers", "链接后面可以再写预计时长，和有结果后做什么，如 ~12h => 收数据")}">
+      <button class="btn small primary" data-action="watch-add" data-task="${esc(t.id)}">${T("Watch", "盯着")}</button></div>` : ""}
+    ${xs.map((w) => watchRow(t, w, true)).join("") || `<div class="empty">${T("Nothing watched. Claude adds a build or a PR by itself when it waits for one.", "没有在盯的东西。Claude 等构建或 PR 时会自己加上。")}</div>`}`;
+}
+async function watchAdd(task) {
+  const k = `addwatch:${task}`, text = (ui.drafts[k] || "").trim();
+  if (!text) return;
+  try { await api("watch", { action: "add", task, text }); }
+  catch (e) { return toast(String(e.message || e), true); }   // what you typed stays, to be put right
+  delete ui.drafts[k];
+  ui.adding.delete(`${task}:watch`);
+  toast(T("Watching it — its session is told when there is a result", "开始盯了——有结果会告诉它的 session"));
+  await refresh();
+}
+// Resumes the task's last session with the result, as a message sent from its conversation does.
+function watchWake(task, key) {
+  const t = taskById(task), w = t && list(t.watch).find((x) => x.key === key);
+  const r = w && untold(w) && w.msg ? watchSession(t) : null;
+  if (!r) return refresh();
+  const sid = r.sessionId, was = wakeItem(sid, w), text = w.msg[T("en", "zh")];
+  if (was && ["wait", "sending"].includes(was.state)) return;
+  if (was) outboxAct("ob-retry", sid, was.id);
+  else outboxAdd(sid, { text, atts: [], message: text, watch: [w.event.id], ...obTask(sid, task) });
+  render();
+}
+// The session has it, or is coming up with it: the watcher must not tell it a second time.
+function watchTold(sid, item) {
+  if (!item.watch) return;
+  api("watch", { action: "sent", session: sid, ids: item.watch, task: item.task || "" }).then(() => refresh(), (e) => toast(String(e.message || e), true));
+}
+
+// ---- closing a task with todos still open: each goes to a new card, is dropped, or was done
+const openTodosOf = (t) => list(t && t.todos).filter((x) => x.state === "open" && x.text);
+const closing = (t, status) => Boolean(t) && isOpen(t) && !isOpen({ status }) && openTodosOf(t).length > 0;
+// `status`: what the task becomes; "" for one closed already, whose leftovers are being settled.
+function askClose(id, status) {
+  if (ui.orcaAsk) closeOrcaAsk();
+  if (ui.finishAsk) answerFinishAsk(null);
+  const t = taskById(id);
+  ui.closeAsk = { task: id, status, dflt: (status || t.status) === "abandoned" ? "drop" : "move", picks: {}, busy: false };
+  render();   // draws it
+  const b = $("#confirm [data-action=close-go]");
+  if (b) b.focus();
+}
+const closeKey = (x) => `${x.owner || ""}|${x.text}`;
+function drawCloseAsk() {
+  const a = ui.closeAsk, box = $("#confirm");
+  if (!a) return;
+  const t = taskById(a.task);
+  // The todos as they are now: one ticked meanwhile is gone, one added is there to pick for.
+  const xs = openTodosOf(t);
+  if (!t || (!xs.length && !a.status)) return endCloseAsk();
+  const pick = (x) => a.picks[closeKey(x)] || a.dflt;
+  const moved = xs.filter((x) => pick(x) === "move").length;
+  const word = esc(STATUS_SHORT[t.status] || t.status);
+  const seg = (x) => `<span class="cl-pick" role="group">${[["move", T("New card", "转到新卡")], ["drop", T("Won't do", "不做")], ["done", T("Already done", "已做完")]].map(([k, l]) =>
+    `<button class="${pick(x) === k ? "on" : ""}" aria-pressed="${pick(x) === k}" data-action="close-pick" data-key="${esc(closeKey(x))}" data-k="${k}" ${a.busy ? "disabled" : ""}>${l}</button>`).join("")}</span>`;
+  const go = !a.status ? (moved ? T(`Move ${moved} to a new card`, `${moved} 条转到新卡`) : T("Save", "保存"))
+    : moved ? T(`Close, ${moved} to a new card`, `关闭，${moved} 条转到新卡`) : T("Close the task", "关闭任务");
+  // Drawn again over itself: the focus and the list's scroll stay.
+  const had = box.contains(document.activeElement) && document.activeElement.dataset;
+  const top = (box.querySelector(".cl-list") || {}).scrollTop || 0;
+  box.innerHTML = `<div class="panel cl-panel" role="dialog" aria-label="${T("Close the task", "关闭任务")}">
+    <div class="stitle">${a.status ? T(`${esc(a.task)} has ${xs.length} todo${xs.length === 1 ? "" : "s"} still open`, `${esc(a.task)} 还有 ${xs.length} 条没做完`)
+      : T(`${esc(a.task)} is ${word}, with ${xs.length} todo${xs.length === 1 ? "" : "s"} still open`, `${esc(a.task)} ${word}，还留着 ${xs.length} 条没做完`)}</div>
+    <div class="meta">${a.status ? T("Settle each one, then close. Moved ones go to one new card that points back to this one.", "逐条选好再关。转走的会放进一张新卡，并链接回这张。")
+      : T("Settle each one. Moved ones go to one new card that points back to this one.", "逐条选好。转走的会放进一张新卡，并链接回这张。")}</div>
+    <div class="cl-list">${xs.map((x) => `<div class="cl-row"><div class="cl-t">${x.owner ? `<span class="who ${x.owner === "me" ? "me" : x.owner === "claude" ? "cl" : ""}">${esc(OWNER_LABEL(x.owner))}</span> ` : ""}${esc(x.text)}</div>${seg(x)}</div>`).join("")}</div>
+    <div class="row cf-btns"><button class="btn ghost" data-action="close-cancel" ${a.busy ? "disabled" : ""}>${a.status ? T("Not yet", "先不关") : T("Cancel", "取消")}</button>
+      <button class="btn" data-action="close-all" data-k="drop" ${a.busy ? "disabled" : ""}>${T("Drop them all", "全部不做")}</button>
+      <button class="btn primary" data-action="close-go" ${a.busy ? "disabled" : ""}>${a.busy ? T("Saving…", "正在保存…") : go}</button></div>
+  </div>`;
+  box.hidden = false;
+  delete box.dataset.ask;
+  box.querySelector(".cl-list").scrollTop = top;
+  if (had && had.action) {
+    const el = [...box.querySelectorAll(`[data-action="${had.action}"]`)].find((b) => (b.dataset.key || "") === (had.key || "") && (b.dataset.k || "") === (had.k || ""));
+    if (el) el.focus();
+  }
+}
+function endCloseAsk() {
+  ui.closeAsk = null;
+  const box = $("#confirm");
+  box.hidden = true;
+  box.innerHTML = "";
+}
+function pickClose(k, key) {
+  const a = ui.closeAsk;
+  if (!a) return;
+  for (const x of openTodosOf(taskById(a.task))) if (key === undefined || closeKey(x) === key) a.picks[closeKey(x)] = k;
+  drawCloseAsk();
+}
+async function doClose() {
+  const a = ui.closeAsk;
+  if (!a || a.busy) return;
+  const settle = { move: [], drop: [], done: [] };
+  for (const x of openTodosOf(taskById(a.task))) settle[a.picks[closeKey(x)] || a.dflt].push(x.text);
+  a.busy = true;
+  drawCloseAsk();
+  if (a.status) {
+    // Up while it saves, so a failure leaves the choices where they were.
+    const ok = await setStatus(a.task, a.status, settle, () => { if (ui.closeAsk === a) endCloseAsk(); });
+    if (!ok && ui.closeAsk === a) { a.busy = false; drawCloseAsk(); }
+    return ok;
+  }
+  try {
+    const r = await apiObj("finish", { task: a.task, ...settle });
+    if (ui.closeAsk === a) endCloseAsk();
+    toast(closedWords(a.task, r, false));
+  } catch (e) {
+    if (ui.closeAsk === a) { a.busy = false; drawCloseAsk(); }
+    toast(String(e.message || e), true);
+  }
+  await refresh();
+}
+function closedWords(id, r, closed) {
+  const lead = closed ? T(`${id} closed`, `${id} 已关闭`) : T(`${id} settled`, `${id} 处理好了`);
+  return lead + (r && r.to ? T(`, ${r.moved} todo${r.moved === 1 ? "" : "s"} moved to ${r.to}`, `，${r.moved} 条转到 ${r.to}`) : "");
+}
+// In a closed task's window: what it was closed with.
+function leftOpen(t) {
+  const n = isOpen(t) ? 0 : openTodosOf(t).length;
+  if (!n) return "";
+  return `<div class="stillrun left"><span>${T(`Closed with ${n} todo${n === 1 ? "" : "s"} still open`, `关闭时还留着 ${n} 条没做完的待办`)}</span>
+    <button class="btn small" data-action="close-left" data-task="${esc(t.id)}">${T("Settle them", "逐条处理")}</button></div>`;
+}

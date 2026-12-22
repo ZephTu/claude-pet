@@ -386,6 +386,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // How sessions start (skip permissions, where they open) and what finishing a task
             // does to its sessions: one choice for the Mac's board and every phone's — see BoardPrefs.
             BoardPrefs.save(body["prefs"] as? [String: Any] ?? [:])
+            if (body["prefs"] as? [String: Any])?[WatchController.prefKey] as? String == "1" { WatchController.shared.checkSoon() }
             return (["ok": true], nil)
         case "card-seen":
             // Cards just read in their task's window (or new to the board): what they
@@ -434,6 +435,30 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // The text guards against the card having changed since the board read it.
             let text = str("text").isEmpty ? [] : ["--text=\(str("text"))"]
             return await hq(["todo", str("task"), index, str("state"), "--via=board"] + text)
+        case "todo-date":
+            // When you want to see it: `due` by a day, `later` not before one, neither: no date.
+            let index = (body["index"] as? Int).map(String.init) ?? str("index")
+            let dates = ["due", "later"].filter { !str($0).isEmpty }.map { "--\($0)=\(str($0))" }
+            return await hq(["todo", str("task"), index, "date", "--text=\(str("text"))"] + dates)
+        case "finish":
+            // Closes a task with each open todo as the user chose: on a new card, dropped, or done.
+            var args = ["finish", "--json", "--via=board"]
+            if !str("status").isEmpty { args.append("--status=\(str("status"))") }
+            if !str("title").isEmpty { args.append("--title=\(str("title"))") }
+            for k in ["move", "drop", "done"] { args += ((body[k] as? [String]) ?? []).map { "--\(k)=\($0)" } }
+            return await hq(args + ["--", str("task")])
+        case "watch":
+            // A link the task watches: add | drop, or `sent` once an ended session was resumed with
+            // its result. A look follows an added one at once (WatchController).
+            switch str("action") {
+            case "add":
+                let r = await hq(["watch", "--", "add", str("task"), str("text")])
+                if r.1 == nil { WatchController.shared.checkSoon() }
+                return r
+            case "drop": return await hq(["watch", "--", "drop", str("task"), str("url")])
+            case "sent": return await hq(["watch", "--session=\(str("session"))", "--", "sent"] + ((body["ids"] as? [String]) ?? []))
+            default: return (nil, "unknown watch action")
+            }
         case "set":
             let fields = (body["fields"] as? [String]) ?? []
             guard !fields.isEmpty else { return (nil, L("no fields", "没有要改的字段")) }
@@ -1644,6 +1669,39 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
         return false
+    }
+
+    static var hqInstalled: Bool { FileManager.default.isExecutableFile(atPath: hqPath) }
+
+    /// Sends a watched result to a live session (WatchController). False: not now, try again —
+    /// a prompt is up in it, it is a background session in a turn, or you are typing in its terminal's
+    /// app, where the words would land in the middle of yours. Nil: it is in nothing the pet can type into.
+    func tell(session: String, text: String) async -> Bool? {
+        let state = Self.currentState(session)
+        if BoardSend.refuses(state: state) { return false }
+        var bg = ""
+        if terminal(of: session).map({ !["terminal", "iterm2", "orca", "ghostty"].contains($0.kind) }) ?? true {
+            // In no terminal the pet can type into: a background session, if `claude agents` has it.
+            let r = await handle(["op": "agents"])
+            let rows = (r.0 as? String)?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
+            guard let id = rows?.first(where: { $0["sessionId"] as? String == session && $0["kind"] as? String == "background" })?["id"] as? String
+            else { return nil }
+            if state == .busy { return false }
+            bg = id
+        } else if Self.typingInTerminal() {
+            return false
+        }
+        let r = await send(session: session, text: text, queue: state == .busy, bg: bg,
+                           skip: BoardPrefs.skip ?? false, outbox: true)
+        // `unsure` counts as sent: the text is in its terminal, and sending again could double it.
+        return r.1 == nil
+    }
+
+    /// A terminal is in front and a key went down in the last half minute.
+    private static func typingInTerminal() -> Bool {
+        let terminals = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", orcaBundleID]
+        guard let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, terminals.contains(front) else { return false }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) < 30
     }
 
     /// The session's state as the pet shows it now. A recorded wait that has since been approved,

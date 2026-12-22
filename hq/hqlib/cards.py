@@ -37,13 +37,34 @@ def parse_frontmatter(text):
     return meta, body
 
 
+# A todo's hidden stamp: when it was made, and a date the user gave it on the board —
+# `<!--t:2026-12-22T12:51:26+08:00 due:2026-12-25-->`: by then; `later:…`: out of sight until then.
+def todo_stamp(raw):
+    """{"created", "due", "later"} of a todo line's stamp (None for what it lacks)."""
+    c = TODO_TIME_RE.search(raw)
+    parts = c.group(1).split() if c else []
+    dates = dict(p.split(":", 1) for p in parts[1:] if re.fullmatch(r"(?:due|later):\d{4}-\d\d-\d\d", p))
+    return {"created": parts[0] if parts else None, "due": dates.get("due"), "later": dates.get("later")}
+
+
+def date_todo(card, lines, pick, key, day):
+    """Gives a todo a date (`key` due | later), or takes its date away (`key` None)."""
+    i, _, t, _ = pick
+    stamp = todo_stamp(t.group(3))
+    text = TODO_TIME_RE.sub("", t.group(3)).rstrip()
+    date = f" {key}:{day}" if key else ""
+    lines[i] = f"{t.group(1)}- [{t.group(2)}] {text} <!--t:{stamp['created'] or now_iso()}{date}-->"
+    atomic_write(card, "\n".join(lines))
+    set_fields(card, {})
+
+
 def todo_fields(t):
-    """A TODO_RE match as {"state", "owner", "text", "created"}."""
+    """A TODO_RE match as {"state", "owner", "text", "created"}, and "due" or "later" when it has one."""
     txt = t.group(3).strip()
-    created = None
+    stamp = todo_stamp(txt)
     c = TODO_TIME_RE.search(txt)
     if c:
-        created, txt = c.group(1), txt[:c.start()].rstrip()
+        txt = txt[:c.start()].rstrip()
     owner = None
     o = re.match(r"@(\S+)\s+(.*)$", txt)
     if o:
@@ -51,7 +72,8 @@ def todo_fields(t):
         if owner.casefold() in ("me", "claude"):   # @Claude is Claude's, @Me is yours
             owner = owner.casefold()
     return {"state": {"x": "done", "-": "dropped", " ": "open"}[t.group(2).lower()],
-            "owner": owner, "text": txt, "created": created}
+            "owner": owner, "text": txt, "created": stamp["created"],
+            **{k: stamp[k] for k in ("due", "later") if stamp[k]}}
 
 
 def parse_card(path):

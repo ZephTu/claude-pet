@@ -39,6 +39,7 @@ drop: <text of an open todo>
 change: <text of an open todo> => <its new text>
 log: <a decision and why>
 ref: <short title> <full URL>
+watch: <PR, Jenkins build or Jira link> ~12h => <what to do once it has a result>
 workdir: <absolute path you started working in>
 project: <an existing project's name — only to move the task to it>
 ```
@@ -55,6 +56,11 @@ project: <an existing project's name — only to move the task to it>
    When nothing left can move until someone else acts (a review, a merge, another team) — @me
    todos for afterwards included — write `status: blocked` and say in `next:` who or what it
    waits on; the todos stay @me todos.
+   Waiting on a build, a PR or an issue: write `watch:` (`~12h`, how long it should take, is
+   optional) instead of polling or asking the user to report back. HQ looks every few minutes and
+   sends you a message when it finishes, fails or runs far too long. `unwatch: <link>` stops it.
+   Before `status: done` or `abandoned`, settle the card's open todos: `done:`, `drop:`, or tell
+   the user what is left.
 2. An ask is only for an answer you are blocked on and only the user can give: a choice that is
    the user's to make, a requirement you don't have, or a go-ahead for something outward-facing or
    hard to undo (merge, push, publish, an install that restarts what the user is using, money).

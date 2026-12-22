@@ -1392,6 +1392,7 @@ if (!app.requestSingleInstanceLock()) {
     startWatcher();
     boardEvents.start();
     phoneAccess.startIfEnabled();
+    hqBoard.startWatch();
     setInterval(() => checkProblem(), PROBLEM_EVERY);
   });
   app.on("window-all-closed", () => app.quit());
