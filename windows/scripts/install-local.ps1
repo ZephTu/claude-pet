@@ -102,13 +102,43 @@ try {
   throw "another install-local.ps1 is running (it holds $stage\run.lock)"
 }
 
+# pet-emit without SwiftPM: clang for PetUIA, swiftc for ClaudePetCore and PetEmit, the same
+# targets Package.swift declares. The fallback when `swift build` fails: on one machine (Windows
+# 26300 after its 2026-12-15 updates) every swiftc that SwiftPM's llbuild starts stalls in the
+# loader and the build exits 1 with no message, while swiftc run directly works.
+function Build-PetEmitDirect {
+  $out = Join-Path $root '.build\pet-emit-direct'
+  if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+  New-Item -ItemType Directory -Force (Join-Path $out 'mod'), (Join-Path $out 'PetUIA') | Out-Null
+  $src = Join-Path $root 'Sources'
+  $inc = Join-Path $src 'PetUIA\include'
+  clang -c (Join-Path $src 'PetUIA\PetUIA.c') -I $inc -O2 -D_MT -D_DLL -Xclang --dependent-lib=msvcrt -o (Join-Path $out 'PetUIA.o')
+  Must 'clang (PetUIA)'
+  $header = (Join-Path $inc 'PetUIA.h') -replace '\\', '/'
+  Set-Content (Join-Path $out 'PetUIA\module.modulemap') "module PetUIA {`n  umbrella header `"$header`"`n  export *`n}" -Encoding ascii
+  $core = Get-ChildItem (Join-Path $src 'ClaudePetCore') -Recurse -Filter *.swift | ForEach-Object FullName
+  swiftc -module-name ClaudePetCore -parse-as-library -wmo -O -c -static -swift-version 6 -package-name claudepet `
+    -emit-module -emit-module-path (Join-Path $out 'mod\ClaudePetCore.swiftmodule') -o (Join-Path $out 'ClaudePetCore.o') @core
+  Must 'swiftc (ClaudePetCore)'
+  $emitSrc = Get-ChildItem (Join-Path $src 'PetEmit') -Recurse -Filter *.swift | ForEach-Object FullName
+  swiftc -module-name PetEmit -wmo -O -swift-version 6 -package-name claudepet `
+    -I (Join-Path $out 'mod') -I (Join-Path $out 'PetUIA') -Xcc "-I$inc" `
+    (Join-Path $out 'ClaudePetCore.o') (Join-Path $out 'PetUIA.o') -o (Join-Path $out 'PetEmit.exe') @emitSrc
+  Must 'swiftc (PetEmit)'
+  return (Join-Path $out 'PetEmit.exe')
+}
+
 try {
   # ---------------------------------------------------------------- pet-emit
   Step 'building pet-emit (release)'
   Push-Location $root
-  try { swift build -c release --product PetEmit; Must 'swift build' } finally { Pop-Location }
+  try { swift build -c release --product PetEmit } finally { Pop-Location }
   # .build\release is only a symlink, which SwiftPM can't make without Developer Mode.
   $emit = Join-Path $root '.build\x86_64-unknown-windows-msvc\release\PetEmit.exe'
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "    swift build failed (exit $LASTEXITCODE) - building pet-emit with swiftc directly instead"
+    $emit = Build-PetEmitDirect
+  }
   if (-not (Test-Path $emit)) { throw "no $emit after the build" }
 
   $bundle = Join-Path $env:TEMP "ClaudePet-bundle-$sha"

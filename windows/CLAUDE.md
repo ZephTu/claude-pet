@@ -313,6 +313,11 @@ npx electron .
   node_modules: `npm ci` in the checkout deletes `windows\node_modules` first, and a dev electron
   another session runs from it holds files open (EBUSY halfway leaves it gutted - `electron`
   down to `dist\`). `uninstall.ps1` undoes an install.
+  When `swift build` fails it builds pet-emit with clang + swiftc directly
+  (`.build\pet-emit-direct`, the targets Package.swift declares): since the 2026-12-15 Windows
+  updates, on this machine every swiftc that SwiftPM's llbuild starts stalls in the loader and
+  `swift build` exits 1 with no message, even for a hello-world package; swiftc run directly works.
+  A new Swift target pet-emit depends on must be added to that fallback too.
 - `.github/workflows/windows.yml` builds, smoke-tests (with only the bundle's DLLs on PATH),
   packages, renders a PNG, and uploads `ClaudePet-windows`; its `hq-tests` job runs
   `hq/tests/test_hq.sh` in Git Bash. Keep it green.
