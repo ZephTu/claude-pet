@@ -953,11 +953,11 @@ likely skip 2 ($0.02)`; for `all`, `zulip 4 · jira 2 → to review 2, likely sk
 
 ### Messages: `hq messages`
 
-Zulip direct messages in, drafts of replies (and of Jira and Confluence comments, and emails) out. On
-the board, a draft a session wrote is edited and sent in its task's window, any other on the Messages
+Zulip direct messages in, each handed to the task it is about; drafts of replies (and of Jira and
+Confluence comments, and emails) out. On the board, a draft a session wrote is edited and sent in its task's window, any other on the Messages
 page, which lists them all. Off until `hq messages
 on` (the page's **Turn on**). It reads the same account as `hq feed zulip` and is separate from it:
-nothing here is sorted or jotted, and no model is called except by `ai`. With both on, a message shows
+nothing here is sorted or jotted, and it calls no model; `review` and `hand` give work to a session. With both on, a message shows
 up in both.
 
 | Command | What it does |
@@ -965,8 +965,11 @@ up in both.
 | `list` (the default) | the conversations waiting and the drafts; `--json` prints `view.json` |
 | `on`, `off` | the switch |
 | `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out unless the feed's `bots` is on; never @-mentions). It also reads up to 200 messages it holds again, those of waiting conversations first, then the newest (one request, `message_ids`: Zulip 10 or later), so one edited or deleted on Zulip since is edited or gone here. The oldest of them is never taken for deleted: a plan that hides old messages leaves them out of the answer too. Claude Pet runs it every 3 minutes |
-| `reply KEY`, `ai KEY` | a draft for the conversation: empty, or written by one model call (`sonnet`; `"messages": {"model": …}` in `hq.json`) |
-| `review KEY --url PR` | a task and session for a GitHub PR linked in it, by the rules of the duty whose Auto intake covers the repository; an open task on the PR is used instead |
+| `reply KEY` | an empty draft for the conversation (the open one, if it has one) |
+| `review KEY --url PR [--note …]` | a task and session for a GitHub PR linked in it, by the rules of the duty whose Auto intake covers the repository; an open task on the PR is only named (`existing`) |
+| `hand KEY --task T-1` or `--title NEW`, `[--do check\|merge\|review\|doc\|do\|brief] [--note …] [--url …] [--seen ID] [--lang zh]` | records that the conversation went to the task (made with `--title`, opened again when closed) and prints what to tell it: `text` for a session that runs, with only what is new since the last time, `prompt` for a new one. It starts and tells nothing itself: the board does. `--seen` is the last message the user saw; newer ones stay waiting |
+| `unhand KEY --task T-1` | takes that back: the conversation waits again |
+| `auto T-1`, `manual T-1`, `pending` | whether new messages about a task go to its running session by themselves (off unless set), and which are due now, with the session and the text. Claude Pet runs `pending` after each fetch, types the text in and records it with `hand --auto` |
 | `done KEY`, `back KEY` | folds the conversation away, and brings it back. Zulip's unread marks stay as they are |
 | `edit D-3 --text … [--to NAME]`, `drop D-3`, `restore D-3` | a draft |
 | `queue D-3 [--text …] [--shown NAME]`, `unqueue D-3`, `send D-3`, `settle`, `lookup` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. Where a name turns out to be somebody's of another name ("Bob" is Bob Li), it stays a draft that shows who, for a second click. `--shown` is the name on the button: refused when the draft goes to someone else by now. `send` refuses before that time; more than 15 seconds after it (the pet quit, the Mac slept) the draft is a draft again, which `settle` does without sending anything. `lookup` finds the issues and pages of new comment drafts, as `fetch` does too |
@@ -978,6 +981,15 @@ with is taken as it is; any other is looked up among everyone on Zulip at the ne
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one
 before, unless you edited or sent that, or it isn't clear which one it is a version of.
+
+**Which task.** `view.json` has, for each waiting conversation, what it is `about` (`pr`: one a task has,
+`newpr`, `doc` or `talk`), the `pr` or `doc` it names, and the task it fits (`match`, with `why`), by rules
+alone (`msgtask.py`). First comes an open task whose links hold the PR, document or issue that the newest
+messages name; then, unless they link a PR or document no open task has, the open task that last dealt
+with that person; then a closed task that has it. A conversation that was handed over has `hand` (`task`,
+`at`, `auto`) instead, until something newer comes in. The text for the session quotes the messages as
+somebody else's words, and tells it to ask before it approves, merges or posts, except for what `merge`
+says the user agreed to.
 
 **Comments.** A draft whose `via:` is `Jira` (`to:` an issue key or link) or `Confluence` (`to:` a page
 link or id) is a comment (`comments.py`). It uses the site and token of `hq feed jira`, and sessions are

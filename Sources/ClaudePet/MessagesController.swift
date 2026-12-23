@@ -4,6 +4,8 @@ import ClaudePetCore
 /// The board's Messages page (`hq messages`): fetches Zulip every few minutes while the page is on, and
 /// sends a draft (a Zulip message, a Jira or Confluence comment) once its countdown has run out. Everything else is one `hq messages` call. The countdown
 /// runs here, not in the page, so a phone put away or a board closed right after the click still sends.
+/// After a fetch it also tells a task's running session what came in about it, for the tasks the user
+/// turned that on for (`hq messages auto`).
 /// Quitting the pet meanwhile sends nothing: hq keeps the draft and says so.
 @MainActor
 final class MessagesController {
@@ -12,6 +14,9 @@ final class MessagesController {
 
     private var timer: Timer?
     private var fetching = false
+    /// Told, by "conversation last-message": not told again, even when hq couldn't write that down.
+    private var told: Set<String> = []
+    private let bridge = BoardBridge()
 
     func start() {
         schedule(15)
@@ -28,10 +33,13 @@ final class MessagesController {
 
     private static var viewFile: String? { BoardEvents.hqRoot().map { $0 + "/secretary/messages/view.json" } }
 
-    private static var isOn: Bool {
-        guard let file = viewFile, let data = FileManager.default.contents(atPath: file) else { return false }
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["on"] as? Bool == true
+    private static func viewDoc() -> [String: Any]? {
+        viewFile.flatMap { FileManager.default.contents(atPath: $0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
+
+    private static var isOn: Bool { viewDoc()?["on"] as? Bool == true }
+
+    private static var lang: String { "--lang=\(UILanguage.isChinese ? "zh" : "en")" }
 
     /// Something done on the page. Every value goes as --name=value, and what it is about after "--":
     /// a text that starts with "-" must not read as an option.
@@ -43,15 +51,20 @@ final class MessagesController {
         var timeout: TimeInterval = 30
         switch what {
         case "on", "off", "fetch": timeout = 120
-        case "reply", "done", "back", "drop", "restore", "unqueue", "mailed": break
+        case "reply", "done", "back", "drop", "restore", "unqueue", "mailed", "auto", "manual": break
+        case "hand", "unhand":
+            pass("task", "title", "note", "url", "seen")
+            if let aim = body["aim"] as? String { options.append("--do=\(aim)") }     // "do" says which operation
+            options.append(Self.lang)
         case "lookup": timeout = 90
         case "edit", "queue", "opened": pass("text", "to", "shown", "subject")
-        case "ai", "review":
+        case "review":
             guard let claude = await BoardBridge.findClaude() else {
                 return (nil, L("can't find the claude command", "找不到 claude 命令"))
             }
             options.append("--claude=\(claude)")
-            if what == "review" { pass("url"); options.append("--lang=\(UILanguage.isChinese ? "zh" : "en")") }
+            pass("url", "note")
+            options.append(Self.lang)
             timeout = 150
         default: return (nil, L("unknown operation", "未知操作"))      // "send" too: only the countdown's end sends
         }
@@ -97,11 +110,30 @@ final class MessagesController {
         fetching = true
         if Self.isOn, BoardBridge.hqInstalled {
             // A failure is in the view (its `error`); the page shows it.
-            _ = await BoardBridge.hq(["messages", "--json", "--", "fetch"], timeout: 120)
+            let r = await BoardBridge.hq(["messages", "--json", "--", "fetch"], timeout: 120)
+            if r.1 == nil { await handOver() }
             await changed()
         }
         fetching = false
         schedule(Self.every)
+    }
+
+    /// What came in about a task whose messages go to Claude by themselves: told to its running session,
+    /// as the user typing it would. One that can't take it now (a question on its screen, the user typing
+    /// in its terminal) is tried after the next fetch; until then it waits on the page like any other.
+    private func handOver() async {
+        guard let auto = Self.viewDoc()?["auto"] as? [String], !auto.isEmpty else { return }
+        let r = await BoardBridge.hq(["messages", "--json", Self.lang, "--", "pending"], timeout: 30)
+        for t in Self.object(r.0)?["tell"] as? [[String: Any]] ?? [] {
+            guard let key = t["key"] as? String, let task = t["task"] as? String, let sid = t["session"] as? String,
+                  let text = t["text"] as? String, let seen = (t["seen"] as? NSNumber)?.intValue else { continue }
+            let mark = "\(key) \(seen)"
+            if !told.contains(mark) {
+                guard await bridge.tell(session: sid, text: text) == true else { continue }
+                told.insert(mark)
+            }
+            _ = await BoardBridge.hq(["messages", "--json", "--auto", "--task=\(task)", "--seen=\(seen)", "--", "hand", key], timeout: 30)
+        }
     }
 
     private func changed() async {

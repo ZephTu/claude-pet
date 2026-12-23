@@ -64,15 +64,20 @@ def main():
     p.add_argument("--claude", help="the claude CLI to sort with (default: found on PATH)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="feeds.cmd_feed")
     p = sub.add_parser("messages", help="the board's Messages page: hq messages [list] | on | off | fetch | "
-                                          "reply|ai|done|back CONVERSATION | review CONVERSATION --url PR | "
+                                          "reply|done|back CONVERSATION | review CONVERSATION --url PR | "
+                                          "hand CONVERSATION --task T-1|--title NEW [--do WHAT] [--note N] | unhand CONVERSATION --task T-1 | auto|manual TASK | pending | "
                                           "edit|queue DRAFT [--text T] [--to WHO] | unqueue|send|drop|restore DRAFT | opened|mailed EMAIL | settle | lookup [--json]")
     p.add_argument("action", nargs="?", default="list", choices=[
-        "list", "on", "off", "fetch", "reply", "ai", "done", "back", "review", "edit", "queue", "unqueue", "send", "settle", "lookup", "drop", "restore", "opened", "mailed"])
+        "list", "on", "off", "fetch", "reply", "done", "back", "review", "hand", "unhand", "auto", "manual", "pending", "edit", "queue", "unqueue", "send", "settle", "lookup", "drop", "restore", "opened", "mailed"])
     p.add_argument("id", nargs="?", help="a conversation's key (dm:12) or a draft's id (D-3), as list prints them")
     p.add_argument("--text", help="the draft's text"); p.add_argument("--to", help="who it goes to: a name, '#channel > topic', a comment's issue or page link, or email addresses")
     p.add_argument("--subject", help="edit, opened: an email's subject")
     p.add_argument("--shown", help="queue: the name the user saw; refused when it is another now")
-    p.add_argument("--url", help="review: the PR's link"); p.add_argument("--lang", default="en")
+    p.add_argument("--url", help="review, hand: the PR's (or document's) link"); p.add_argument("--lang", default="en")
+    p.add_argument("--task", help="hand, unhand: the task"); p.add_argument("--title", help="hand: a new task's title")
+    p.add_argument("--do", default="", choices=["", "check", "merge", "review", "doc", "do", "brief"], help="hand: what the session is to do")
+    p.add_argument("--note", default="", help="hand, review: the user's own words to the session")
+    p.add_argument("--seen", type=int, help="hand: the last message's id the user saw"); p.add_argument("--auto", action="store_true", help="hand: by itself")
     p.add_argument("--claude", help="the claude CLI to use (default: found on PATH)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="messages.cmd_messages")
     p = sub.add_parser("intake", help="work that comes in by itself (a duty's Auto intake): hq intake [scan] "
