@@ -62,6 +62,8 @@ final class MessagesController {
             }
             options.append("--claude=\(claude)")
             pass("url", "note")
+            // Its folder wasn't trusted yet, and the user said to trust it (see BoardBridge.untrusted).
+            if body["trust"] as? String == "yes", let folder = body["folder"] as? String { options.append("--trust=\(folder)") }
             options.append(Self.lang)
             timeout = 150
         default: return (nil, L("unknown operation", "未知操作"))      // "send" too: only the countdown's end sends

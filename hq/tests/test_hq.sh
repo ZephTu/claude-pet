@@ -3445,7 +3445,12 @@ PY
 # A review from a message: a task and a session told of the conversation, or the open task there is.
 ZTS=$(( $(date +%s) - 3600 )) zmsg 5006 dm 7 "Alice Wu" "passed for another one"; zmsg 5007 dm 7 "Alice Wu" "ready again: https://github.com/acme/web/pull/40 {title}"; msg fetch >/dev/null
 printf '### github-review\nrepos: acme/web\nworkdir: %s\nprompt: Review {url}.\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
-rm -f "$IK/claude-args"; RT="$(msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["session"] and not v.get("error") and v["left"]>=1, v; print(v["task"])')"
+# In a folder Claude Code doesn't trust yet nothing is made until the user has said so, for that folder.
+mkdir -p "$T/work-rev" "$T/cfg-rev"; echo '{"projects":{}}' > "$T/cfg-rev/.claude.json"; rm -f "$IK/claude-args"
+RF="$(CLAUDE_CONFIG_DIR="$T/cfg-rev" msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["untrusted"] is True and v["repo"] is False and v["home"] is False and "task" not in v, v; print(v["folder"])')"
+{ CLAUDE_CONFIG_DIR="$T/cfg-rev" msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --trust "$T" 2>&1 || true; } | grep -q "that would trust" \
+  && [ -n "$RF" ] && [ ! -e "$IK/claude-args" ] && ! grep -qs '^intake_key: acme/web#40' "$T"/root/tasks/*/TASK.md && grep -qx '{"projects":{}}' "$T/cfg-rev/.claude.json" && ok "messages review: an untrusted folder is asked about first, nothing made" || fail "messages review untrusted: $RF"
+RT="$(CLAUDE_CONFIG_DIR="$T/cfg-rev" msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --trust "$RF" --json | mj 'assert v["session"] and not v.get("error") and v["left"]>=1, v; print(v["task"])')"
 ! grep -q "passed for another one" "$IK/claude-args" && grep -q "Review https://github.com/acme/web/pull/40\." "$IK/claude-args" && grep -q "ready again: .* {title}" "$IK/claude-args" && grep -q "^to: Alice Wu" "$IK/claude-args" && grep -q '^intake_key: acme/web#40' "$T"/root/tasks/$RT-*/TASK.md \
   && msg --json | mj 'c=[c for c in v["convs"] if c["key"]=="dm:7"][0]; assert c["prs"][0]["task"]=="'"$RT"'" and c["new"]==0 and c["hand"]["left"]>=1, c' && ok "messages review: a task by the duty's rules, its session told of the conversation and to draft the reply" || fail "messages review: $(cat "$IK/claude-args")"
 { msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" 2>&1 || true; } | grep -q "$RT has this already" && ok "messages review: not twice for the same messages" || fail "messages review again"
@@ -4128,6 +4133,25 @@ TQ --accept "$TR/new" >/dev/null && [ ! -d "$TR/cfg/.claude.json.lock" ] && ok "
 wait "$TRP" 2>/dev/null || true
 mkdir -p "$TR/late" "$TR/cfg/.claude.json.lock"; python3 -c 'import os,sys,time; t=time.time()-60; os.utime(sys.argv[1],(t,t))' "$TR/cfg/.claude.json.lock"
 TQ --accept "$TR/late" >/dev/null && tr_is "$TR/late" trusted true && ok "trust --accept takes over a lock left behind" || fail "trust stale lock"
+# A worktree of a bare repository: the repository folder. A `.git` that links to another worktree's is not it.
+(cd "$TR" && git clone -q --bare repo bare.git && git -C bare.git worktree add -q "$TR/bare-wt" 2>/dev/null; mkdir -p linked; ln -s "$TR/wt/.git" linked/.git 2>/dev/null || true)
+tr_is "$TR/bare-wt" folder "$TR/bare.git" && tr_is "$TR/bare-wt" trusted false && ok "trust: a bare repository's worktree counts as the repository" || fail "trust bare"
+[ ! -L "$TR/linked/.git" ] || { tr_is "$TR/linked" folder "$TR/linked" && ok "trust: a .git linked to another worktree's is not that repository" || fail "trust linked .git"; }
+# ~/code for ~/Code, where the disk takes both: the name it has there.
+mkdir -p "$TR/Cased/Kid"
+[ ! -d "$TR/cased" ] || { tr_is "$TR/cased/kid" folder "$TR/Cased/Kid" && ok "trust: a folder is named in the case it has on disk" || fail "trust case"; }
+{ TQ --accept --shown "$TR/Cased" "$TR/Cased/Kid" 2>&1 || true; } | grep -q "that would trust" && tr_is "$TR/Cased/Kid" trusted false && TQ --accept --shown "$TR/Cased/Kid" "$TR/Cased/Kid" >/dev/null && tr_is "$TR/Cased/Kid" trusted true \
+  && ok "trust --accept --shown: only the folder the user was asked about" || fail "trust shown"
+mkdir -p "$TR/ro" "$HOME/trust-kid"; python3 - "$HOME" "$TR/ro/.claude.json" <<'PY'
+import json, os, sys
+json.dump({"projects": {os.path.realpath(sys.argv[1]).replace(os.sep, "/"): {"hasTrustDialogAccepted": True}}}, open(sys.argv[2], "w"))
+PY
+CLAUDE_CONFIG_DIR="$TR/ro" "$HQ" trust "$HOME/trust-kid" | grep -q '"trusted": true' && ok "trust: a recorded home folder counts for what is below" || fail "trust home recorded"
+chmod 500 "$TR/ro"
+if ! touch "$TR/ro/x" 2>/dev/null; then      # not on Windows, nor as root
+  { CLAUDE_CONFIG_DIR="$TR/ro" "$HQ" trust --accept "$TR/fake" 2>&1 || true; } > "$TR/said"; grep -q "can't write" "$TR/said" && ! grep -q Traceback "$TR/said" && ok "trust --accept says it can't write, without a traceback" || fail "trust read-only: $(cat "$TR/said")"
+fi
+chmod 700 "$TR/ro"
 echo '{"projects": [' > "$TR/cfg/.claude.json"
 tr_is "$TR/new" trusted null && { TQ --accept "$TR/new" 2>&1 || true; } | grep -q "can't read" && grep -q '^{"projects": \[$' "$TR/cfg/.claude.json" && ok "trust: a config it can't read is left alone" || fail "trust broken config"
 

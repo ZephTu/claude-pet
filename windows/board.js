@@ -275,6 +275,23 @@ function startDir(raw) {
 
 const noClaude = () => ({ error: L("can't find the claude command", "找不到 claude 命令") });
 
+/** BoardWindow.untrusted: nothing starts in a folder Claude Code doesn't trust yet until the user has
+ * said so on the board, which then sends `trust` ("yes": recorded by `hq trust --accept`; "terminal":
+ * started anyway, to be answered there). Null: go ahead, also when hq can't tell. */
+async function untrusted(dir, body) {
+  const trust = str(body, "trust"), shown = str(body, "folder");
+  if (trust === "terminal") return null;
+  if (trust === "yes") {
+    const done = await hq(["trust", "--accept"].concat(shown ? [`--shown=${shown}`] : [], ["--", dir]), 15000);
+    return done.error ? { error: L(`Couldn't record the trust: ${done.error}`, `没能记下信任：${done.error}`) } : null;
+  }
+  const asked = await hq(["trust", "--", dir], 10000);
+  let said = null;
+  try { said = JSON.parse(asked.result); } catch (_) {}
+  if (!said || said.trusted !== false) return null;
+  return { result: { ok: false, untrusted: true, folder: said.folder || dir, repo: said.repo === true, home: said.home === true } };
+}
+
 /** BoardWindow.launch: binds a fresh session id to the task first (so the session starts with
  * the task's rules), then runs `claude --session-id … --name … <prompt>` in the task's folder. */
 async function launch(body, win) {
@@ -282,6 +299,8 @@ async function launch(body, win) {
   if (!dir) return { error: L(`no such directory: ${str(body, "dir")}`, `没有这个目录：${str(body, "dir")}`) };
   const claude = await findClaude();
   if (!claude) return noClaude();
+  const held = await untrusted(dir, body);
+  if (held) return held;
   const task = str(body, "task");
   const name = `${task} ${str(body, "title")}`.slice(0, 60);
   const skip = body.skip === true ? [SKIP_FLAG] : [];
@@ -342,6 +361,8 @@ async function resume(body, win) {
     if (!claude) return noClaude();
     const task = str(body, "task");
     const into = str(body, "where") === "bg" ? "terminal" : str(body, "where");
+    const held = await untrusted(dir, body);
+    if (held) return held;
     // Running already (recorded live, or in an Orca tab woken while the board asked) — or kept by
     // Orca in a sleeping tab, where it would resume a second time once its workspace opens: the
     // board asks first, then sends closeOrca. Before the bind: a cancelled question binds nothing.

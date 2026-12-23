@@ -730,10 +730,13 @@ In a folder Claude Code doesn't trust yet it asks "Trust this folder?" first, wi
 `claude --bg` fails. So the board checks with `hq trust <folder>` before it starts or resumes a
 session, and asks you itself. The command prints `{"folder", "repo", "home", "trusted"}`: `folder`
 is where the trust is recorded (a git repository's main checkout, from a subfolder or a worktree
-too), `trusted` is null when Claude Code's config can't be read. `--accept` sets
+too; the repository's own folder for a worktree of a bare one), `trusted` is null when Claude Code's
+config can't be read. `--accept` sets
 `projects[<folder>].hasTrustDialogAccepted` in Claude Code's `~/.claude.json` (under
 `CLAUDE_CONFIG_DIR` when set), holding Claude Code's own lock on the file, and changes nothing else
-in it. Only your click runs it: sessions a duty starts by itself never trust a folder for you.
+in it; with `--shown <folder>` it refuses when `folder` is another one by now. It never records
+the home folder. `hq messages review` checks its folder the same way before it makes a card (`--trust
+<folder>` comes back with your yes). Only your click records trust: sessions a duty starts by itself never trust a folder for you.
 
 ## Leads
 
