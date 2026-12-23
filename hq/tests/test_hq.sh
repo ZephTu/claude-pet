@@ -3424,6 +3424,20 @@ PY
 # A fetch only reads.
 rm -f "$FAKE_DIR/args"; dana 5005 "Is 4.2.7 out?"
 msg fetch >/dev/null; [ ! -e "$FAKE_DIR/args" ] && ok "messages fetch runs no model" || fail "messages fetch ran a model"
+# A review is told only what asks for it: not the older chat, nor news of other PRs.
+python3 - "$SRC" <<'PY' && ok "messages review: only the messages that ask for it" || fail "messages review context"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.messages import msg_asking
+G = "https://github.com/acme/web/pull/"
+def conv(*ms): return {"done": 0, "msgs": [dict({"id": i, "ts": t * 60, "who": "Al", "text": x}, **({"me": True} if x.startswith("me:") else {})) for i, (t, x) in enumerate(ms, 1)]}
+ids = lambda c, key="acme/web#78": [m["id"] for m in msg_asking(c, key, 99)]
+old = [(0, f"please review {G}45"), (10, "me: merged"), (20, "all deleted, #46 is running"), (100, "passed for #46")]
+assert ids(conv(*old, (117, f"{G}78 pls review it"))) == [5]
+assert ids(conv(*old, (114, "Hi"), (116, "one more"), (117, f"{G}78"), (130, "it is urgent"))) == [5, 6, 7, 8]
+assert ids(conv(*old, (117, "#78 is ready"))) == [5] and ids(conv(*old, (117, f"{G}780"))) == [3, 4, 5]      # not named: all that is new
+assert ids(conv((0, f"{G}78"), (9, "me: ok"))) == [1]        # nothing new: what they said last
+PY
 # A review from a message: a task and a session told of the conversation, or the open task there is.
 zmsg 5006 dm 7 "Alice Wu" "ready again: https://github.com/acme/web/pull/40 {title}"; msg fetch >/dev/null
 printf '### github-review\nrepos: acme/web\nworkdir: %s\nprompt: Review {url}.\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null

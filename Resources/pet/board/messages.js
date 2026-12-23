@@ -250,7 +250,7 @@ async function mxHand(d) {
         return toast(T(`${r.task} is made, but no session started: ${r.error}`, `${r.task} 建好了，但 session 没启动：${r.error}`), true);
       }
       clear(); mxForget(key);
-      return toast(T(`${r.task}: a session started, with this conversation`, `新建了 ${r.task}，session 已经带着这段对话开始了`));
+      return toast(T(`${r.task}: a session started, with what they asked`, `新建了 ${r.task}，session 已经带着对方的请求开始了`));
     }
     const r = await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, ...(d.task ? { task: d.task } : { title: mxNewTitle(c) }) });
     clear(); mxForget(key);

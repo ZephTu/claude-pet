@@ -15,7 +15,7 @@ from .core import (
 )
 from .cards import card_paths, find_card, parse_card, set_fields
 from .protocol import msg_on
-from .msgtask import match, NEEDS_URL, plain, PR_RE as MSG_PR_RE, quoted, start_text, task_rows, tell_text, URL_CHAR
+from .msgtask import match, named, NEEDS_URL, plain, PR_RE as MSG_PR_RE, quoted, start_text, task_rows, tell_text, URL_CHAR
 from .comments import (
     atlassian_conf, COMMENT_MAX_CHARS, COMMENT_NAMES, comment_look_up, comment_people, comment_post, Unsure,
 )
@@ -65,6 +65,7 @@ MSG_DRAFT_KEYS = {"to": "to", "收件人": "to", "发给": "to", "via": "via", "
                   "subject": "subject", "主题": "subject", "标题": "subject", "cc": "cc", "抄送": "cc", "bcc": "bcc", "密送": "bcc"}   # board.js, DRAFT_KEYS
 MSG_VIA = {"zulip": None, "email": "email", "e-mail": "email", "mail": "email", "gmail": "email", "邮件": "email",
            **{ch: ch for ch in COMMENT_NAMES}}      # a draft's "ch"
+MSG_SAME_BREATH = 5 * 60      # s between two messages that belong together
 MSG_REVIEW_EXTRA = {
     "zh": """
 
@@ -896,10 +897,22 @@ def zulip_post(conf, to, body):
 
 
 # ---- on to a task: what came in is work for its session
-def msg_talk(c, lang, limit=20):
-    """The conversation, quoted, then where its pictures are (apart: a message can only claim to have one)."""
+def msg_asking(c, pr_key, seen):
+    """The messages that ask for this review: of those not dealt with, from the first that names the PR on,
+    and what was said just before it ("Hi", then the link). The rest is about something else."""
+    new = msg_new(c, seen) or [m for m in c["msgs"] if not m.get("me")][-1:]
+    n = int(pr_key.rsplit("#", 1)[1])
+    at = next((i for i, m in enumerate(new) for it in named(m["text"]) if it["kind"] == "pr"
+               and (it["key"].lower() == pr_key.lower() if it.get("key") else it["n"] == n)), 0)
+    while at and new[at]["ts"] - new[at - 1]["ts"] <= MSG_SAME_BREATH:
+        at -= 1
+    return new[at:]
+
+
+def msg_talk(msgs, lang):
+    """These messages, quoted, then where its pictures are (apart: a message can only claim to have one)."""
     out, pics = [], []
-    for m in c["msgs"][-limit:]:
+    for m in msgs:
         when = dt.datetime.fromtimestamp(m["ts"]).strftime("%m-%d %H:%M")
         out.append(f"[{when}] {'me' if m.get('me') else m['who']}: {clip(m['text'], 2000)}")
         for p in m.get("images") or []:
@@ -977,7 +990,7 @@ def msg_review(key, url, claude=None, lang="en", note=""):
                 msg_free(msg_conv(msg_state(), key), seen)      # handed over while GitHub was asked
             extra = (MSG_REVIEW_EXTRA.get(duty.get("lang")) or MSG_REVIEW_EXTRA["en"]).replace("{to}", c["name"])
             return intake_make(source, duty, dict(cfg, run=True), item, claude=claude, record=record,
-                               extra=extra.replace("{talk}", msg_talk(c, duty.get("lang"))) + (
+                               extra=extra.replace("{talk}", msg_talk(msg_asking(c, pr_key, seen), duty.get("lang"))) + (
                                    ("\n\n我补充：" if duty.get("lang") == "zh" else "\n\nI would add: ") + note.strip() if (note or "").strip() else ""))
     except IntakeError as e:
         die(str(e))
