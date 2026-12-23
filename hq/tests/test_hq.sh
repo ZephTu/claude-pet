@@ -3290,6 +3290,35 @@ msg drop "$E1" >/dev/null; zmsg 2030 dm 7 "Alice Wu" "wrong window, sorry"; msg 
 msg --json | mj 'assert [m["id"] for m in v["convs"][0]["msgs"]]==[200,202,203], v' && ok "messages: one deleted on Zulip goes here too" || fail "messages deleted: $(msg --json)"
 msg done dm:7 >/dev/null; zedit 203 "Is the restore failure known? Asking for QA"; msg fetch >/dev/null
 msg --json | mj 'assert not v["convs"] and v["handled"][0]["text"].endswith("for QA"), v' && msg back dm:7 >/dev/null && ok "messages: an edit brings back nothing that was dealt with" || fail "messages edited after done"
+HQ_ROOT="$T/root-reread" python3 - "$SRC" <<'PY' && ok "messages reread: warns only of what a draft answers, by when it was begun; odd answers, hidden history and old pictures" || fail "messages reread cases"
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+from hqlib import messages as M
+root = os.environ["HQ_ROOT"]; os.makedirs(root + "/tasks"); pic = root + "/p.png"
+def iso(ago): return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - ago))
+def start(drafts, **conv):
+    ms = [{"id": i, "ts": time.time(), "me": i == 202, "who": "A", "text": f"t{i}", "images": [pic] if i == 203 else []} for i in (200, 202, 203, 204)]
+    open(pic, "w").close(); os.makedirs(M.msg_dir(), exist_ok=True)
+    c = dict({"key": "dm:7", "name": "A", "kind": "dm", "to": {"type": "dm", "ids": [7]}, "url": "", "msgs": ms}, **conv)
+    json.dump({"on": True, "convs": {"dm:7": c}, "drafts": [dict({"n": i, "id": f"D-{i}", "name": "A", "key": "dm:7", "body": "x", "by": "me", "state": "draft", "at": iso(5)}, **d) for i, d in enumerate(drafts, 1)]}, open(M.msg_dir() + "/state.json", "w"))
+asked = []
+def answer(ms):
+    def get(conf, path, **q): asked.append(json.loads(q["message_ids"])); return {"messages": ms}
+    M.zulip_get = get; M.msg_reread({}); return M.msg_view(M.msg_state())
+def said(**new): return [{"id": i, "content": new.get(f"t{i}", f"t{i}")} for i in (200, 202, 203, 204) if new.get(f"t{i}", 1) is not None]
+new = {"seen": 204, "cut": 202}
+start([new]); assert "fixed" not in answer(said(t200="old typo"))["drafts"][0]
+start([new]); d = answer(said(t200="old", t203="a", t204="b"))["drafts"][0]; assert d["fixed"] == {"n": 2, "text": "b"}, d
+start([dict(new, at=iso(-60)), dict(new, at=iso(-60), **{"from": iso(5)})]); v = {d["id"]: d for d in answer(said(t203="a"))["drafts"]}; assert "fixed" not in v["D-1"] and "fixed" in v["D-2"], v
+start([new]); v = answer(said(t203=None)); assert v["drafts"][0]["gone"] == 1 and [m["id"] for m in v["convs"][0]["msgs"]] == [200, 202, 204] and not os.path.exists(pic), v
+for odd in ([None], [{"id": 203}], [{"content": "x"}], [{"id": 9, "content": "x"}], [], "x", said(t200=None, t202=None)):
+    start([new]); v = answer(odd); assert len(v["convs"][0]["msgs"]) == 4 and "gone" not in v["drafts"][0] and os.path.exists(pic), (odd, v)
+start([]); M.MSG_REREAD = 2; answer(said()); assert asked[-1] == [203, 204], asked[-1]
+# A review's draft is from when the review began; one readdressed is not.
+start([], reviews={"r#1": {"task": "T-1", "seen": 203, "cut": 200, "at": iso(50)}}); st = M.msg_state(); d = {"task": "T-1"}
+M.msg_address(st, d, "A"); assert (d["seen"], d["cut"]) == (203, 200) and M.ts_seconds(d["from"]) < time.time() - 40, d
+start([dict(new, gone=1, **{"from": iso(50)})]); d = M.msg_change("D-1", to="Nobody"); assert not {"seen", "cut", "from", "gone"} & set(d), d
+PY
 zedit 203 "Is the restore failure known?"; msg fetch >/dev/null
 python3 - "$T/root/secretary/messages/state.json" <<'PY'
 import json, sys             # 2030 was read: start again after 203

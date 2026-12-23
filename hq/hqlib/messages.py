@@ -171,6 +171,11 @@ def msg_cut(c):
     return max([c.get("done") or 0] + [m["id"] for m in c["msgs"] if m.get("me") and m["id"] < top])
 
 
+def msg_answers(c, d, mid):
+    """Whether a draft in this conversation answers that message: one the user had not dealt with, and seen."""
+    return (d["cut"] if "cut" in d else msg_cut(c)) < mid <= (d.get("seen") or 0)
+
+
 def msg_handled(c):
     return last_in(c) <= (c.get("done") or 0)
 
@@ -223,7 +228,7 @@ def msg_view(st):
     drafts, sent = [], []
     for d in sorted(st["drafts"], key=lambda d: d["n"], reverse=True):
         row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link",
-                                   "subject", "cc", "bcc", "opened")
+                                   "subject", "cc", "bcc", "opened", "gone")
                if d.get(k) is not None}
         if d["state"] == "sent":
             sent.append(dict(row, body=clip(d["body"], 200)))
@@ -233,9 +238,9 @@ def msg_view(st):
             if late:
                 row["late"] = {"n": len(late), "text": clip(late[-1]["text"], 200)}
             since = ts_seconds(d.get("from") or d["at"]) or 0
-            fixed = [m for m in c["msgs"] if int(m.get("taken") or 0) > since and m["id"] <= (d.get("seen") or 0)] if c else []
+            fixed = [m for m in c["msgs"] if int(m.get("taken") or 0) > since and msg_answers(c, d, m["id"])] if c else []
             if fixed:
-                row["fixed"] = {"n": len(fixed), "text": clip(max(fixed, key=lambda m: m["taken"])["text"], 200)}
+                row["fixed"] = {"n": len(fixed), "text": clip(fixed[-1]["text"], 200)}
             drafts.append(row)
     return {"on": st.get("on") is True, "site": st.get("site"), "email": st.get("email"), "last_scan": st.get("last_scan"), "error": st.get("error"),
             "convs": convs, "handled": handled[:MSG_SHOW_HANDLED], "drafts": drafts, "sent": sent}
@@ -381,19 +386,30 @@ def msg_reread(conf):
         got = zulip_get(conf, "messages", message_ids=json.dumps(sorted(ids)), apply_markdown="false").get("messages")
     except FeedError:
         return          # the next fetch tries again; a Zulip before 10.0 can't be asked for messages by id
-    if not isinstance(got, list) or any(m["id"] not in ids for m in got):
+    if not isinstance(got, list) or not got or any(
+            not isinstance(m, dict) or m.get("id") not in ids or not isinstance(m.get("content"), str) for m in got):
         return
     got = {m["id"]: m for m in got}
+    # What didn't come back was deleted. But a plan that hides old messages leaves those out too, always the
+    # oldest: so only what is newer than one that did come back.
+    gone, old_pics = {i for i in ids if i not in got and i > min(got)}, []
     with msg_edit() as st:
         for c in st["convs"].values():
-            c["msgs"] = [m for m in c["msgs"] if m["id"] not in ids or m["id"] in got]       # the others were deleted
+            lost = [m for m in c["msgs"] if m["id"] in gone]
+            for d in st["drafts"]:
+                n = sum(1 for m in lost if not m.get("me") and msg_answers(c, d, m["id"])) if d.get("key") == c["key"] else 0
+                if n and d["state"] == "draft":
+                    d["gone"] = (d.get("gone") or 0) + n
+            c["msgs"] = [m for m in c["msgs"] if m["id"] not in gone]
+            old_pics += [p for m in lost for p in m.get("images") or []]
             for m in c["msgs"]:
                 now = got.get(m["id"])
-                text = str(now.get("content") or "") if now else m["text"]
+                text = now["content"] if now else m["text"]
                 if text == m["text"]:
                     continue
                 pics = [] if m.get("me") else msg_uploads(text)
                 if [p[1] for p in pics] != [p[1] for p in msg_uploads(m["text"])]:
+                    old_pics += m.get("images") or []
                     m["images"] = []
                     m.pop("pics", None)
                     if pics:
@@ -403,6 +419,9 @@ def msg_reread(conf):
                     m["edited"] = now["last_edit_timestamp"]
                 if not m.get("me"):
                     m["taken"] = time.time()        # a draft from before this answers the old text
+    for p in old_pics:
+        with contextlib.suppress(OSError):
+            os.unlink(p)
 
 
 def msg_posted(st, c, m):
@@ -559,6 +578,7 @@ def msg_address(st, d, name, people=None):
     if c and not d.get("seen"):
         asked = [r for r in (c.get("reviews") or {}).values() if d.get("task") and r.get("task") == d["task"] and r.get("seen")]
         d["seen"] = min([last_in(c)] + [r["seen"] for r in asked])
+        d["cut"] = min([msg_cut(c)] + [r["cut"] for r in asked if "cut" in r])
         if any(r.get("at") for r in asked):
             d["from"] = min(r["at"] for r in asked if r.get("at"))
     if not to and people is None:
@@ -578,7 +598,7 @@ def draft_add(st, body, by, conv=None, name=None, **extra):
     d = {"id": f"D-{n}", "n": n, "state": "draft", "body": body, "by": by, "at": now_iso()}
     d.update(extra)
     if conv:
-        d.update(to=conv["to"], key=conv["key"], name=conv["name"], seen=last_in(conv))
+        d.update(to=conv["to"], key=conv["key"], name=conv["name"], seen=last_in(conv), cut=msg_cut(conv))
     else:
         msg_address(st, d, name)
     st["drafts"].append(d)
@@ -666,7 +686,8 @@ def msg_change(did, text=None, to=None, subject=None):
             if any(v != (d.get(k) or "") for k, v in new.items()):
                 d.update(new, edited=True)
         elif to is not None and msg_norm(to) != msg_norm(d.get("name")):
-            d.pop("seen", None)
+            for k in ("seen", "cut", "from", "gone"):
+                d.pop(k, None)
             msg_address(st, d, to)
         return d
 
@@ -867,7 +888,7 @@ def msg_ai(key, claude=None):
     with msg_edit() as st:
         now = st["convs"].get(key)
         d = draft_add(st, body, "claude", conv=dict(now or c))
-        d.update({"seen": last_in(c), "from": began})       # what it was written from
+        d.update({"seen": last_in(c), "cut": msg_cut(c), "from": began})       # what it was written from
         return d
 
 
@@ -897,14 +918,14 @@ def msg_review(key, url, claude=None, lang="en"):
     repo, n = m.group(1), int(m.group(2))
     pr_key, url = f"{repo}#{n}", f"https://github.com/{repo}/pull/{n}"
     c = msg_conv(msg_state(), key)
-    seen, began = last_in(c), now_iso()
+    seen, cut, began = last_in(c), msg_cut(c), now_iso()
 
     def link(tid):
         with msg_edit() as st:
             x = st["convs"].get(key)
             if x:
                 x["read"] = max(x.get("read") or 0, seen)
-                x.setdefault("reviews", {})[pr_key.lower()] = {"task": tid, "seen": seen, "at": began}
+                x.setdefault("reviews", {})[pr_key.lower()] = {"task": tid, "seen": seen, "cut": cut, "at": began}
 
     source = "github-review"
     try:
