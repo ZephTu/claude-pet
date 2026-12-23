@@ -1000,9 +1000,9 @@ draft again, with why; one whose answer was lost says it may have gone out (and 
 fetch finds it). Nothing is sent after the zuliprc changed to another account, until a fetch. A message
 that came in unseen just before yours went out still shows as new. A draft says so when somebody
 wrote again after it (`late`), or edited (`fixed`) or deleted (`gone`) what it answers; an edit alone brings no conversation back.
-`view.json` also has the drafts sent or dropped in the last 7 days (`sent`, `dropped`), and what the
-session wrote (`first`, `asked`) where that isn't what the draft says now, so that the board can show on
-the block in the conversation what became of it.
+`view.json` also has the drafts sent or dropped in the last 7 days (`sent`, `dropped`), and for a session's
+draft a hash of the text it wrote (`was`) and where it asked for it to go, when that reads otherwise now
+(`asked`, `first_subject`), so that the board can show on the block in the conversation what became of it.
 
 State is in `<root>/secretary/messages/` (readable by you only): `state.json`, `view.json` (what the
 board reads, rewritten with every change) and `img/`. A conversation quiet for 30 days is forgotten; a

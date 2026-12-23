@@ -3312,7 +3312,7 @@ function drawTaskFoot() {
   const box = $("#tw-foot"), t = drawerTask();
   if (!box || !t || ui.composing) return;   // (composing: the redraw after it draws this too)
   // Nothing in it changed but what you typed: leave the boxes, and their undo, alone.
-  const html = taskFoot(t), bare = html.replace(/(<textarea\b[^>]*>)[^]*?(<\/textarea>)/g, "$1$2");
+  const html = taskFoot(t), bare = html.replace(/(<textarea\b[^>]*>)[^]*?(<\/textarea>)/g, "$1$2").replace(/(data-mxleft="[^"]*">)[^<]*/g, "$1");
   const same = [...box.querySelectorAll("textarea")].every((x) => x.value === (/^mx:/.test(x.dataset.key) ? mxText0(x.dataset.key) : draft(x.dataset.key)));
   if (box.drawnFoot === bare && same) return footSync();
   box.drawnFoot = bare;
@@ -5591,19 +5591,32 @@ function draftView(code) {
   if (i && i < lines.length && !lines[i].trim()) i++;
   const body = lines.slice(i).join("\n").replace(/^\n+|\s+$/g, "");
   const who = [meta.to && T(`To ${meta.to}`, `发给 ${meta.to}`), meta.cc && T(`cc ${meta.cc}`, `抄送 ${meta.cc}`), meta.bcc && T(`bcc ${meta.bcc}`, `密送 ${meta.bcc}`), meta.via].filter(Boolean);
-  const st = typeof mxBlockState === "function" ? mxBlockState(meta.via, meta.to, body) : "";      // sent, waiting…: see messages.js
+  const st = typeof mxBlockState === "function" ? mxBlockState(meta.via, meta.to, meta.subject, body) : "";      // sent, waiting…: see messages.js
   return `<div class="draftv"><div class="df-head"><span class="df-ico">✉</span><b>${T("Draft", "草稿")}</b>${who.length ? `<span class="df-who">${who.map(esc).join(" · ")}</span>` : ""}
-      <span class="df-slot" data-via="${esc(meta.via || "")}" data-to="${esc(meta.to || "")}">${st}</span>
+      <span class="df-slot" data-via="${esc(meta.via || "")}" data-to="${esc(meta.to || "")}" data-subject="${esc(meta.subject || "")}">${st}</span>
       <button class="btn small" data-action="copy-draft" data-text="${esc(body)}" title="${T("Copy the message (without the header)", "复制消息正文（不含抬头）")}">${T("Copy", "复制")}</button></div>
     ${meta.subject ? `<div class="df-subj">${esc(meta.subject)}</div>` : ""}
     <div class="df-body md">${markdown(body)}</div></div>`;
 }
 
+// The text cut at its ``` fences: outside, inside, outside… One of four backticks or more ends only at
+// one as long, so what is written about a block, or a draft with code in it, stays whole.
+function fenceParts(text) {
+  const parts = [""];
+  let open = 0;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
+    const n = /^`*/.exec(line)[0].length;
+    if (n < 3 || (open > 3 && (n < open || line.slice(n).trim()))) { parts[parts.length - 1] += line; continue; }
+    open = open ? 0 : n;
+    parts.push(line.slice(n));
+  }
+  return parts;
+}
 // `scope` names the message the text is from, so a folded block's open state is that message's
 // alone: five replies ending in the same one-line `touch` update must not open together.
 function markdown(text, scope = "") {
   const out = [];
-  const parts = String(text).split(/^```/m);
+  const parts = fenceParts(String(text));
   parts.forEach((part, idx) => {
     if (idx % 2 === 1) {                       // fenced code: drop the language tag line
       const nl = part.indexOf("\n");

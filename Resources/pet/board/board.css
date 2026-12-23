@@ -1537,6 +1537,9 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .tw-asks.fold + .pfoot { background: none; border-top-color: var(--line); }
 /* Its drafts to send, over the questions. */
 .tw-out { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 2px solid var(--blue); background: var(--wash-blue); padding: 6px 16px 8px; }
+/* One picked while there are questions to answer: it gets the room, and they scroll. */
+.tw-out.pick + .tw-asks { flex-shrink: 40; min-height: 84px; }
+#tw-foot:has(.tw-out.pick) { max-height: 76%; }
 .tw-out .tw-fold { color: var(--blue); }
 .tw-out .mx { margin: 6px 0 0; padding: 10px 12px; }
 .tw-out .mx textarea.grow { max-height: 200px; }

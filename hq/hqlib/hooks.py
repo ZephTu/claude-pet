@@ -120,7 +120,7 @@ def resolved_problems_text(problems):
 ECHO_WORDS = {
     "zh": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} 条 todo 完成",
            "drop": "{n} 条 todo 不做", "change": "{n} 条 todo 改写", "log": "+{n} log", "ref": "+{n} ref",
-           "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "workdir": "+{n} workdir", "project": "换了项目", "draft": "{n} 条草稿放进「消息」页", "sep": "，", "status": "状态 {a} → {b}",
+           "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "workdir": "+{n} workdir", "project": "换了项目", "draft": "{n} 条草稿待发", "sep": "，", "status": "状态 {a} → {b}",
            "asked": "ask {ids}", "answered": "记下回答 {ids}", "touch": "卡片没有新内容",
            "held": "{s} 暂缓：等 {n} 个问题答完", "refused": "hq-update 没写进卡片：{why}",
            "refused_lines": "hq-update 有 {n} 行没写进卡片：{why}",

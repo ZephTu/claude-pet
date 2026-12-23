@@ -20,7 +20,7 @@
 
 const mx = { v: {}, side: "in", older: new Set(), doneOpen: false, sentOpen: false, busy: new Map(), pics: new Map(),
   save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), copied: new Map(), keep: "", skew: 0, looked: 0, wait: 0,
-  cur: new Map(), folded: new Set() };      // in tasks' windows: task → the draft open there; tasks whose drafts are folded
+  cur: new Map(), folded: new Set() };      // in tasks' windows: task → { id, hand } of the draft open there; tasks whose drafts are folded
 const mxAct = (what, args = {}) => apiObj("message", Object.assign({ do: what }, args));
 
 // ---- reading
@@ -238,14 +238,21 @@ const mxOfTask = (t) => (mx.v.on && t.id !== secId() ? (mx.v.drafts || []).filte
 const mxGoing = (d) => d.state === "queued" || d.state === "sending";
 const mxText0 = (key) => ui.drafts[key] ?? ((mx.v.drafts || []).find((d) => `mx:${d.id}` === key) || {}).body ?? "";
 const mxCount = (n) => T(`${n} message${n === 1 ? "" : "s"} to send`, `${n} 条消息等你发出`);
-// `busy`: there are questions to answer under it, so none opens by itself.
+// `busy`: there are questions to answer under it, so none opens by itself. Which one is open is kept until
+// it is gone, picked by `hand` or not: a new draft must not take the place of the one being read, nor the
+// next one open its Send under a click on this one's.
 function mxDock(t, busy) {
   const ds = mxOfTask(t);
   if (!ds.length) return "";
-  const fold = mx.folded.has(t.id), picked = mx.cur.get(t.id);
-  const cur = ds.some((d) => d.id === picked) ? picked : busy ? "" : (ds.find((d) => !mxGoing(d)) || {}).id;
+  const fold = mx.folded.has(t.id), next = ds.find((d) => !mxGoing(d));
+  let c = mx.cur.get(t.id);
+  if (!c || !ds.some((d) => d.id === c.id)) {
+    c = busy || fold || !next ? null : { id: next.id, hand: false };
+    if (c) mx.cur.set(t.id, c); else mx.cur.delete(t.id);
+  }
+  const cur = c && (c.hand || !busy) ? c.id : "";
   // One on its way out shows even when folded: it can still be taken back.
-  return `<div class="tw-out ${fold ? "fold" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds.length)}</button></div>
+  return `<div class="tw-out ${!fold && busy && cur ? "pick" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds.length)}</button></div>
     ${ds.map((d) => (mxGoing(d) || (!fold && d.id === cur) ? mxDraft(d, true) : fold ? "" : mxLine(d, T("Edit and send", "改和发送")))).join("")}</div>`;
 }
 function mxOnCard(t) {
@@ -262,15 +269,18 @@ function mxLine(d, go) {
 // The draft a ```draft block in a conversation became: found by where it goes and the words the session
 // wrote. None for a block of before the page was on, an older version, or one long gone.
 const MX_VIA = { zulip: "", jira: "jira", confluence: "confluence", email: "email", "e-mail": "email", mail: "email", gmail: "email", "邮件": "email" };      // messages.py, MSG_VIA
-function mxBlockDraft(via, to, body) {
-  const ch = MX_VIA[String(via || "").toLowerCase()], v = mx.v, flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
+const mxFlat = (s) => String(s || "").replace(/[ \t\n\r\f\v\u00a0\u3000]+/g, " ").replace(/^ | $/g, "");      // messages.py, text_hash
+const mxName = (s) => mxFlat(String(s || "").replace(/\*\*|@/g, "")).toLowerCase();      // messages.py, msg_norm
+function mxBlockDraft(via, to, subject, body) {
+  const key = String(via || "").toLowerCase(), ch = Object.hasOwn(MX_VIA, key) ? MX_VIA[key] : undefined, v = mx.v;
   if (!v.on || ch === undefined || !to || !body.trim()) return null;
-  const fits = [...(v.drafts || []), ...(v.sent || []), ...(v.dropped || [])].filter((d) => d.by === "session" && (d.ch || "") === ch
-    && flat(d.asked ?? d.name).toLowerCase() === flat(to).toLowerCase() && mxSameText(body, flat(d.first ?? d.body)));
+  const was = hashText(mxFlat(body));
+  const fits = [...(v.drafts || []), ...(v.sent || []), ...(v.dropped || [])].filter((d) => d.was === was && (d.ch || "") === ch
+    && mxName(d.asked ?? d.name) === mxName(to) && (ch !== "email" || mxName(d.first_subject ?? d.subject) === mxName(subject)));
   return fits.find((d) => d.task === ui.drawer) || fits[0] || null;
 }
-function mxBlockState(via, to, body) {
-  const d = mxBlockDraft(via, to, body);
+function mxBlockState(via, to, subject, body) {
+  const d = mxBlockDraft(via, to, subject, body);
   if (!d) return "";
   if (d.state === "dropped") return `<span class="df-st">${T("Discarded", "已丢掉")}</span>`;
   if (d.state === "sent") return `<span class="df-st ok">✓ ${mxWhen(Date.parse(d.ended) / 1000)} ${d.changed ? T("sent (you edited it)", "已发出（你改过）") : T("sent", "已发出")}</span>`;
@@ -280,7 +290,7 @@ function mxBlockState(via, to, body) {
 // A conversation isn't drawn again when a draft in it goes out: what its blocks say changes in place.
 function mxPaintBlocks() {
   for (const el of document.querySelectorAll(".draftv .df-slot")) {
-    const copy = el.parentElement.querySelector('[data-action="copy-draft"]'), html = mxBlockState(el.dataset.via, el.dataset.to, copy ? copy.dataset.text : "");
+    const copy = el.parentElement.querySelector('[data-action="copy-draft"]'), html = mxBlockState(el.dataset.via, el.dataset.to, el.dataset.subject, copy ? copy.dataset.text : "");
     if (el.drawn !== html) { el.drawn = html; el.innerHTML = html; }
   }
 }
@@ -361,21 +371,23 @@ function renderMessages(shown) {
         ${done.length ? fold("doneOpen", mx.doneOpen, T(`Dealt with ${done.length}`, `处理过的 ${done.length}`)) + (mx.doneOpen ? done.map((c) => `<div class="mx-sent"><span>${esc(c.name)}</span><span>${c.me ? T("You: ", "我：") : ""}${esc(c.text)}</span><button class="btn small ghost" data-action="mx-back" data-id="${esc(c.key)}">${T("Put back", "放回去")}</button></div>`).join("") : "") : ""}</section>
       <section class="mx-out"><h2 class="mx-h">${T("To send", "待发")} <span>${drafts.length ? T(`${drafts.length} draft${drafts.length > 1 ? "s" : ""}`, `${drafts.length} 条草稿`) : ""}</span></h2>
         ${ofTasks.length ? `<div class="mx-sub">${T("Written in tasks: open one to edit and send it on its card", "任务里写的，点开到任务卡里改和发送")}</div>${ofTasks.map((d) => mxLine(d, `${esc(d.task)} →`)).join("")}` : ""}
-        ${ofTasks.length && own.length ? `<div class="mx-sub">${T("Your replies: sent from here", "在这一页回复的，直接在这里发")}</div>` : ""}${own.map((d) => mxDraft(d)).join("")}
+        ${ofTasks.length && own.length ? `<div class="mx-sub">${T("Edited and sent from this page", "直接在这一页改和发送")}</div>` : ""}${own.map((d) => mxDraft(d)).join("")}
         ${drafts.length ? "" : `<div class="mx-empty">${f ? T("Nothing matches the filter.", "没有匹配的草稿。") : T("No drafts. The ones sessions write land here by themselves.", "没有待发的草稿。session 写好的草稿会自动放到这里。")}</div>`}
         ${sent.length ? fold("sentOpen", mx.sentOpen, T(`Sent today ${sent.length}`, `今天发出的 ${sent.length}`)) + (mx.sentOpen ? sent.map((d) => `<div class="mx-sent"><span>${d.ch === "email" ? `Email · ${esc(d.name)}` : d.ch ? `${MX_CH[d.ch]} · <a href="${webHref(d.link || d.to.url)}" data-action="link" data-url="${esc(d.link || d.to.url)}">${esc(d.name)}</a>` : esc(d.name)}</span><span>${esc(d.subject || d.body)}</span></div>`).join("") : "") : ""}</section></div>`;
   if (!mxKeepBox(box, page)) box.innerHTML = page;
   mxLoadPics();
 }
-// Redraws everything but the box being typed in: a new box would forget what ⌘Z can take back, and
-// every pause in typing saves, which redraws. False: nothing is being typed.
+// Redraws everything but the box the cursor is in: a new box would forget what ⌘Z can take back, and every
+// pause in typing saves, which redraws. Also for the boxes under a task's conversation (board.js,
+// drawTaskFoot). False: the cursor is in none, or its box isn't in the new page.
 function mxKeepBox(box, page) {
-  const t = document.activeElement, card = t && ["TEXTAREA", "INPUT"].includes(t.tagName) && box.contains(t) && t.closest(".mx-out .mx, .tw-out .mx");
-  if (!card) return false;
+  const t = document.activeElement;
+  if (!t || !["TEXTAREA", "INPUT"].includes(t.tagName) || !t.dataset.key || !box.contains(t)) return false;
   const doc = document.createElement("template");
   doc.innerHTML = page;
-  const card2 = doc.content.getElementById(card.id), t2 = card2 && card2.querySelector(`[data-key="${CSS.escape(t.dataset.key)}"]`);
-  if (!t2) return false;
+  const t2 = doc.content.querySelector(`[data-key="${CSS.escape(t.dataset.key)}"]`);
+  const above = (x, top) => { const tags = []; for (; x && x !== top; x = x.parentNode) tags.push(x.tagName); return tags.join(); };
+  if (!t2 || above(t, box) !== above(t2, doc.content)) return false;
   const around = (keep, like) => {
     const all = [...like.parentNode.childNodes], at = all.indexOf(like);
     for (const n of [...keep.parentNode.childNodes]) if (n !== keep) n.remove();
@@ -384,10 +396,15 @@ function mxKeepBox(box, page) {
   };
   // From the box outwards: at each level its parents stay, with the new one's attributes, and all else is new.
   for (let a = t, b = t2; a !== box; a = a.parentNode, b = b.parentNode) {
-    if (a !== t) for (const x of b.attributes) if (a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value);
+    for (const x of b.attributes) if (a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value);
+    for (const x of [...a.attributes]) if (x.name !== "style" && !b.hasAttribute(x.name)) a.removeAttribute(x.name);
     around(a, b);
   }
-  mxCheckSend(card);
+  // What was typed is in the new page as well (ui.drafts). Another text there is a newer version of one
+  // nobody typed in, or a box that was emptied by sending. (HTML drops a text's first line break.)
+  if (t.value.replace(/^\n/, "") !== t2.value.replace(/^\n/, "")) t.value = t2.value;
+  const card = t.closest(".mx");
+  if (card) mxCheckSend(card);
   return true;
 }
 // The Send button says what the boxes beside it do.
@@ -408,7 +425,7 @@ function mxFocus(id) {
   const d = (mx.v.drafts || []).find((x) => x.id === id), t = mxTaskOf(d);
   if (d && ui.modal) closePeek();
   if (t) {
-    mx.cur.set(t.id, id); mx.folded.delete(t.id);
+    mx.cur.set(t.id, { id, hand: true }); mx.folded.delete(t.id);
     if (ui.drawer !== t.id) revealTask(t.id); else { ui.twView = "conv"; render(); }
   } else {
     mx.side = "out"; mx.keep = id;
@@ -420,6 +437,9 @@ function mxFocus(id) {
   if (!card) return;
   card.scrollIntoView({ block: "nearest" });
   if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(box.value.length, box.value.length); }
+  // A card taller than its room: the end of its text and its buttons.
+  const row = card.querySelector(".mx-row");
+  if (row) row.scrollIntoView({ block: "nearest" });
 }
 // Typed text goes to hq a moment after the last key, so it is there on the other boards (and no
 // session's newer version replaces it). It stays in ui.drafts until a read shows hq has it.
@@ -447,7 +467,7 @@ document.addEventListener("input", (ev) => {
 // The draft you are in stays the open one, whatever a session writes meanwhile.
 document.addEventListener("focusin", (ev) => {
   const card = ev.target.closest && ev.target.closest(".tw-out .mx");
-  if (card && ui.drawer) mx.cur.set(ui.drawer, card.id.slice(4));
+  if (card && ui.drawer) mx.cur.set(ui.drawer, { id: card.id.slice(4), hand: true });
 });
 async function mxBusy(key, what, fn) {
   if (mx.busy.has(key)) return;
