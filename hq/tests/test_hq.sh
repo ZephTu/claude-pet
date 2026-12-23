@@ -3424,14 +3424,32 @@ PY
 # A fetch only reads.
 rm -f "$FAKE_DIR/args"; dana 5005 "Is 4.2.7 out?"
 msg fetch >/dev/null; [ ! -e "$FAKE_DIR/args" ] && ok "messages fetch runs no model" || fail "messages fetch ran a model"
+# A review is told only what asks for it: not the older chat, nor news of other PRs.
+python3 - "$SRC" <<'PY' && ok "messages review: only the messages that ask for it" || fail "messages review context"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.messages import msg_asking
+G = "https://github.com/acme/web/pull/"
+def conv(*ms): return {"done": 0, "msgs": [dict({"id": i, "ts": t * 60, "who": "Al", "text": x}, **({"me": True} if x.startswith("me:") else {})) for i, (t, x) in enumerate(ms, 1)]}
+ids = lambda c, key="acme/web#78": [m["id"] for m in msg_asking(c, key, 99)]
+old = [(0, f"please review {G}45"), (10, "me: merged"), (20, "all deleted, #46 is running"), (100, "passed for #46")]
+assert ids(conv(*old, (117, f"{G}78 pls review it"))) == [5]
+assert ids(conv(*old, (114, "Hi"), (116, "one more"), (117, f"{G}78"), (130, "it is urgent"))) == [5, 6, 7, 8]
+assert ids(conv(*old, (117, "#78 is ready"))) == [5] and ids(conv(*old, (117, f"{G}780"))) == [3, 4, 5]      # not named: all that is new
+assert ids(conv((0, f"{G}78"), (9, "me: ok"))) == [1] and ids(conv((0, f"{G}78, only a.sh"), (1, "me: ok"), (90, "thanks"))) == [1, 3]       # asked before
+assert ids(conv((100, "a"), (104, "b"), (108, "c"), (112, "d"), (117, f"{G}78"))) == [4, 5]
+api = "https://github.com/acme/api/pull/78"
+assert ids(conv((0, f"[#78]({api}) is merged"), (9, "ok"), (90, f"{G}78"))) == [3] and ids(conv((0, "[#78](https://ci.example/78/)"), (9, "ok"), (90, "#78 pls"))) == [3]
+many = ids(conv((0, f"{G}78"), *((i, "more") for i in range(1, 60)))); assert len(many) == 20 and many[0] == 1 and many[-1] == 60
+PY
 # A review from a message: a task and a session told of the conversation, or the open task there is.
-zmsg 5006 dm 7 "Alice Wu" "ready again: https://github.com/acme/web/pull/40 {title}"; msg fetch >/dev/null
+ZTS=$(( $(date +%s) - 3600 )) zmsg 5006 dm 7 "Alice Wu" "passed for another one"; zmsg 5007 dm 7 "Alice Wu" "ready again: https://github.com/acme/web/pull/40 {title}"; msg fetch >/dev/null
 printf '### github-review\nrepos: acme/web\nworkdir: %s\nprompt: Review {url}.\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
-rm -f "$IK/claude-args"; RT="$(msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["session"] and not v.get("error"), v; print(v["task"])')"
-grep -q "Review https://github.com/acme/web/pull/40\." "$IK/claude-args" && grep -q "ready again: .* {title}" "$IK/claude-args" && grep -q "^to: Alice Wu" "$IK/claude-args" && grep -q '^intake_key: acme/web#40' "$T"/root/tasks/$RT-*/TASK.md \
-  && msg --json | mj 'c=[c for c in v["convs"] if c["key"]=="dm:7"][0]; assert c["prs"][0]["task"]=="'"$RT"'" and c["new"]==0, c' && ok "messages review: a task by the duty's rules, its session told of the conversation and to draft the reply" || fail "messages review: $(cat "$IK/claude-args")"
+rm -f "$IK/claude-args"; RT="$(msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["session"] and not v.get("error") and v["left"]>=1, v; print(v["task"])')"
+! grep -q "passed for another one" "$IK/claude-args" && grep -q "Review https://github.com/acme/web/pull/40\." "$IK/claude-args" && grep -q "ready again: .* {title}" "$IK/claude-args" && grep -q "^to: Alice Wu" "$IK/claude-args" && grep -q '^intake_key: acme/web#40' "$T"/root/tasks/$RT-*/TASK.md \
+  && msg --json | mj 'c=[c for c in v["convs"] if c["key"]=="dm:7"][0]; assert c["prs"][0]["task"]=="'"$RT"'" and c["new"]==0 and c["hand"]["left"]>=1, c' && ok "messages review: a task by the duty's rules, its session told of the conversation and to draft the reply" || fail "messages review: $(cat "$IK/claude-args")"
 { msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" 2>&1 || true; } | grep -q "$RT has this already" && ok "messages review: not twice for the same messages" || fail "messages review again"
-zmsg 5007 dm 7 "Alice Wu" "one more commit"; msg fetch >/dev/null; "$HQ" bind "$RT" --session sess-m2 >/dev/null
+zmsg 5008 dm 7 "Alice Wu" "one more commit"; msg fetch >/dev/null; "$HQ" bind "$RT" --session sess-m2 >/dev/null
 rm -f "$IK/claude-args"; msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v=={"task":"'"$RT"'","existing":True}, v' && [ ! -e "$IK/claude-args" ] && ok "messages review: an open task for the PR is used, no second one" || fail "messages review twice"
 printf '```draft\nto: Alice Wu\nvia: Zulip\n\nLooks good.\n```\n' | say sess-m2 >/dev/null; msg --json | mj 'd=v["drafts"][0]; assert d["body"]=="Looks good." and d["late"]["text"]=="one more commit", d' && ok "messages: a review's reply says what came in since the review began" || fail "messages review late"
 { msg review dm:7 --url "https://evil.example/acme/web/pull/40" 2>&1 || true; } | grep -q "not a GitHub PR link" && ok "messages review: GitHub PRs only" || fail "messages review url"
