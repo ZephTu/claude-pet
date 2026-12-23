@@ -532,13 +532,13 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "launch":
             return await launch(task: str("task"), title: str("title"), dir: str("dir"),
                                 place: str("where"), prompt: str("prompt"), skip: body["skip"] as? Bool ?? false,
-                                focus: body["focus"] as? Bool ?? true)
+                                focus: body["focus"] as? Bool ?? true, trust: str("trust"))
         case "history": return await hq(["history", str("task"), "--json"])
         case "resume":
             return await resume(task: str("task"), session: str("session"), dir: str("dir"),
                                 place: str("where"), skip: body["skip"] as? Bool ?? false, name: str("name"),
                                 focus: body["focus"] as? Bool ?? true, closeOrca: body["closeOrca"] as? Bool ?? false,
-                                text: str("text"))
+                                text: str("text"), trust: str("trust"))
         case "attach": return await openInTerminal(place: str("where"), dir: NSHomeDirectory(),
                                                     command: [await claudePath() ?? "claude", "attach", str("session")],
                                                     title: "attach " + str("session").prefix(8))
@@ -641,7 +641,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             JobsController.shared.markSeen()
             return (["ok": true], nil)
         case "job-resume": return await resumeJob(id: str("id"), session: str("session"), place: str("where"),
-                                                  skip: body["skip"] as? Bool ?? false, focus: body["focus"] as? Bool ?? true)
+                                                  skip: body["skip"] as? Bool ?? false, focus: body["focus"] as? Bool ?? true,
+                                                  trust: str("trust"))
         case "pick-folder":
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
@@ -767,7 +768,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// or it was running already — the board sends the message once the session is up.
     private func resume(task: String, session: String, dir rawDir: String, place: String, skip: Bool,
                         name: String = "", focus: Bool = true, closeOrca: Bool = false,
-                        text: String = "") async -> (Any?, String?) {
+                        text: String = "", trust: String = "") async -> (Any?, String?) {
         guard session.range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#,
                             options: .regularExpression) != nil else { return (nil, L("not a session id", "不是有效的 session id")) }
         let dir = (rawDir as NSString).expandingTildeInPath
@@ -783,6 +784,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         Self.resuming.insert(session)
         defer { Self.resuming.remove(session) }
         guard let claude = await claudePath() else { return (nil, L("can't find the claude command", "找不到 claude 命令")) }
+        if !Self.isLive(session), let held = await untrusted(dir, trust: trust) { return held }
         let into = place == "bg" ? "terminal" : place
         if into != "orca" {
             // Running already — in a terminal the pet records, or in an Orca tab (woken while the
@@ -1178,25 +1180,48 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     /// Opens a scheduled run's session to carry on talking to it: `claude --resume` in the job's
     /// folder. Not bound to any task — a job belongs to none.
-    private func resumeJob(id: String, session: String, place: String, skip: Bool, focus: Bool) async -> (Any?, String?) {
+    private func resumeJob(id: String, session: String, place: String, skip: Bool, focus: Bool,
+                           trust: String = "") async -> (Any?, String?) {
         guard let job = JobsController.shared.store.load(id) else { return (nil, L("No such job", "没有这个任务")) }
         guard session.range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#,
                             options: .regularExpression) != nil else { return (nil, L("not a session id", "不是有效的 session id")) }
         guard let claude = await claudePath() else { return (nil, L("can't find the claude command", "找不到 claude 命令")) }
+        if let held = await untrusted(job.directory, trust: trust) { return held }
         let cmd = [claude, "--resume", session] + (skip ? [Self.skipFlag] : [])
         let opened = await openInTerminal(place: place == "bg" ? "terminal" : place, dir: job.directory, command: cmd,
                                           title: String(("⏱ " + job.name).prefix(60)), focus: focus)
         return opened.1 == nil ? (["ok": true, "session": session], nil) : opened
     }
 
+    /// Claude Code asks "Trust this folder?" the first time it runs in one, before anything else and
+    /// with No selected; a background session can't ask and fails. So nothing is started in such a
+    /// folder until the user has said so: the answer says `untrusted`, the board asks, and comes back
+    /// with `trust` — "yes" records it as Claude Code's own Yes would (`hq trust --accept`),
+    /// "terminal" starts anyway, for the user to answer there. Nil: go ahead. Also when it can't be
+    /// told (an older hq, an unreadable config): Claude Code then asks by itself, as before.
+    private func untrusted(_ dir: String, trust: String) async -> (Any?, String?)? {
+        if trust == "terminal" { return nil }
+        if trust == "yes" {
+            let done = await hq(["trust", "--accept", "--", dir], timeout: 15)
+            return done.1.map { (nil, L("Couldn't record the trust: \($0)", "没能记下信任：\($0)")) }
+        }
+        let asked = await hq(["trust", "--", dir], timeout: 10)
+        guard let text = asked.0 as? String,
+              let said = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              said["trusted"] as? Bool == false else { return nil }
+        return (["ok": false, "untrusted": true, "folder": said["folder"] as? String ?? dir,
+                 "repo": said["repo"] as? Bool ?? false, "home": said["home"] as? Bool ?? false], nil)
+    }
+
     private func launch(task: String, title: String, dir rawDir: String, place: String, prompt: String,
-                        skip: Bool = false, focus: Bool = true) async -> (Any?, String?) {
+                        skip: Bool = false, focus: Bool = true, trust: String = "") async -> (Any?, String?) {
         let dir = (rawDir as NSString).expandingTildeInPath
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else {
             return (nil, L("no such directory: \(dir)", "没有这个目录：\(dir)"))
         }
         guard let claude = await claudePath() else { return (nil, L("can't find the claude command", "找不到 claude 命令")) }
+        if let held = await untrusted(dir, trust: trust) { return held }
         let name = String("\(task) \(title)".prefix(60))
         if place == "bg" { return await launchBackground(claude: claude, task: task, name: name, dir: dir, prompt: prompt, skip: skip) }
         let sid = UUID().uuidString.lowercased()

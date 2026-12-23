@@ -1420,6 +1420,54 @@ function closeOrcaAsk(answered) {
   const box = $("#confirm");
   if (box.dataset.ask === "orca") { box.hidden = true; box.innerHTML = ""; delete box.dataset.ask; }
 }
+// ---- a folder Claude Code doesn't trust yet
+// Claude Code asks about a new folder before anything else, with No selected, and a background
+// session just fails there. So the Mac starts nothing in one and says `untrusted`; this asks, and
+// sends the same request again with the answer. Everything that starts a session goes through here.
+// Answers what the request did, or { cancelled } when nothing was started.
+async function startSession(op, args, call = apiObj) {
+  const r = await call(op, args);
+  if (!r || !r.untrusted) return r;
+  const pick = await askTrust(r);
+  if (!pick) return { cancelled: true };
+  if (pick === "yes") return call(op, { ...args, trust: "yes" });
+  const where = args.where === "bg" ? "terminal" : args.where;
+  const got = await call(op, { ...args, trust: "terminal", where, focus: true });
+  return { ...got, answerIn: PLACES[where] };
+}
+const ANSWER_THERE = (r) => T(`Answer Claude Code's question in ${r.answerIn}: pick Yes (No is selected)`, `去 ${r.answerIn} 里回答 Claude Code 的提问：选 Yes（默认选中的是 No）`);
+function askTrust(r) {
+  // One question at a time.
+  if (ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk) {
+    toast(T("Answer the question on screen first, then try again", "先回答屏幕上的问题，再试一次"), true);
+    return Promise.resolve(null);
+  }
+  const box = $("#confirm");
+  const title = r.home ? T("The home folder can only be confirmed in the terminal", "主目录只能在终端里确认") : T("Trust this folder and start the session?", "信任这个目录，再开 session？");
+  const why = r.home
+    ? T("Claude Code doesn't keep trust in the home folder: it asks there every time. A folder of its own suits this better.", "Claude Code 不会记住对主目录的信任，每次都要在终端里选。建议换一个具体的目录。")
+    : T("Claude Code asks once about a folder it hasn't worked in: the settings and hooks in it can run code without asking. Only trust what you know.", "Claude Code 第一次进一个目录要你确认：里面的设置和 hooks 可以不经询问就运行代码。只信任你认识的内容。") + T(" ", "") +
+      (r.repo ? T("It won't ask again anywhere in this repository, its worktrees included.", "信任后，这个仓库的子目录和 worktree 也不再问。") : T("It won't ask again in the folders inside it either.", "信任后，它的子目录也不再问。"));
+  box.innerHTML = `<div class="panel tr-panel" role="dialog" aria-label="${esc(title)}">
+    <div class="stitle">${esc(title)}</div>
+    <div class="tr-path">${esc(tildePath(r.folder))}</div>
+    <div class="meta">${esc(why)}</div>
+    <div class="row cf-btns"><button class="btn ghost" data-action="trust-pick" data-pick="">${T("Cancel", "取消")}</button>
+      ${REMOTE ? "" : `<button class="btn ${r.home ? "primary" : ""}" data-action="trust-pick" data-pick="terminal">${T("Answer in the terminal", "去终端里确认")}</button>`}
+      ${r.home ? "" : `<button class="btn primary" data-action="trust-pick" data-pick="yes">${T("Trust and start", "信任并启动")}</button>`}</div>
+  </div>`;
+  box.hidden = false;
+  box.dataset.ask = "trust";
+  box.querySelector("[data-pick='']").focus();
+  return new Promise((ok) => { ui.trustAsk = ok; });
+}
+function closeTrustAsk(pick) {
+  const ok = ui.trustAsk;
+  ui.trustAsk = null;
+  const box = $("#confirm");
+  if (box.dataset.ask === "trust") { box.hidden = true; box.innerHTML = ""; delete box.dataset.ask; }
+  if (ok) ok(pick || null);
+}
 function earlierList(t) {
   const rows = earlierSessions(t);
   if (!rows.length) return "";
@@ -1513,13 +1561,14 @@ async function handOff(t, key, message, prompt, started) {
       const dir = await ensureLaunchDir(t);
       if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
       const place = launchPlace();
-      const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() })
+      const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() })
         .catch((e) => { if (e.lost) return { lost: String(e.message || e) }; throw e; });
+      if (r && r.cancelled) return;
       if (r && r.lost) return toast(T(`A session may have started: ${r.lost}`, `session 可能已经开了：${r.lost}`), true), { started: true };
       got = { session: r && r.session, started: true };
       stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       ui.handed[key] = { to: T("a new session", "新 session"), at: Date.now() };
-      toast(started(PLACES[place]));
+      toast(r && r.answerIn ? ANSWER_THERE(r) : started(PLACES[place]));
       setTimeout(() => refresh(), 2500);
     }
   } catch (e) { toast(String(e.message || e), true); }
@@ -3920,7 +3969,7 @@ async function setStatus(id, status, settle, saved) {
   toast(words);
   // Asked as soon as the status is saved, from the sessions the board already has: on a phone over
   // a slow link, reading the whole board back first kept it from showing for many seconds.
-  if (live.length && finishStop() === "ask" && !ui.closeAsk) { if (ui.orcaAsk) closeOrcaAsk(); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
+  if (live.length && finishStop() === "ask" && !ui.closeAsk) { if (ui.orcaAsk) closeOrcaAsk(); if (ui.trustAsk) closeTrustAsk(); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
   await refresh();
   if (ui.finishAsk && ui.finishAsk.task === id) drawFinishAsk();   // the sessions as they are now
   return true;
@@ -3995,7 +4044,7 @@ function sessionFinishes() {
   for (const [id, finishers] of byTask) {
     const t = taskById(id), live = liveFor(id), mode = finishStop();
     if (t && !isOpen(t) && live.length && mode === "ask") {
-      if (ui.finishAsk || ui.orcaAsk || ui.closeAsk) continue;   // one question at a time; this one waits for the next refresh
+      if (ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk) continue;   // one question at a time; this one waits for the next refresh
       ui.finishAsk = { task: id, status: t.status, auto: true };
       drawFinishAsk();
     } else if (t && !isOpen(t) && live.length && mode === "stop") {
@@ -5264,6 +5313,7 @@ document.addEventListener("mousedown", (ev) => {
   if (ui.finishAsk && ev.target === $("#confirm")) return answerFinishAsk(null);
   if (ui.closeAsk && ev.target === $("#confirm")) return ui.closeAsk.busy ? undefined : endCloseAsk();
   if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
+  if (ui.trustAsk && ev.target === $("#confirm")) return closeTrustAsk();
   if (ui.modal && ev.target === $("#modal")) closePeek();
   if (ui.drawer && ev.target === $("#drawer")) {   // around a task's window
     if (document.activeElement && document.activeElement.tagName === "SELECT") document.activeElement.blur();   // (render() waits for a dropdown)
@@ -6013,11 +6063,14 @@ async function pumpResume(sid, head) {
     if (ui.resuming.has(sid)) { head.state = "wait"; ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 2000); return; }
     ui.resuming.add(sid);
     try {
-      const r = await Promise.race([apiObj("resume", { task: b.task, session: sid, dir: b.dir || (t && launchDir(t)) || "", where: b.place, skip: skipPerms(), name: b.name, focus: false, text: head.message }),
-        new Promise((ok) => setTimeout(() => ok({ silent: true }), OB_RESUME_MS))]);
+      // Each request has its own time limit: the one for the folder's trust waits on you, not on it.
+      const r = await startSession("resume", { task: b.task, session: sid, dir: b.dir || (t && launchDir(t)) || "", where: b.place, skip: skipPerms(), name: b.name, focus: false, text: head.message },
+        (op, args) => Promise.race([apiObj(op, args), new Promise((ok) => setTimeout(() => ok({ silent: true }), OB_RESUME_MS))]));
+      if (r.cancelled) return end("failed", T("not resumed", "没有恢复"));
+      if (r.answerIn) toast(ANSWER_THERE(r));
       if (r.silent) return end("unsure", T("no answer about resuming it — check its terminal", "一直没等到恢复的结果——去它的终端看一眼"));
       if (r.orcaAsleep) {
-        if (ui.finishAsk || ui.orcaAsk || ui.closeAsk) return end("failed", ASK_FIRST());
+        if (ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk) return end("failed", ASK_FIRST());
         head.state = "wait"; head.hold = true;
         ui.orcaAsk = { task: b.task, session: sid, dir: b.dir, name: b.name, where: b.place, pick: false };
         drawOrcaAsk();
@@ -6464,6 +6517,7 @@ document.addEventListener("click", async (ev) => {
     case "hist-all": ui.histAll.has(d.task) ? ui.histAll.delete(d.task) : ui.histAll.add(d.task); return render();
     case "resume-menu": ui.resumeMenu = ui.resumeMenu === d.key ? null : d.key; ui.launchMenu = null; return render();
     case "orca-ask-cancel": return closeOrcaAsk();
+    case "trust-pick": return closeTrustAsk(d.pick);
     case "resume": {
       // Locked while its request is out (waking an Orca tab can take seconds), so a second click
       // can't resume the session twice.
@@ -6480,12 +6534,15 @@ document.addEventListener("click", async (ev) => {
       render();
       let asked = false;
       try {
-        const r = await apiObj("resume", { task: d.task, session: d.session, dir: d.dir || (t && launchDir(t)) || "", where: place, skip: skipPerms(), name: d.name || "", focus: !stayOnBoard(), closeOrca: d.closeOrca === "1" });
+        const r = await startSession("resume", { task: d.task, session: d.session, dir: d.dir || (t && launchDir(t)) || "", where: place, skip: skipPerms(), name: d.name || "", focus: !stayOnBoard(), closeOrca: d.closeOrca === "1" });
         const data = `data-task="${esc(d.task)}" data-session="${esc(d.session)}" data-dir="${esc(d.dir || "")}" data-name="${esc(d.name || "")}"`;
-        if (r.orcaAsleep) {
+        if (r.cancelled) {
+          asked = true;
+          obHeld(d.session, T("not resumed", "没有恢复"));
+        } else if (r.orcaAsleep) {
           asked = true;
           // One question at a time: the finish question is up — this waits for it.
-          if (ui.finishAsk || ui.closeAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true), obHeld(d.session, ASK_FIRST());
+          if (ui.finishAsk || ui.closeAsk || ui.trustAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true), obHeld(d.session, ASK_FIRST());
           else { ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1" }; drawOrcaAsk(); }
         } else if (r.orcaNoTab) {
           obHeld(d.session, r.message || T("Orca couldn't open a tab", "Orca 开不了标签页"));
@@ -6497,7 +6554,7 @@ document.addEventListener("click", async (ev) => {
         } else {
           if (d.pick === "1") rememberResume(d.session, place);
           const tab = r.reused || r.woke ? T(`its old ${PLACES[place]} tab`, `原来的 ${PLACES[place]} 标签页`) : PLACES[place];
-          toast(stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
+          toast(r.answerIn ? ANSWER_THERE(r) : stayOnBoard() ? T(`Resumed in ${tab} — bound to ${d.task}; carry on here`, `已在${tab}里续上——绑定到 ${d.task}；在这里接着干`) : T(`Resuming it in ${tab} — bound to ${d.task}`, `正在${tab}里续上——绑定到 ${d.task}`));
           stayWith(d.session, d.name, d.task);
           obHeld(d.session);
         }
@@ -6978,8 +7035,9 @@ document.addEventListener("click", async (ev) => {
       if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
       const place = launchPlace();
       try {
-        const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t), skip: skipPerms(), focus: !stayOnBoard() });
-        toast(place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
+        const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t), skip: skipPerms(), focus: !stayOnBoard() });
+        if (r.cancelled) return;
+        toast(r.answerIn ? ANSWER_THERE(r) : place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
           : stayOnBoard() ? T(`Started on ${t.id} — it reads the card and reports here`, `已为 ${t.id} 开了 session——它会读任务卡，在这里汇报`) : T(`Started in ${PLACES[place]} on ${t.id} — it reads the card and reports`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——它会读任务卡并汇报`));
         stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       } catch (e) { toast(String(e.message || e), true); }
@@ -7595,6 +7653,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.dateMenu) { ev.preventDefault(); ui.dateMenu = null; return render(); }
   if (ev.key === "Escape" && ui.launchMenu) { ev.preventDefault(); ui.launchMenu = null; return render(); }
   if (ev.key === "Escape" && ui.orcaAsk) { ev.preventDefault(); return closeOrcaAsk(); }
+  if (ev.key === "Escape" && ui.trustAsk) { ev.preventDefault(); return closeTrustAsk(); }
   if (ev.key === "Escape" && ui.resumeMenu) { ev.preventDefault(); ui.resumeMenu = null; return render(); }
   if (ev.key === "Escape" && ui.unreadPop) { ev.preventDefault(); ui.unreadPop = false; return render(); }
   // Reading a document (last clicked in the reading area): Esc leaves the window beside it open.

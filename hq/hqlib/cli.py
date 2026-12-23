@@ -148,6 +148,8 @@ def main():
     p = sub.add_parser("workdir", help="hq workdir add|remove T-1 PATH | restore T-1 <JSON from remove> — the task's folders (New session starts in the first)")
     p.add_argument("action", choices=["add", "remove", "restore"]); p.add_argument("task"); p.add_argument("path")
     p.set_defaults(fn="commands.cmd_workdir")
+    p = sub.add_parser("trust", help="whether Claude Code trusts a folder yet, as JSON; --accept records that you do")
+    p.add_argument("path"); p.add_argument("--accept", action="store_true"); p.set_defaults(fn="trust.cmd_trust")
     p = sub.add_parser("addtodo", help="append a todo: hq addtodo T-1 '@me send the reply'")
     p.add_argument("task"); p.add_argument("text"); p.set_defaults(fn="commands.cmd_addtodo")
     p = sub.add_parser("ask", help="hq ask add <task> <text…> | resolve <ask-id> <res> [note…] | reopen <ask-id>")
