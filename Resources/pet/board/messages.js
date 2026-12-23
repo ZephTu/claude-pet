@@ -241,7 +241,8 @@ async function mxHand(d) {
     // A PR nobody looks at yet: a task by the rules of the duty that watches its repository, and a session of its own.
     if (!d.task && d.about === "newpr") {
       const words = [d.do === "brief" ? T("Only tell me where things stand first; change nothing.", "先只告诉我情况，什么都不要改。") : "", note].filter(Boolean).join(" ");
-      const r = await mxAct("review", { id: key, url: d.url, note: words });
+      const r = await startSession("message", { do: "review", id: key, url: d.url, note: words });
+      if (r.cancelled) return;
       if (r.existing) {
         mx.pick.set(key, { task: r.task, said: mxSaid(c) });
         return toast(T(`${r.task} has this PR already. Click again to give it the message.`, `${r.task} 已经在看这个 PR 了，再点一次就交给它`));

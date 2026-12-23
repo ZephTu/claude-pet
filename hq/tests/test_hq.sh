@@ -3445,7 +3445,12 @@ PY
 # A review from a message: a task and a session told of the conversation, or the open task there is.
 ZTS=$(( $(date +%s) - 3600 )) zmsg 5006 dm 7 "Alice Wu" "passed for another one"; zmsg 5007 dm 7 "Alice Wu" "ready again: https://github.com/acme/web/pull/40 {title}"; msg fetch >/dev/null
 printf '### github-review\nrepos: acme/web\nworkdir: %s\nprompt: Review {url}.\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
-rm -f "$IK/claude-args"; RT="$(msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["session"] and not v.get("error") and v["left"]>=1, v; print(v["task"])')"
+# In a folder Claude Code doesn't trust yet nothing is made until the user has said so, for that folder.
+mkdir -p "$T/work-rev" "$T/cfg-rev"; echo '{"projects":{}}' > "$T/cfg-rev/.claude.json"; rm -f "$IK/claude-args"
+RF="$(CLAUDE_CONFIG_DIR="$T/cfg-rev" msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --json | mj 'assert v["untrusted"] is True and v["repo"] is False and v["home"] is False and "task" not in v, v; print(v["folder"])')"
+{ CLAUDE_CONFIG_DIR="$T/cfg-rev" msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --trust "$T" 2>&1 || true; } | grep -q "that would trust" \
+  && [ -n "$RF" ] && [ ! -e "$IK/claude-args" ] && ! grep -qs '^intake_key: acme/web#40' "$T"/root/tasks/*/TASK.md && grep -qx '{"projects":{}}' "$T/cfg-rev/.claude.json" && ok "messages review: an untrusted folder is asked about first, nothing made" || fail "messages review untrusted: $RF"
+RT="$(CLAUDE_CONFIG_DIR="$T/cfg-rev" msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" --trust "$RF" --json | mj 'assert v["session"] and not v.get("error") and v["left"]>=1, v; print(v["task"])')"
 ! grep -q "passed for another one" "$IK/claude-args" && grep -q "Review https://github.com/acme/web/pull/40\." "$IK/claude-args" && grep -q "ready again: .* {title}" "$IK/claude-args" && grep -q "^to: Alice Wu" "$IK/claude-args" && grep -q '^intake_key: acme/web#40' "$T"/root/tasks/$RT-*/TASK.md \
   && msg --json | mj 'c=[c for c in v["convs"] if c["key"]=="dm:7"][0]; assert c["prs"][0]["task"]=="'"$RT"'" and c["new"]==0 and c["hand"]["left"]>=1, c' && ok "messages review: a task by the duty's rules, its session told of the conversation and to draft the reply" || fail "messages review: $(cat "$IK/claude-args")"
 { msg review dm:7 --url https://github.com/acme/web/pull/40 --claude "$IKC" 2>&1 || true; } | grep -q "$RT has this already" && ok "messages review: not twice for the same messages" || fail "messages review again"
@@ -4089,6 +4094,66 @@ grep -q "^status: waiting-on-me" "$DDIR/TASK.md" && ok "doctor --fix: a reopened
 out="$(DQ doctor --fix)"; echo "$out" | grep -q "removed 1 lock file" && echo "$out" | grep -q "All good." && ok "doctor --fix again: the lock let go of is removed now" || fail "doctor fix again: $out"
 out="$(DQ doctor --fix)"; echo "$out" | grep -q "Nothing to fix." && ok "doctor --fix with nothing left" || fail "doctor fix nothing: $out"
 { DQ doctor --days 0 2>&1 || true; } | grep -q "at least 1" && ok "doctor --days must be positive" || fail "doctor days"
+
+# ---- hq trust: folders Claude Code trusts, read from and written to its own config — in a config folder of its own.
+TR="$(cd "$T" && mkdir -p trust && cd trust && python3 -c 'import os; print(os.path.realpath(os.getcwd()).replace(os.sep, "/"))')"
+mkdir -p "$TR/cfg" "$TR/new/kid" "$TR/known/kid" "$TR/repo/sub" "$TR/fake"
+tr_git() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+(cd "$TR/repo" && git init -q . && tr_git commit -q --allow-empty -m x && git worktree add -q "$TR/wt" 2>/dev/null)
+TQ() { CLAUDE_CONFIG_DIR="$TR/cfg" "$HQ" trust "$@"; }
+# tr_is PATH JSON-FIELD VALUE
+tr_is() { TQ "$1" | python3 -c 'import json,sys; d=json.load(sys.stdin); v=d[sys.argv[1]]; v=v.replace("\\","/") if isinstance(v,str) else json.dumps(v); sys.exit(0 if v==sys.argv[2] else str(d))' "$2" "$3"; }
+tr_is "$TR/new" trusted null && ok "trust: no config to read is no answer, not a no" || fail "trust without a config"
+{ TQ --accept "$TR/new" 2>&1 || true; } | grep -q "no config here yet" && [ ! -e "$TR/cfg/.claude.json" ] && ok "trust --accept never makes Claude Code's config" || fail "trust accept without a config"
+cat > "$TR/cfg/.claude.json" <<EOF
+{"zeta":1,"cost":0.1000,"big":12345678901234567890,"half":"\\ud83d","name":"清单","projects":{"$TR/known":{"hasTrustDialogAccepted":true},"$TR/new":{"hasTrustDialogAccepted":false,"lastCost":1.5}},"alpha":2}
+EOF
+chmod 600 "$TR/cfg/.claude.json"
+tr_is "$TR/known/kid" trusted true && tr_is "$TR/new" trusted false && tr_is "$TR/new/kid" trusted false && ok "trust: covers the folders below, and only those" || fail "trust below"
+tr_is "$TR/repo/sub" folder "$TR/repo" && tr_is "$TR/wt" folder "$TR/repo" && tr_is "$TR/wt" trusted false && ok "trust: a repository's subfolder and worktree count as its main checkout" || fail "trust repo"
+echo "gitdir: $TR/repo/.git/worktrees/wt" > "$TR/fake/.git"
+tr_is "$TR/fake" folder "$TR/fake" && ok "trust: a .git file naming a repository that doesn't list it back is not that repository" || fail "trust fake worktree"
+TQ --accept "$TR/new/kid" >/dev/null && TQ --accept "$TR/wt" >/dev/null
+tr_is "$TR/new/kid" trusted true && tr_is "$TR/new" trusted false && tr_is "$TR/repo/sub" trusted true && tr_is "$TR/wt" trusted true && tr_is "$TR/fake" trusted false && ok "trust --accept: that folder or repository, no more" || fail "trust accept"
+python3 - "$TR" <<'PY' && ok "trust --accept keeps the rest of the config, its order and its mode; no lock or temp file left" || fail "trust config kept"
+import json, os, sys
+tr = sys.argv[1]; p = tr + "/cfg/.claude.json"
+d = json.load(open(p, encoding="utf-8"))
+assert list(d) == ["zeta", "cost", "big", "half", "name", "projects", "alpha"], list(d)
+assert (d["cost"], d["big"], d["half"], d["name"]) == (0.1, 12345678901234567890, "\ud83d", "清单"), d
+assert d["projects"][tr + "/new"] == {"hasTrustDialogAccepted": False, "lastCost": 1.5}, d
+assert d["projects"][tr + "/repo"]["hasTrustDialogAccepted"] is True and tr + "/wt" not in d["projects"], d
+assert os.name == "nt" or os.stat(p).st_mode & 0o777 == 0o600
+assert os.listdir(tr + "/cfg") == [".claude.json"], os.listdir(tr + "/cfg")
+PY
+{ TQ --accept "$HOME" 2>&1 || true; } | grep -q "home folder" && tr_is "$HOME" home true && ok "trust --accept refuses the home folder" || fail "trust home"
+# Claude Code writing at that moment: wait for its lock; one a dead process left is taken over.
+mkdir "$TR/cfg/.claude.json.lock"; (sleep 1; rmdir "$TR/cfg/.claude.json.lock") & TRP=$!
+TQ --accept "$TR/new" >/dev/null && [ ! -d "$TR/cfg/.claude.json.lock" ] && ok "trust --accept waits for Claude Code's lock" || fail "trust lock"
+wait "$TRP" 2>/dev/null || true
+mkdir -p "$TR/late" "$TR/cfg/.claude.json.lock"; python3 -c 'import os,sys,time; t=time.time()-60; os.utime(sys.argv[1],(t,t))' "$TR/cfg/.claude.json.lock"
+TQ --accept "$TR/late" >/dev/null && tr_is "$TR/late" trusted true && ok "trust --accept takes over a lock left behind" || fail "trust stale lock"
+# A worktree of a bare repository: the repository folder. A `.git` that links to another worktree's is not it.
+(cd "$TR" && git clone -q --bare repo bare.git && git -C bare.git worktree add -q "$TR/bare-wt" 2>/dev/null; mkdir -p linked; ln -s "$TR/wt/.git" linked/.git 2>/dev/null || true)
+tr_is "$TR/bare-wt" folder "$TR/bare.git" && tr_is "$TR/bare-wt" trusted false && ok "trust: a bare repository's worktree counts as the repository" || fail "trust bare"
+[ ! -L "$TR/linked/.git" ] || { tr_is "$TR/linked" folder "$TR/linked" && ok "trust: a .git linked to another worktree's is not that repository" || fail "trust linked .git"; }
+# ~/code for ~/Code, where the disk takes both: the name it has there.
+mkdir -p "$TR/Cased/Kid"
+[ ! -d "$TR/cased" ] || { tr_is "$TR/cased/kid" folder "$TR/Cased/Kid" && ok "trust: a folder is named in the case it has on disk" || fail "trust case"; }
+{ TQ --accept --shown "$TR/Cased" "$TR/Cased/Kid" 2>&1 || true; } | grep -q "that would trust" && tr_is "$TR/Cased/Kid" trusted false && TQ --accept --shown "$TR/Cased/Kid" "$TR/Cased/Kid" >/dev/null && tr_is "$TR/Cased/Kid" trusted true \
+  && ok "trust --accept --shown: only the folder the user was asked about" || fail "trust shown"
+mkdir -p "$TR/ro" "$HOME/trust-kid"; python3 - "$HOME" "$TR/ro/.claude.json" <<'PY'
+import json, os, sys
+json.dump({"projects": {os.path.realpath(sys.argv[1]).replace(os.sep, "/"): {"hasTrustDialogAccepted": True}}}, open(sys.argv[2], "w"))
+PY
+CLAUDE_CONFIG_DIR="$TR/ro" "$HQ" trust "$HOME/trust-kid" | grep -q '"trusted": true' && ok "trust: a recorded home folder counts for what is below" || fail "trust home recorded"
+chmod 500 "$TR/ro"
+if ! touch "$TR/ro/x" 2>/dev/null; then      # not on Windows, nor as root
+  { CLAUDE_CONFIG_DIR="$TR/ro" "$HQ" trust --accept "$TR/fake" 2>&1 || true; } > "$TR/said"; grep -q "can't write" "$TR/said" && ! grep -q Traceback "$TR/said" && ok "trust --accept says it can't write, without a traceback" || fail "trust read-only: $(cat "$TR/said")"
+fi
+chmod 700 "$TR/ro"
+echo '{"projects": [' > "$TR/cfg/.claude.json"
+tr_is "$TR/new" trusted null && { TQ --accept "$TR/new" 2>&1 || true; } | grep -q "can't read" && grep -q '^{"projects": \[$' "$TR/cfg/.claude.json" && ok "trust: a config it can't read is left alone" || fail "trust broken config"
 
 "$SRC/uninstall.sh" >/dev/null
 grep -q 'hq/bin/hq hook' "$HOME/.claude/settings.json" && fail "uninstall left hooks" || ok "uninstall removes hooks, keeps others"

@@ -642,7 +642,9 @@ document.addEventListener("click", async (ev) => {
       const j = job();
       const place = launchPlace() === "bg" ? "terminal" : launchPlace();
       try {
-        await api("job-resume", { id: d.id, session: d.session, where: place, skip: skipPerms(), focus: !stayOnBoard() });
+        const r = await startSession("job-resume", { id: d.id, session: d.session, where: place, skip: skipPerms(), focus: !stayOnBoard() });
+        if (r.cancelled) return;
+        if (r.answerIn) toast(ANSWER_THERE(r));
         closePeek();
         stayWith(d.session, j ? j.name : "");
       } catch (e) { toast(String(e.message || e), true); }
