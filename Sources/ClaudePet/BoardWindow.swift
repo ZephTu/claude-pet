@@ -1692,7 +1692,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         let state = Self.currentState(session)
         if BoardSend.refuses(state: state) { return false }
         var bg = ""
-        if terminal(of: session).map({ !["terminal", "iterm2", "orca"].contains($0.kind) }) ?? true {
+        if !isTypable(session) {
             // In no terminal the pet can type into: a background session, if `claude agents` has it.
             let r = await handle(["op": "agents"])
             let rows = (r.0 as? String)?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
@@ -1716,9 +1716,12 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     /// Whether `tell` would try now: no prompt is up in the session and nobody is typing in a terminal. A
     /// session that is gone counts too: there is nothing left to wait for.
-    static func takesText(_ session: String) -> Bool {
-        if hasEnded(session) { return true }
-        return !BoardSend.refuses(state: currentState(session)) && !typingInTerminal()
+    func takesText(_ session: String) -> Bool {
+        Self.hasEnded(session) || BoardSend.takesText(state: Self.currentState(session), typable: isTypable(session), typing: Self.typingInTerminal())
+    }
+
+    private func isTypable(_ session: String) -> Bool {
+        terminal(of: session).map { ["terminal", "iterm2", "orca"].contains($0.kind) } ?? false
     }
 
     /// A terminal is in front and a key went down in the last half minute.

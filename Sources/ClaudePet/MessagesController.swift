@@ -15,6 +15,9 @@ final class MessagesController {
     private var timer: Timer?
     private var fetching = false
     private var watchingWaits = false
+    /// By conversation, while it waits: the session that is to take it instead of one that ended, and how
+    /// often it could not be sent though nothing was in the way.
+    private var takers: [String: String] = [:], failures: [String: Int] = [:]
     private let bridge = BoardBridge()
 
     func start() {
@@ -54,6 +57,7 @@ final class MessagesController {
         case "reply", "done", "back", "drop", "restore", "unqueue", "mailed", "auto", "manual": break
         case "hand", "unhand":
             pass("task", "title", "note", "url", "seen", "session")
+            if body["noted"] as? Bool == true { options.append("--noted") }
             if body["wait"] as? Bool == true { options.append("--wait") }
             if let aim = body["aim"] as? String { options.append("--do=\(aim)") }     // "do" says which operation
             options.append(Self.lang)
@@ -141,11 +145,14 @@ final class MessagesController {
         }
     }
 
-    /// The sessions the user handed messages to while they were stopped on a prompt (`hand --wait`).
-    private static func waits() -> [String] {
-        guard let v = viewDoc(), v["on"] as? Bool == true else { return [] }
-        return (v["convs"] as? [[String: Any]] ?? []).compactMap { $0["wait"] as? [String: Any] }
-            .filter { $0["off"] == nil }.map { $0["session"] as? String ?? "" }
+    /// What the user handed over while the session was stopped on a prompt (`hand --wait`): conversation → session.
+    private static func waits() -> [String: String] {
+        guard let v = viewDoc(), v["on"] as? Bool == true else { return [:] }
+        var out: [String: String] = [:]
+        for c in v["convs"] as? [[String: Any]] ?? [] {
+            if let key = c["key"] as? String, let w = c["wait"] as? [String: Any], w["off"] == nil { out[key] = w["session"] as? String ?? "" }
+        }
+        return out
     }
 
     /// While something waits, looks every few seconds whether its session goes on, and tells it then. A
@@ -156,9 +163,11 @@ final class MessagesController {
         Task {
             while true {
                 let waits = Self.waits()
+                takers = takers.filter { waits[$0.key] != nil }
+                failures = failures.filter { waits[$0.key] != nil }
                 if waits.isEmpty || !BoardBridge.hqInstalled { break }
                 var pause = 3.0
-                if waits.contains(where: { BoardBridge.takesText($0) }) {
+                if waits.contains(where: { bridge.takesText(BoardBridge.hasEnded($0.value) ? takers[$0.key] ?? $0.value : $0.value) }) {
                     pause = await tellWaiting() ? 1 : 15
                 }
                 try? await Task.sleep(for: .seconds(pause))
@@ -167,7 +176,7 @@ final class MessagesController {
         }
     }
 
-    /// Written down first, as in handOver. False: something couldn't be told yet.
+    /// Written down first, as in handOver. False: something couldn't be told yet, or there was nothing to do.
     private func tellWaiting() async -> Bool {
         let base = ["messages", "--json", Self.lang]
         let r = await BoardBridge.hq(base + ["--", "pending"], timeout: 30)
@@ -176,22 +185,28 @@ final class MessagesController {
         for w in waits {
             guard let key = w["key"] as? String, let task = w["task"] as? String else { continue }
             func back(_ how: String) async {
+                any = true
                 for _ in 0..<2 where await BoardBridge.hq(base + ["--task=\(task)", how, "--", "unhand", key], timeout: 30).1 == nil { return }
                 all = false
             }
-            guard let sid = w["session"] as? String, !BoardBridge.hasEnded(sid) else { await back("--ended"); any = true; continue }
-            guard BoardBridge.takesText(sid) else { all = false; continue }
-            any = true
+            guard let sid = w["session"] as? String else { await back("--off=\(w["off"] as? String ?? "ended")"); continue }
+            // Its process id is another program's by now, which hq can't tell.
+            if BoardBridge.hasEnded(sid) { await back("--off=ended"); continue }
+            takers[key] = sid
+            guard bridge.takesText(sid) else { all = false; continue }
             let h = await BoardBridge.hq(base + ["--waited", "--", "hand", key], timeout: 30)
-            guard h.1 == nil, let text = Self.object(h.0)?["text"] as? String else { await back("--ended"); continue }
-            switch await bridge.tell(session: sid, text: text) {
-            case true?: break
-            case false?: await back("--auto"); all = false
-            case nil: await back("--ended")
+            any = true
+            // Taken back this moment, it stays so: there is nothing left for `unhand --off` to mark.
+            guard h.1 == nil, let text = Self.object(h.0)?["text"] as? String else { await back("--off=failed"); continue }
+            if await bridge.tell(session: sid, text: text) != true {
+                // A prompt that came up, or the user typing, is no failure; a closed tab would fail for ever.
+                if bridge.takesText(sid) { failures[key, default: 0] += 1 }
+                await back(failures[key, default: 0] < 3 ? "--auto" : "--off=failed")
+                all = false
             }
         }
         if any { await changed() }
-        return all
+        return all && any
     }
 
     private func changed() async {

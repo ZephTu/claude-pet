@@ -128,6 +128,7 @@ def msg_edit():
 def msg_settle(st):
     """Sends that will never finish (the pet quit during the countdown, or while posting) are drafts again."""
     now = time.time()
+    msg_unwait(st)
     for d in st["drafts"]:
         if d["state"] == "queued" and d["send_at"] < now - MSG_LATE:
             d.update(state="draft", send_at=None, err={"kind": "stopped"})
@@ -135,7 +136,16 @@ def msg_settle(st):
             d.update(state="draft", err={"kind": "unsure", "text": "stopped while sending"})
 
 
+def msg_unwait(st):
+    """A wait for messages dealt with since is over for good: putting the conversation back, or another
+    message, must not bring it back."""
+    for c in st["convs"].values():
+        if c.get("wait") and not msg_wait(c):
+            del c["wait"]
+
+
 def msg_prune(st):
+    msg_unwait(st)
     old = time.time() - MSG_KEEP_DAYS * 86400
     for key, c in list(st["convs"].items()):
         if c["msgs"] and c["msgs"][-1]["ts"] >= old:
@@ -202,12 +212,25 @@ def msg_hand_now(c):
     return max(now, key=lambda h: ts_seconds(h["at"]) or 0, default=None)
 
 
+def msg_words(c, upto):
+    """Stands for what the new messages up to that one say: another once one is edited or deleted."""
+    return hashlib.sha256(json.dumps([[m["id"], m["text"]] for m in msg_new(c, upto)]).encode()).hexdigest()[:16]
+
+
 def msg_wait(c):
     """What the user handed over while the task's session was stopped on a prompt in its terminal, still to
-    be told: {task, session, seen, do, note, url, lang, at}. `off`: there was no session to take it, it is
-    the user's again. None when they have dealt with those messages since."""
+    be told: {task, session, seen, words, do, note, url, lang, at}. `off`: why it is the user's again
+    (WAIT_OFF). None when they have dealt with those messages since."""
     w = c.get("wait")
-    return w if w and msg_new(c, w["seen"]) and not any(h["seen"] >= w["seen"] for h in (c.get("hands") or {}).values()) else None
+    if not w or not msg_new(c, w["seen"]) or any(h["seen"] >= w["seen"] for h in (c.get("hands") or {}).values()):
+        return None
+    # What they said yes to is what they read.
+    return w if w.get("off") or w["words"] == msg_words(c, w["seen"]) else dict(w, off="changed")
+
+
+def msg_waits(c):
+    w = msg_wait(c)
+    return w if w and not w.get("off") else None
 
 
 def msg_last_task(st, c):
@@ -264,7 +287,7 @@ def msg_view(st):
             head.update(msg_about(st, c, rows))
             wait = msg_wait(c)
             if wait:
-                head["wait"] = {k: wait[k] for k in ("task", "session", "seen", "do", "note", "at", "off") if wait.get(k)}
+                head["wait"] = {k: wait[k] for k in ("task", "session", "seen", "do", "note", "url", "at", "off") if wait.get(k)}
         convs.append(dict(head, cut=cut, new=sum(1 for m in c["msgs"] if not m.get("me") and m["id"] > seen),
                           msgs=[msg_shown(m) for i, m in enumerate(c["msgs"], MSG_SHOW_MSGS - len(c["msgs"])) if i >= 0 or m["id"] > cut], prs=msg_prs(c)))
     drafts, sent, dropped = [], [], []
@@ -1064,12 +1087,18 @@ def msg_hand(*args, **kw):
         return _msg_hand(*args, **kw)
 
 
+NO_WAIT = "nothing waits for a session here"
+WAIT_OFF = ("ended", "failed", "closed", "changed")      # its session ended, couldn't be told; the task was closed; the messages were edited
+
+
 def msg_hand_waited(key):
     """Hands over what waited for the session, as the user clicked it then."""
     with hand_lock():
-        w = msg_wait(msg_conv(msg_state(), key))
-        if not w or w.get("off"):
-            die("nothing waits for a session here")
+        w = msg_waits(msg_conv(msg_state(), key))
+        if not w:
+            die(NO_WAIT)
+        if parse_card(find_card(w["task"])).get("status") not in OPEN_STATUSES:
+            die(f"{w['task']} is closed")       # closed since the click: not opened again behind the user's back
         return _msg_hand(key, w["task"], None, w["do"], w["note"], w["url"], w["seen"], w["lang"], waited=w)
 
 
@@ -1095,11 +1124,13 @@ def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lan
         die(f"--do {do}: --url is a GitHub PR's link")
     if auto and task not in st["auto"]:
         die(f"hand --auto: not on for {task}")
+    if auto and msg_waits(c):
+        die("hand --auto: the user has handed it over, it waits for the session")
     if wait:
         if not task:
             die("hand --wait: for which task? (--task)")
-        w = {"task": parse_card(find_card(task))["id"], "session": session or None, "seen": seen, "do": do or "", "note": note or "", "url": url or "",
-             "lang": lang, "at": now_iso()}
+        w = {"task": parse_card(find_card(task))["id"], "session": session or None, "seen": seen, "words": msg_words(c, seen),
+             "do": do or "", "note": note or "", "url": url or "", "lang": lang, "at": now_iso()}
         with msg_edit() as st:
             x = msg_conv(st, key)
             x.update(wait=w, read=max(x.get("read") or 0, seen))
@@ -1130,27 +1161,36 @@ def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lan
     text, prompt = msg_tell(st, c, task, seen, lang, do or "", note or "", url or "")
     with msg_edit() as st:
         x = msg_conv(st, key)
+        if waited and msg_waits(x) != waited:
+            die(NO_WAIT)        # taken back this moment
+        if auto and msg_waits(x):
+            die("hand --auto: the user has handed it over this moment")
         if not auto:            # by itself: the user has not seen it
             x["read"] = max(x.get("read") or 0, seen)
         msg_give(x, task, seen, msg_cut(c), now_iso(), auto, waited=waited)
     return dict(out, key=key, task=task, title=str(parse_card(card).get("title") or ""), text=text, prompt=prompt)
 
 
-def msg_unhand(key, task, auto=False, ended=False):
+def msg_unhand(key, task, auto=False, off="", noted=False):
     """It didn't get there, or the user wants to hand it over again: back to as it was before. `auto`: the
-    pet couldn't tell the session now, and may try again. `ended`: nor later, what waited is the user's."""
+    pet couldn't tell the session now, and may try again. `off`: nor later, what waited is the user's, and
+    why. `noted`: only what still waits is taken back; one handed over by now is not, and it says so."""
     with msg_edit() as st:
         c = msg_conv(st, key)
         h, w = None, msg_wait(c)
+        w = w if w and w["task"] == task else None
+        if noted and not w:
+            die("too late: it was handed over already")
         if not w:                       # a wait is all there is to undo: what was handed over before it stays
             h = (c.get("hands") or {}).get(task)
             w = (h or {}).get("wait")
-            if ended and not w:
+            if off and not w:
                 return {"key": key, "task": task}       # dealt with otherwise meanwhile
             (c.get("hands") or {}).pop(task, None)
-        c.pop("wait", None)
-        if w and (auto or ended):
-            c["wait"] = dict(w, off="ended") if ended else w
+        if w:
+            c.pop("wait", None)
+        if w and (auto or off):
+            c["wait"] = dict(w, off=w.get("off") or off) if off else w
         if not auto:
             c["held"] = last_in(c)          # not by itself again: msg_pending
         if h and h.get("was") and h["was"]["seen"] < last_in(c):
@@ -1172,14 +1212,14 @@ def msg_pending(lang="en"):
     """What is to go to sessions by itself: {"tell": [{key, task, session, seen, text}]}. Only to a live
     session of an open task the user turned this on for. The pet records each with `hand --auto` before it
     tells the session, so that a click meanwhile can't hand it over twice. And {"waits": [{key, task,
-    session}]}: what the user handed over while the session was stopped (`hand --wait`), and who can take
-    it: its session, else another live one of the task, else none."""
+    session, off?}]}: what the user handed over while the session was stopped (`hand --wait`), and who can
+    take it: its session, else another live one of the task, else none. `off`: nobody will, and why."""
     from .sessions import session_alive
     from .watch import task_session
     st, out, rows = msg_state(), [], task_rows()
     on = {r["id"] for r in rows if r["open"]} & set(st["auto"])
     for c in st["convs"].values() if st.get("on") and on else []:
-        if msg_handled(c) or msg_hand_now(c) or msg_wait(c) or any(d.get("key") == c["key"] and d.get("by") == "me" and draft_open(d) for d in st["drafts"]):
+        if msg_handled(c) or msg_hand_now(c) or msg_waits(c) or any(d.get("key") == c["key"] and d.get("by") == "me" and draft_open(d) for d in st["drafts"]):
             continue            # being answered by the user themselves
         tid = (msg_about(st, c, rows).get("match") or {}).get("task")
         if tid not in on or msg_new(c)[-1]["ts"] < st["auto"][tid] or (c.get("held") or 0) >= last_in(c):
@@ -1190,10 +1230,12 @@ def msg_pending(lang="en"):
             out.append({"key": c["key"], "task": tid, "session": sid, "seen": seen, "text": msg_tell(st, c, tid, seen, lang)[0]})
     waits = []
     for c in st["convs"].values() if st.get("on") else []:
-        w = msg_wait(c)
-        if w and not w.get("off"):
+        w = msg_waits(c)
+        if w and not any(r["id"] == w["task"] and r["open"] for r in rows):
+            waits.append({"key": c["key"], "task": w["task"], "session": None, "off": "closed"})
+        elif w:
             sid, live = (w["session"], True) if session_alive(w["session"]) else task_session(w["task"])
-            waits.append({"key": c["key"], "task": w["task"], "session": sid if live else None})
+            waits.append({"key": c["key"], "task": w["task"], "session": sid if live else None, **({} if live else {"off": "ended"})})
     return {"tell": out, "waits": waits}
 
 
@@ -1276,7 +1318,7 @@ def cmd_messages(args):
         out = msg_hand_waited(what) if args.waited else msg_hand(
             what, args.task, args.title, args.do, args.note, args.url, args.seen, args.lang, args.auto, args.wait, args.session)
     elif a == "unhand":
-        out = msg_unhand(what, args.task, args.auto, args.ended)
+        out = msg_unhand(what, args.task, args.auto, args.off, args.noted)
     elif a in ("auto", "manual"):
         out = msg_auto(what, a == "auto")
     elif a == "pending":

@@ -143,6 +143,13 @@ enum IdleTabTests {
         t.check("a session waiting on a prompt is not typed into",
                 BoardSend.refuses(state: .waiting) && !BoardSend.refuses(state: .busy)
                     && !BoardSend.refuses(state: .idle) && !BoardSend.refuses(state: nil))
+        t.check("a message that waits: not into a prompt, nor while the user types; one in no terminal, between turns",
+                !BoardSend.takesText(state: .waiting, typable: true, typing: false)
+                    && !BoardSend.takesText(state: .waiting, typable: false, typing: false)
+                    && !BoardSend.takesText(state: .idle, typable: true, typing: true)
+                    && BoardSend.takesText(state: .busy, typable: true, typing: false)
+                    && !BoardSend.takesText(state: .busy, typable: false, typing: false)
+                    && BoardSend.takesText(state: .idle, typable: false, typing: true))
         t.check("Esc goes only to a session mid-turn",
                 BoardSend.mayInterrupt(state: .busy) && !BoardSend.mayInterrupt(state: .waiting)
                     && !BoardSend.mayInterrupt(state: .idle) && !BoardSend.mayInterrupt(state: nil)
