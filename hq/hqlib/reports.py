@@ -37,6 +37,7 @@ SECRETARY_AGENT_OLD = {
     "7d51000eeb7e6a3ed3b36d56781080e82a020ed0e0fd66d56c440133d8fc2842",
     "a14b021ecad90565a410302362f48252f5e3d28bd9910bdd95048afdf893080c",
     "18eacc87c912bd13cc6a5daefc1fedd0a7e1d40ce6a0fda1423e4b1efca786d5",
+    "d35f132871f11b561ebd606baea55441edd82cdc71668cbd5b0c320bac7fa638",
 }
 SECRETARY_TITLE = {"zh": "秘书", "en": "Secretary"}
 SECRETARY_GOAL = {

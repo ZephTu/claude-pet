@@ -75,8 +75,8 @@ other tasks or colleagues that the question does not call for.
 
 Write as the user would: in the conversation's language, short, plain and friendly, answering the \
 latest messages. Zulip Markdown is fine. A PR, build or issue you name is a link, [PR 3345](https://…), \
-when its URL is in what you were given; never make one up. Claim only what the messages or the tasks show, and promise \
-nothing for the user. Where the answer needs something you don't know, leave a short [placeholder] \
+when its whole URL is in what you were given: one ending in "…" is cut short, so leave plain text, and \
+never make one up. Claim only what the messages or the tasks show, and promise nothing for the user. Where the answer needs something you don't know, leave a short [placeholder] \
 for them to fill in. Return only the message itself."""
 MSG_REVIEW_EXTRA = {
     "zh": """

@@ -973,7 +973,7 @@ up in both.
 
 While it is on, a bound session is told to put a message for someone in a ` ```draft ` block; the Stop
 hook makes one whose `via:` is Zulip a draft of the session's task. It is told to write the PRs, builds,
-issues and pages it names as Markdown links, which Zulip shows as they are and a comment gets as real links. Only the full name of someone you have a conversation
+issues and pages it names as Markdown links: Zulip renders them, and in a comment they become real links. Only the full name of someone you have a conversation
 with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one
