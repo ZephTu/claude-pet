@@ -14,11 +14,16 @@ final class MessagesController {
 
     private var timer: Timer?
     private var fetching = false
+    private var watchingWaits = false
+    /// By conversation, while it waits: the session hq said can take it (its own may have ended), and how
+    /// often it could not be sent though nothing was in the way.
+    private var takers: [String: String] = [:], failures: [String: Int] = [:]
     private let bridge = BoardBridge()
 
     func start() {
         schedule(15)
         settle(after: 25)       // a countdown the last run left behind
+        watchWaits()
     }
 
     /// What the page shows: a file hq writes with every change, so reading it starts no process. Without
@@ -51,7 +56,8 @@ final class MessagesController {
         case "on", "off", "fetch": timeout = 120
         case "reply", "done", "back", "drop", "restore", "unqueue", "mailed", "auto", "manual": break
         case "hand", "unhand":
-            pass("task", "title", "note", "url", "seen")
+            pass("task", "title", "note", "url", "seen", "session", "of")
+            if body["wait"] as? Bool == true { options.append("--wait") }
             if let aim = body["aim"] as? String { options.append("--do=\(aim)") }     // "do" says which operation
             options.append(Self.lang)
         case "lookup": timeout = 90
@@ -71,6 +77,7 @@ final class MessagesController {
         let r = await BoardBridge.hq(["messages", "--json"] + options + ["--", what] + (id.isEmpty ? [] : [id]), timeout: timeout)
         if r.1 == nil {
             if what == "on" { schedule(0.1) }
+            if what == "hand" { watchWaits() }
             if what == "queue", let d = Self.object(r.0), d["state"] as? String == "queued",
                let did = d["id"] as? String, let at = (d["send_at"] as? NSNumber)?.doubleValue {
                 Task { await self.send(did, at: Date(timeIntervalSince1970: at)) }
@@ -113,6 +120,7 @@ final class MessagesController {
             let r = await BoardBridge.hq(["messages", "--json", "--", "fetch"], timeout: 120)
             if r.1 == nil { await handOver() }
             await changed()
+            watchWaits()
         }
         fetching = false
         schedule(Self.every)
@@ -136,6 +144,70 @@ final class MessagesController {
                 if back.1 != nil { _ = await BoardBridge.hq(options + ["--", "unhand", key], timeout: 30) }
             }
         }
+    }
+
+    /// What the user handed over while the session was stopped on a prompt (`hand --wait`): conversation → session.
+    private static func waits() -> [String: String] {
+        guard let v = viewDoc(), v["on"] as? Bool == true else { return [:] }
+        var out: [String: String] = [:]
+        for c in v["convs"] as? [[String: Any]] ?? [] {
+            if let key = c["key"] as? String, let w = c["wait"] as? [String: Any], w["off"] == nil { out[key] = w["session"] as? String ?? "" }
+        }
+        return out
+    }
+
+    /// While something waits, looks every few seconds whether its session goes on, and tells it then. A
+    /// look reads files; hq runs only once there is something to do.
+    private func watchWaits() {
+        guard !watchingWaits else { return }
+        watchingWaits = true
+        Task {
+            while true {
+                let waits = Self.waits()
+                takers = takers.filter { waits[$0.key] != nil }
+                failures = failures.filter { waits[$0.key] != nil }
+                if waits.isEmpty || !BoardBridge.hqInstalled { break }
+                var pause = 3.0
+                if waits.contains(where: { bridge.takesText(takers[$0.key] ?? $0.value) }) {
+                    pause = await tellWaiting() ? 1 : 15
+                }
+                try? await Task.sleep(for: .seconds(pause))
+            }
+            watchingWaits = false
+        }
+    }
+
+    /// Written down first, as in handOver. False: something couldn't be told yet, or there was nothing to do.
+    private func tellWaiting() async -> Bool {
+        let base = ["messages", "--json", Self.lang]
+        let r = await BoardBridge.hq(base + ["--", "pending"], timeout: 30)
+        guard let waits = Self.object(r.0)?["waits"] as? [[String: Any]] else { return false }
+        var all = true, any = false
+        for w in waits {
+            guard let key = w["key"] as? String, let task = w["task"] as? String, let id = w["id"] as? String else { continue }
+            func back(_ how: String) async {
+                any = true
+                for _ in 0..<2 where await BoardBridge.hq(base + ["--task=\(task)", "--of=\(id)", how, "--", "unhand", key], timeout: 30).1 == nil { return }
+                all = false
+            }
+            guard let sid = w["session"] as? String else { await back("--off=\(w["off"] as? String ?? "ended")"); continue }
+            // Its process id is another program's by now, which hq can't tell.
+            if BoardBridge.hasEnded(sid) { await back("--off=ended"); continue }
+            takers[key] = sid
+            guard bridge.takesText(sid) else { all = false; continue }
+            let h = await BoardBridge.hq(base + ["--waited", "--of=\(id)", "--", "hand", key], timeout: 30)
+            any = true
+            // Taken back this moment, it stays so: `unhand --of` finds it gone.
+            guard h.1 == nil, let text = Self.object(h.0)?["text"] as? String else { await back("--off=failed"); continue }
+            if await bridge.tell(session: sid, text: text) != true {
+                // A prompt that came up, or the user typing, is no failure; a closed tab would fail for ever.
+                if bridge.takesText(sid) { failures[key, default: 0] += 1 }
+                await back(failures[key, default: 0] < 3 ? "--auto" : "--off=failed")
+                all = false
+            }
+        }
+        if any { await changed() }
+        return all && any
     }
 
     private func changed() async {

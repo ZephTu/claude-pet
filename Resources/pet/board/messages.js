@@ -22,7 +22,7 @@
 // Buttons carry data-action="mx-…"; board.js's click handler hands them to messagesAction().
 
 const mx = { v: {}, older: new Set(), doneOpen: false, sentOpen: false, busy: new Map(), pics: new Map(),
-  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), copied: new Map(), keep: "", skew: 0, looked: 0, wait: 0,
+  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), copied: new Map(), keep: "", skew: 0, looked: 0, wait: 0, fell: new Set(),
   cur: new Map(), folded: new Set(),      // in tasks' windows: task → { id, hand } of the draft open there; tasks whose drafts are folded
   pick: new Map(), picking: "", chip: new Map(), inOpen: new Map() };      // handing over, by conversation: the task picked ("": a new one), whose picker is open, what Claude is to do, open in a task's window
 const mxAct = (what, args = {}) => apiObj("message", Object.assign({ do: what }, args));
@@ -43,6 +43,11 @@ function takeMessages(text, readNo) {
   }
   for (const d of v.drafts || []) if (d.state === "queued" || d.state === "sending") mx.going.add(d.id);
   if (!v.convs) return;
+  // One that waited for a session which has ended since: what was picked and typed is back in its place.
+  for (const c of v.convs) {
+    const w = c.wait, k = w && w.off && `${c.key} ${w.at}`;
+    if (k && !mx.fell.has(k)) { mx.fell.add(k); mxPutBack(c, w); }
+  }
   // A session's comment names an issue or a page: have its title looked up, once, for the card to show.
   const unknown = !v.on ? [] : v.drafts.filter((d) => d.ch && d.ch !== "email" && !d.to && !d.err && !mx.asked.has(d.id + d.name));
   if (unknown.length) {
@@ -80,7 +85,7 @@ async function mxKeepTyped(sent, text) {
 }
 // On, or not decided yet (a zuliprc is there): then the page offers it. Turned off: Settings has the switch.
 function messagesTab() { return mx.v.on === true || (mx.v.on === false && !mx.v.convs); }
-function messagesCount() { return mx.v.on ? (mx.v.convs || []).filter((c) => !c.hand).length + (mx.v.drafts || []).length : 0; }
+function messagesCount() { return mx.v.on ? (mx.v.convs || []).filter((c) => !c.hand && !mxWaits(c)).length + (mx.v.drafts || []).length : 0; }
 
 // ---- drawing
 const MX_SHOT = /\[([^\]\n]*)\]\((?:https?:\/\/[^/\s)]+)?\/?(user_uploads\/[^\s)]+)\)/g;
@@ -163,10 +168,21 @@ const mxConvOf = (key) => (mx.v.convs || []).find((c) => c.key === key);
 const mxSaid = (c) => [mxSeen(c), c.pr ? c.pr.key : "", c.doc ? c.doc.url : ""].join(" ");
 const mxPicked = (c) => { const p = mx.pick.get(c.key); return p && p.said === mxSaid(c) ? p : null; };
 const mxChipOf = (c, t) => { const p = mx.chip.get(c.key); return p && p.said === mxSaid(c) && p.task === (t ? t.id : "") ? p.v : ""; };
+// Handed over while the task's session was stopped on a prompt: the pet tells it once it goes on.
+const mxWaits = (c) => (c.wait && !c.wait.off ? c.wait : null);
+// The session that would take it is stopped on a prompt in its terminal, and no other can.
+const mxStuck = (t) => (t && !doTarget(t) && doBlocked(t)) || null;
+function mxPutBack(c, w) {
+  const k = `mxn:${c.key}`;
+  if (w.note && !draft(k).trim()) { ui.drafts[k] = w.note; saveDrafts(); }
+  if (w.seen !== mxSeen(c) || w.off === "changed") return;       // it says something else now: to be picked again
+  mx.pick.set(c.key, { task: w.task, said: mxSaid(c) });
+  mx.chip.set(c.key, { v: w.do || "", task: w.task, said: mxSaid(c) });
+}
 function mxForget(key) { mx.pick.delete(key); mx.chip.delete(key); mx.picking = ""; }
 // The task it would go to: the one picked, else the one hq matched. None: a new one.
 function mxTaskFor(c) {
-  const p = mxPicked(c), id = p ? p.task : c.match && c.match.task;
+  const w = mxWaits(c), p = mxPicked(c), id = w ? w.task : p ? p.task : c.match && c.match.task;
   return (id && taskById(id)) || null;
 }
 // pr | newpr | doc | talk, for that task: the PR the message names is only looked at *again* in its own task.
@@ -175,12 +191,24 @@ function mxAbout(c, t) {
   if (c.pr && (c.about === "newpr" || c.match.why === "ref")) return "newpr";
   return c.doc ? "doc" : "talk";
 }
+// What Claude is to do, on a PR ("web#40").
+const mxAim = (v, pr) => ({ check: T(`Check the changes in #${pr.split("#")[1]}`, `复查 #${pr.split("#")[1]} 的新改动`), merge: T(`If ${pr} is good, approve and merge`, `${pr} 没问题就批准并合并`),
+  review: T(`Review #${pr.split("#")[1]}`, `review #${pr.split("#")[1]}`), doc: T("Review this document", "review 这份文档"), do: T("Do what they ask", "按对方说的处理"), brief: T("Only tell me first", "先只告诉我情况") })[v] || "";
 function mxChips(c, t) {
-  const about = mxAbout(c, t), n = c.pr && c.pr.n, repo = c.pr && c.pr.key.split("/").pop().split("#")[0], last = t && c.match && c.match.task === t.id && c.match.why === "last";
-  return [...(about === "pr" ? [["check", T(`Check the changes in #${n}`, `复查 #${n} 的新改动`)], ["merge", T(`If ${repo}#${n} is good, approve and merge`, `${repo}#${n} 没问题就批准并合并`)]]
-    : about === "newpr" ? [["review", T(`Review #${n}`, `review #${n}`)]] : about === "doc" ? [["doc", T("Review this document", "review 这份文档")]] : []),
-  ...(about === "talk" || last ? [["do", T("Do what they ask", "按对方说的处理")]] : []), ["brief", T("Only tell me first", "先只告诉我情况")]];
+  const about = mxAbout(c, t), pr = c.pr ? c.pr.key.split("/").pop() : "", last = t && c.match && c.match.task === t.id && c.match.why === "last";
+  return [...(about === "pr" ? ["check", "merge"] : about === "newpr" ? ["review"] : about === "doc" ? ["doc"] : []), ...(about === "talk" || last ? ["do"] : []), "brief"].map((v) => [v, mxAim(v, pr)]);
 }
+const MX_OFF = { ended: () => T("Not handed over: the session ended before it could take it.", "没交成：session 在接手之前就结束了。"),
+  failed: () => T("Not handed over: it couldn't be sent to the session (its terminal may be closed, or can't be typed into).", "没交成：发不到那个 session（终端可能关了，或者没法往里输入）。"),
+  closed: () => T("Not handed over: the task was closed meanwhile. Handing it over now opens the task again.", "没交成：等的时候任务关了。现在再交，会重新打开它。"),
+  changed: () => T("Not handed over: they edited or deleted some of this after you handed it over. Look again first.", "没有交：你点了之后，对方改过或删过这里的消息。先看一眼再交。") };
+const MX_HINT = {
+  "": () => T("Nothing picked: Claude reads the messages, works out the next step, does it and writes the reply for you to look over.", "什么都不选：Claude 自己读消息，判断下一步，做完写好回复给你看。"),
+  check: () => T("Looks only at what changed since the last review and tells you whether it is good.", "只看上次 review 之后的改动，告诉你有没有问题。"),
+  merge: () => T("Your go-ahead to approve and merge this PR; with any doubt, Claude asks you first.", "等于你同意批准并合并这个 PR；有疑问时 Claude 会先问你。"),
+  review: () => T("Reviews the PR and drafts the reply.", "把这个 PR 看一遍，写好回复给你看。"), doc: () => T("Reads the document and drafts the reply.", "把这份文档看一遍，写好回复给你看。"),
+  do: () => T("Does what they ask in the messages; approving, merging and posting are asked first.", "照对方在消息里提的去做；批准、合并、对外发东西之前会先问你。"),
+  brief: () => T("Changes nothing: tells you where things stand and what it suggests.", "只看不动手，把情况和建议告诉你。") };
 const mxNewTitle = (c) => { const m = c.msgs.filter((x) => !x.me).pop(), about = mxAbout(c, null), who = c.name.split(" ")[0];
   return about === "newpr" ? `Review PR #${c.pr.n}` : about === "doc" ? `Review ${clipText((c.doc.title || T(`${who}'s document`, `${who} 的文档`)), 60)}`
     : `${who}${T(": ", "：")}${clipText(mxPlain(m ? m.text : ""), 40)}`; };
@@ -193,9 +221,26 @@ function mxWhy(c, t) {
   const was = isOpen(t) ? "" : T("; it is closed and will open again", "；它已经关闭，会重新打开");
   return (m.why === "last" ? T("you last dealt with them from this task", "你上次就是在这个任务里和对方来往的") : T(`${m.item || "this document"} is in its links`, `${m.item || "这份文档"} 在这个任务的链接里`)) + was;
 }
+// Which prompt a session is stopped on, and the way there.
+function mxStuckAt(s) {
+  const p = (ui.dots || {})[s.sessionId] || {}, what = p.promptAsk ? "" : p.approveText || s.waitingOn || "";
+  return `<div class="mx-stuck"><i></i><div>${p.promptAsk ? (p.askKind === "plan" ? T("Claude is stopped in its terminal: a plan waits for your approval", "Claude 停在终端，计划写好了等你批准") : T("Claude is stopped in its terminal: it asked you a question", "Claude 停在终端，有问题等你回答"))
+    : what ? `${T("Claude is stopped in its terminal, waiting for your OK:", "Claude 停在终端，等你批准：")}<code title="${esc(clipText(what, 600))}">${esc(clipText(what, 300))}</code>` : T("Claude is stopped in its terminal, waiting for you", "Claude 停在终端，等你处理")}</div>
+    <button class="btn small" data-action="jump" data-session="${esc(s.sessionId)}">↗ ${REMOTE ? T("See it", "去看看") : T("Go to the terminal", "去终端处理")}</button></div>`;
+}
+// One that waits for that prompt to be answered.
+function mxWaiting(c) {
+  const w = mxWaits(c), t = taskById(w.task), s = mxStuck(t), more = c.msgs.filter((m) => !m.me && m.id > w.seen).length, k = esc(c.key);
+  const pr = /([^/]+)\/pull\/(\d+)/.exec(w.url || ""), said = [w.do ? esc(mxAim(w.do, pr ? `${pr[1]}#${pr[2]}` : "")) : "", w.note ? esc(clipText(w.note, 200)) : ""].filter(Boolean).join(T("; ", "；"));
+  return `<div class="mx-stand"><i></i><span><b>${s ? T("Noted.", "已记下，") : T("About to go to Claude.", "马上交给 Claude。")}</b>${s ? T(` ${esc(w.task)} gets it by itself once its terminal is dealt with`, `终端那边处理完就自动交给 ${esc(w.task)}`) : T(" It waits while you type in a terminal", "你在终端里打字时会稍等一下")}
+      ${said ? `<small>${T("What you want: ", "你的要求：")}${said}</small>` : ""}${more ? `<small>${T(`${more} newer message${more > 1 ? "s are" : " is"} not part of it: take it back and hand it over again to include ${more > 1 ? "them" : "it"}`, `之后又来的 ${more} 条不会一起交；想带上就撤回再交`)}</small>` : ""}</span>
+    <button class="btn small ghost" data-action="mx-unhand" data-of="${esc(w.id || "")}" data-id="${k}" data-task="${esc(w.task)}">${T("Take back", "撤回")}</button></div>${s ? mxStuckAt(s) : ""}`;
+}
 // What to do with a conversation: which task (`inTask`: this one), what for, and the button. The button
 // carries what it was drawn for: a newer message, or another match, must not slip in under the click.
 function mxDo(c, inTask) {
+  if (mxWaits(c)) return mxWaiting(c);
+  const stuck = mxStuck(inTask || mxTaskFor(c));
   const t = inTask || mxTaskFor(c), k = esc(c.key), busy = mx.busy.get(c.key), chips = mxChips(c, t), about = mxAbout(c, t);
   const set = mxChipOf(c, t), on = chips.some(([v]) => v === set) ? set : "", picking = !inTask && mx.picking === c.key;
   const url = on === "doc" || (!on && about === "doc") ? c.doc && c.doc.url : about === "talk" ? "" : c.pr && c.pr.url;
@@ -204,12 +249,15 @@ function mxDo(c, inTask) {
   if (picking && t && !isOpen(t)) open.unshift(t);
   return `${inTask ? "" : `<div class="mx-to"><button data-action="mx-pick" data-id="${k}" aria-expanded="${picking}">${t ? `<b>${esc(t.id)}</b> ${esc(t.title)}` : `<b>${T("New task", "新任务")}</b> ${esc(mxNewTitle(c))}`} ▾</button><span>${esc(mxWhy(c, t))}</span></div>
     ${picking ? `<div class="mx-tasks">${open.map((x) => `<button data-action="mx-task" data-id="${k}" data-task="${esc(x.id)}"><b>${esc(x.id)}</b> ${esc(x.title)}</button>`).join("")}<button data-action="mx-task" data-id="${k}" data-task="">＋ ${T("New task: ", "新任务：")}${esc(mxNewTitle(c))}</button></div>` : ""}`}
+    <p class="mx-hint">${T("What Claude is to do (optional)", "想让 Claude 做什么（可以不选）")}</p>
     <div class="mx-chips">${chips.map(([v, l]) => `<button data-action="mx-chip" data-id="${k}" data-task="${esc(t ? t.id : "")}" data-said="${esc(mxSaid(c))}" data-v="${v}" aria-pressed="${on === v}">${l}</button>`).join("")}<span class="rest">
       <button data-action="${own ? "mx-show" : "mx-reply"}" data-id="${own ? esc(own.id) : k}">${own ? T("See the draft", "看草稿") : T("Only reply", "只回复")}</button>
       <button data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button>
       <button data-action="mx-done" data-id="${k}" title="${T("Folds it here; Zulip's unread marks stay as they are", "只在这里收起来，不改 Zulip 的已读状态")}">${T("Nothing to do", "不用处理")}</button></span></div>
+    <p class="mx-hint">${MX_HINT[on]()}</p>
+    ${c.wait && c.wait.off ? `<div class="mx-warn">${MX_OFF[c.wait.off] ? MX_OFF[c.wait.off]() : ""}</div>` : ""}${stuck ? mxStuckAt(stuck) : ""}
     <div class="mx-go"><textarea class="grow" rows="1" data-key="mxn:${k}" aria-label="${T("Add for Claude", "补充给 Claude 的话")}" placeholder="${T("Add a line for Claude (optional)", "补充一句给 Claude（可以不写）")}">${esc(draft(`mxn:${c.key}`))}</textarea>
-      <button class="btn small primary" data-action="mx-hand" data-id="${k}" data-task="${esc(t ? t.id : "")}" data-about="${about}" data-do="${on}" data-url="${esc(url || "")}" data-seen="${mxSeen(c)}" ${busy ? "disabled" : ""}>${busy ? T("Handing over…", "正在交给 Claude…") : t ? T("Claude, carry on", "让 Claude 继续") : T("New task, Claude starts", "建任务，让 Claude 开始")}</button></div>`;
+      <button class="btn small primary" data-action="mx-hand" data-id="${k}" data-task="${esc(t ? t.id : "")}" data-about="${about}" data-do="${on}" data-url="${esc(url || "")}" data-seen="${mxSeen(c)}" ${busy ? "disabled" : ""}>${busy ? T("Handing over…", "正在交给 Claude…") : stuck ? T("Hand over once it's free", "处理完就交给 Claude") : t ? T("Claude, carry on", "让 Claude 继续") : T("New task, Claude starts", "建任务，让 Claude 开始")}</button></div>`;
 }
 const mxSeen = (c) => Math.max(0, ...c.msgs.filter((m) => !m.me).map((m) => m.id));
 const mxUntold = (n) => T(`${n} other new message${n > 1 ? "s were" : " was"} not given to it`, `另有 ${n} 条新消息没带给它`);
@@ -254,6 +302,13 @@ async function mxHand(d) {
       clear(); mxForget(key);
       return toast(T(`${r.task}: a session started, with what they asked`, `新建了 ${r.task}，session 已经带着对方的请求开始了`) + (r.left ? T(". ", "。") + mxUntold(r.left) : ""));
     }
+    // Its session is stopped on a prompt: the pet hands it over once that is answered.
+    const stuck = d.task && mxStuck(taskById(d.task));
+    if (stuck) {
+      await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, task: d.task, wait: true, session: stuck.sessionId });
+      clear(); mxForget(key);
+      return toast(T(`Noted: ${d.task} gets it once its terminal is dealt with`, `已记下，终端那边处理完就交给 ${d.task}`));
+    }
     const r = await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, ...(d.task ? { task: d.task } : { title: mxNewTitle(c) }) });
     clear(); mxForget(key);
     await refresh();      // a task just made, or opened again
@@ -268,7 +323,7 @@ function mxConv(c) {
     ${old.length ? (mx.older.has(c.key) ? old.map(mxMsg).join("") : `<button class="btn small ghost mx-older" data-action="mx-older" data-id="${k}">${T(`${old.length} earlier`, `前面 ${old.length} 条`)}</button>`) : ""}${now.map(mxMsg).join("")}
     ${c.hand ? `<button class="mx-stat ${cls}" ${d ? `data-action="mx-show" data-id="${esc(d.id)}"` : `data-action="mx-open" data-task="${esc(c.hand.task)}"`}><i></i><span><b>${esc(c.hand.task)}</b> ${esc(words)}</span><span class="r">${T("Open →", "打开 →")}</span></button>
     <div class="mx-chips">${c.hand.left ? `<span class="mx-untold">${mxUntold(c.hand.left)}</span>` : ""}<span class="rest"><button data-action="mx-unhand" data-id="${k}" data-task="${esc(c.hand.task)}" title="${T("Back to waiting, to hand it over again or to another task", "放回「等你处理」，可以重新交，或者换个任务")}">${T("Hand over again", "重新交")}</button>
-      <button data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button><button data-action="mx-done" data-id="${k}" title="${T("Folds it here; the task goes on", "只在这里收起来，任务照常进行")}">${T("No reply needed", "不用回")}</button></span></div>` : mxDo(c)}</article>`;
+      <button data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button><button data-action="mx-done" data-id="${k}" title="${T("Folds it here; the task goes on", "只在这里收起来，任务照常进行")}">${T("No reply needed", "不用回")}</button></span></div>` : mxWaits(c) ? `<div class="mx-to"><button data-action="mx-open" data-task="${esc(c.wait.task)}"><b>${esc(c.wait.task)}</b> ${esc((taskById(c.wait.task) || {}).title || "")}</button></div>${mxDo(c)}` : mxDo(c)}</article>`;
 }
 // In a task's window, over the questions and drafts: what came in about it and nobody has taken up yet.
 // The first is open when nothing else waits there (`busy`), the others are a line each.
@@ -354,7 +409,7 @@ const mxCount = (n) => T(`${n} message${n === 1 ? "" : "s"} to send`, `${n} 条�
 function mxDock(t, busy) {
   const ds = mxOfTask(t);
   if (!ds.length) return "";
-  const fold = mx.folded.has(t.id), next = ds.find((d) => !mxGoing(d));
+  const fold = mx.folded.has(t.id), late = (cur) => ds.some((d) => d.late && !mxGoing(d) && (fold || d.id !== cur)), next = ds.find((d) => !mxGoing(d));
   let c = mx.cur.get(t.id);
   if (!c || !ds.some((d) => d.id === c.id)) {
     c = busy || fold || !next ? null : { id: next.id, hand: false };
@@ -362,11 +417,11 @@ function mxDock(t, busy) {
   }
   const cur = c && (c.hand || !busy) ? c.id : "";
   // One on its way out shows even when folded: it can still be taken back.
-  return `<div class="tw-out ${!fold && busy && cur ? "pick" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds.length)}</button></div>
+  return `<div class="tw-out ${!fold && busy && cur ? "pick" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds.length)}${late(cur) ? `<span class="late">${T("written before their newest messages: look at those first", "写在对方的新消息之前，先别急着发")}</span>` : ""}</button></div>
     ${ds.map((d) => (mxGoing(d) || (!fold && d.id === cur) ? mxDraft(d, true) : fold ? "" : mxLine(d, T("Edit and send", "改和发送")))).join("")}</div>`;
 }
 function mxOnCard(t) {
-  const n = mxOfTask(t).length, cs = mxFor(t), m = cs.length && cs[0].msgs.filter((x) => !x.me).pop();
+  const n = mxOfTask(t).length, cs = mxFor(t).filter((c) => !mxWaits(c)), m = cs.length && cs[0].msgs.filter((x) => !x.me).pop();
   return (m ? `<button class="mx-kc in" data-action="mx-open" data-task="${esc(t.id)}">Zulip · ${esc(cs[0].name.split(" ")[0])}${T(": ", "：")}${esc(clipText(mxPlain(m.text), 60))}${cs.length > 1 ? T(` (+${cs.length - 1})`, `（还有 ${cs.length - 1} 条）`) : ""}</button>` : "") + (n ? `<button class="mx-kc" data-action="mx-open" data-task="${esc(t.id)}">✉ ${mxCount(n)}</button>` : "");
 }
 // A draft as one line; a click opens it where it is edited.
@@ -480,7 +535,7 @@ function renderMessages(shown) {
   const sec = (h, cs) => (cs.length ? `<h2 class="mx-h">${h} <span>${cs.length}</span></h2>${cs.map((c) => mxConv(c) + under(c).map((d) => mxDraft(d)).join("")).join("")}` : "");
   const page = `<div class="vhead"><h1>${T("Messages", "消息")}</h1>${mxFetched()}<button class="btn small ghost" data-action="mx-fetch" ${mx.busy.has("fetch") ? "disabled" : ""}>${mx.busy.has("fetch") ? T("Fetching…", "正在收…") : T("Fetch now", "现在收")}</button></div>
     <div class="mx-page">
-      ${sec(T("For you to deal with", "等你处理"), convs.filter((c) => !c.hand))}${sec(T("Under way in tasks", "在任务里进行"), convs.filter((c) => c.hand))}
+      ${sec(T("For you to deal with", "等你处理"), convs.filter((c) => !c.hand && !mxWaits(c)))}${sec(T("Under way in tasks", "在任务里进行"), convs.filter((c) => c.hand || mxWaits(c)))}
       ${convs.length ? "" : `<div class="mx-empty">${f ? T("Nothing matches the filter.", "没有匹配的对话。") : T("All dealt with. New direct messages show up here.", "都处理完了。有新私聊会出现在这里。")}</div>`}
       ${rest.length ? `<h2 class="mx-h">${T("To send", "待发")} <span>${rest.length}</span></h2>${ofTasks.map((d) => mxLine(d, `${esc(d.task)} →`)).join("")}${own.map((d) => mxDraft(d)).join("")}` : ""}
       ${sent.length ? fold("sentOpen", mx.sentOpen, T(`Sent today ${sent.length}`, `今天发出的 ${sent.length}`)) + (mx.sentOpen ? sent.map((d) => `<div class="mx-sent"><span>${d.ch === "email" ? `Email · ${esc(d.name)}` : d.ch ? `${MX_CH[d.ch]} · <a href="${webHref(d.link || d.to.url)}" data-action="link" data-url="${esc(d.link || d.to.url)}">${esc(d.name)}</a>` : esc(d.name)}</span><span>${esc(d.subject || d.body)}</span></div>`).join("") : "") : ""}
@@ -616,8 +671,14 @@ async function messagesAction(d, el) {
     case "mx-infold": mx.inOpen.set(id, !d.open); return render();
     case "mx-hand": return mxHand({ ...d });
     case "mx-unhand": {
-      const ok = await mxDone("unhand", { id, task: d.task }), c = mxConvOf(id);      // as it is now: what it names is known again
-      if (ok && c) { mxForget(id); mx.pick.set(id, { task: d.task, said: mxSaid(c) }); render(); }
+      const w = d.of ? mxWaits(mxConvOf(id) || {}) : null;
+      let r = {}, ok = true;
+      try { r = await mxAct("unhand", { id, task: d.task, of: d.of }) || {}; } catch (e) { ok = false; toast(String(e.message || e), true); }
+      if (r.late) toast(T(`Too late to take back: ${d.task} has it already. To stop it, tell Claude there.`, `来不及撤回，已经交给 ${d.task} 了。要停下来，去那里告诉 Claude`), true);
+      await refresh();
+      if (r.late || r.gone) return;     // gone: taken back or answered elsewhere, as the page shows now
+      const c = mxConvOf(id);      // as it is now: what it names is known again
+      if (ok && c) { mxForget(id); mx.pick.set(id, { task: d.task, said: mxSaid(c) }); if (w) mxPutBack(c, w); render(); }
       return;
     }
     case "mx-fold": mx[d.m] = !mx[d.m]; return render();

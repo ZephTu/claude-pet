@@ -79,6 +79,9 @@ def main():
     p.add_argument("--note", default="", help="hand, review: the user's own words to the session")
     p.add_argument("--trust", default="", metavar="FOLDER", help="review: the user trusts this folder, the one it said is untrusted")
     p.add_argument("--seen", type=int, help="hand: the last message's id the user saw"); p.add_argument("--auto", action="store_true", help="hand: by itself")
+    p.add_argument("--wait", action="store_true", help="hand: once the task's session, stopped on a prompt in its terminal, goes on"); p.add_argument("--session", help="hand --wait: that session")
+    p.add_argument("--waited", action="store_true", help="hand: what --wait left, now"); p.add_argument("--off", default="", choices=["", "ended", "failed", "closed"], help="unhand: what waited is the user's again, and why")
+    p.add_argument("--of", default="", help="unhand, hand --waited: that wait only (its id)")
     p.add_argument("--claude", help="the claude CLI to use (default: found on PATH)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="messages.cmd_messages")
     p = sub.add_parser("intake", help="work that comes in by itself (a duty's Auto intake): hq intake [scan] "

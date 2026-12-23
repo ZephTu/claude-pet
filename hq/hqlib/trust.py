@@ -163,7 +163,7 @@ def accept(path, shown=None):
         now = look(path, config)
         if now["trusted"]:
             return now
-        if shown and shown != now["folder"]:
+        if shown and os.path.normpath(shown) != now["folder"]:      # C:/x is C:\x
             die(f"that would trust {now['folder']} now, not {shown} — try again")
         projects = config.setdefault("projects", {}) if isinstance(config, dict) else None
         entry = projects.setdefault(_key(now["folder"]), {}) if isinstance(projects, dict) else None

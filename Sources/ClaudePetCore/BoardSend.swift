@@ -112,6 +112,12 @@ public enum BoardSend {
         state == .waiting
     }
 
+    /// Would a message to this session be tried now? `typable`: it is in a terminal the pet types into;
+    /// any other takes one only between turns. `typing`: the user is typing in a terminal.
+    public static func takesText(state: SessionActivity?, typable: Bool, typing: Bool) -> Bool {
+        !refuses(state: state) && !(typable ? typing : state == .busy)
+    }
+
     /// May the board press Esc in this session's terminal? Only mid-turn: there Esc interrupts
     /// the turn (on a prompt it declines it, as in the terminal). Between turns it would do
     /// nothing useful, and a second one opens Claude Code's rewind menu, out of the board's sight.
