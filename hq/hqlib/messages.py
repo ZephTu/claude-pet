@@ -202,6 +202,14 @@ def msg_hand_now(c):
     return max(now, key=lambda h: ts_seconds(h["at"]) or 0, default=None)
 
 
+def msg_wait(c):
+    """What the user handed over while the task's session was stopped on a prompt in its terminal, still to
+    be told: {task, session, seen, do, note, url, lang, at}. `off`: there was no session to take it, it is
+    the user's again. None when they have dealt with those messages since."""
+    w = c.get("wait")
+    return w if w and msg_new(c, w["seen"]) and not any(h["seen"] >= w["seen"] for h in (c.get("hands") or {}).values()) else None
+
+
 def msg_last_task(st, c):
     """The task the user last dealt with this conversation from: a message sent, or one handed over."""
     was = [(ts_seconds(h["at"]) or 0, t) for t, h in (c.get("hands") or {}).items()]
@@ -254,6 +262,9 @@ def msg_view(st):
         else:
             rows = task_rows() if rows is None else rows
             head.update(msg_about(st, c, rows))
+            wait = msg_wait(c)
+            if wait:
+                head["wait"] = {k: wait[k] for k in ("task", "session", "seen", "do", "note", "at", "off") if wait.get(k)}
         convs.append(dict(head, cut=cut, new=sum(1 for m in c["msgs"] if not m.get("me") and m["id"] > seen),
                           msgs=[msg_shown(m) for i, m in enumerate(c["msgs"], MSG_SHOW_MSGS - len(c["msgs"])) if i >= 0 or m["id"] > cut], prs=msg_prs(c)))
     drafts, sent, dropped = [], [], []
@@ -1011,13 +1022,16 @@ def msg_review(key, url, claude=None, lang="en", note=""):
         die(str(e))
 
 
-def msg_give(c, tid, seen, cut, at, auto=False, left=0):
+def msg_give(c, tid, seen, cut, at, auto=False, left=0, waited=None):
+    c.pop("wait", None)
     was = c.setdefault("hands", {}).pop(tid, None)
     h = c["hands"][tid] = {"seen": seen, "cut": cut, "at": at}
     if auto:
         h["auto"] = True
     if left:
         h["left"] = left
+    if waited:
+        h["wait"] = waited      # to go back to, when the session can't be told after all
     if was:
         h["was"] = {k: was[k] for k in ("seen", "cut", "at") if k in was}       # msg_unhand
 
@@ -1050,7 +1064,16 @@ def msg_hand(*args, **kw):
         return _msg_hand(*args, **kw)
 
 
-def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lang="en", auto=False):
+def msg_hand_waited(key):
+    """Hands over what waited for the session, as the user clicked it then."""
+    with hand_lock():
+        w = msg_wait(msg_conv(msg_state(), key))
+        if not w or w.get("off"):
+            die("nothing waits for a session here")
+        return _msg_hand(key, w["task"], None, w["do"], w["note"], w["url"], w["seen"], w["lang"], waited=w)
+
+
+def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lang="en", auto=False, wait=False, session=None, waited=None):
     """Gives a conversation to a task, or to a new one made for it, and returns {task, title, text, prompt,
     reopened?, made?}: the board (or the pet) delivers it, `text` to a live session, `prompt` to a new
     one. `seen`: the last message the user saw; what came in after it is left for them."""
@@ -1072,6 +1095,15 @@ def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lan
         die(f"--do {do}: --url is a GitHub PR's link")
     if auto and task not in st["auto"]:
         die(f"hand --auto: not on for {task}")
+    if wait:
+        if not task:
+            die("hand --wait: for which task? (--task)")
+        w = {"task": parse_card(find_card(task))["id"], "session": session or None, "seen": seen, "do": do or "", "note": note or "", "url": url or "",
+             "lang": lang, "at": now_iso()}
+        with msg_edit() as st:
+            x = msg_conv(st, key)
+            x.update(wait=w, read=max(x.get("read") or 0, seen))
+        return {"key": key, "task": w["task"], "wait": True}
     out = {}
     if task:
         card = find_card(task)
@@ -1100,16 +1132,25 @@ def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lan
         x = msg_conv(st, key)
         if not auto:            # by itself: the user has not seen it
             x["read"] = max(x.get("read") or 0, seen)
-        msg_give(x, task, seen, msg_cut(c), now_iso(), auto)
+        msg_give(x, task, seen, msg_cut(c), now_iso(), auto, waited=waited)
     return dict(out, key=key, task=task, title=str(parse_card(card).get("title") or ""), text=text, prompt=prompt)
 
 
-def msg_unhand(key, task, auto=False):
+def msg_unhand(key, task, auto=False, ended=False):
     """It didn't get there, or the user wants to hand it over again: back to as it was before. `auto`: the
-    pet couldn't tell the session now, and may try again."""
+    pet couldn't tell the session now, and may try again. `ended`: nor later, what waited is the user's."""
     with msg_edit() as st:
         c = msg_conv(st, key)
-        h = (c.get("hands") or {}).pop(task, None)
+        h, w = None, msg_wait(c)
+        if not w:                       # a wait is all there is to undo: what was handed over before it stays
+            h = (c.get("hands") or {}).get(task)
+            w = (h or {}).get("wait")
+            if ended and not w:
+                return {"key": key, "task": task}       # dealt with otherwise meanwhile
+            (c.get("hands") or {}).pop(task, None)
+        c.pop("wait", None)
+        if w and (auto or ended):
+            c["wait"] = dict(w, off="ended") if ended else w
         if not auto:
             c["held"] = last_in(c)          # not by itself again: msg_pending
         if h and h.get("was") and h["was"]["seen"] < last_in(c):
@@ -1130,12 +1171,15 @@ def msg_auto(task, on):
 def msg_pending(lang="en"):
     """What is to go to sessions by itself: {"tell": [{key, task, session, seen, text}]}. Only to a live
     session of an open task the user turned this on for. The pet records each with `hand --auto` before it
-    tells the session, so that a click meanwhile can't hand it over twice."""
+    tells the session, so that a click meanwhile can't hand it over twice. And {"waits": [{key, task,
+    session}]}: what the user handed over while the session was stopped (`hand --wait`), and who can take
+    it: its session, else another live one of the task, else none."""
+    from .sessions import session_alive
     from .watch import task_session
-    st, out, rows, state = msg_state(), [], task_rows(), None
+    st, out, rows = msg_state(), [], task_rows()
     on = {r["id"] for r in rows if r["open"]} & set(st["auto"])
     for c in st["convs"].values() if st.get("on") and on else []:
-        if msg_handled(c) or msg_hand_now(c) or any(d.get("key") == c["key"] and d.get("by") == "me" and draft_open(d) for d in st["drafts"]):
+        if msg_handled(c) or msg_hand_now(c) or msg_wait(c) or any(d.get("key") == c["key"] and d.get("by") == "me" and draft_open(d) for d in st["drafts"]):
             continue            # being answered by the user themselves
         tid = (msg_about(st, c, rows).get("match") or {}).get("task")
         if tid not in on or msg_new(c)[-1]["ts"] < st["auto"][tid] or (c.get("held") or 0) >= last_in(c):
@@ -1144,7 +1188,13 @@ def msg_pending(lang="en"):
         if live:
             seen = last_in(c)
             out.append({"key": c["key"], "task": tid, "session": sid, "seen": seen, "text": msg_tell(st, c, tid, seen, lang)[0]})
-    return {"tell": out}
+    waits = []
+    for c in st["convs"].values() if st.get("on") else []:
+        w = msg_wait(c)
+        if w and not w.get("off"):
+            sid, live = (w["session"], True) if session_alive(w["session"]) else task_session(w["task"])
+            waits.append({"key": c["key"], "task": w["task"], "session": sid if live else None})
+    return {"tell": out, "waits": waits}
 
 
 # ---- hq messages
@@ -1161,6 +1211,7 @@ def msg_mark(key, action):
         top = last_in(c)
         if action == "done":
             c.update(was=c.get("done") or 0, done=top, read=top)
+            c.pop("wait", None)
         elif action == "back":
             was = c.get("was") or 0
             c["done"] = was if was < top else 0
@@ -1222,9 +1273,10 @@ def cmd_messages(args):
     elif a == "reply":
         out = msg_reply(what)
     elif a == "hand":
-        out = msg_hand(what, args.task, args.title, args.do, args.note, args.url, args.seen, args.lang, args.auto)
+        out = msg_hand_waited(what) if args.waited else msg_hand(
+            what, args.task, args.title, args.do, args.note, args.url, args.seen, args.lang, args.auto, args.wait, args.session)
     elif a == "unhand":
-        out = msg_unhand(what, args.task, args.auto)
+        out = msg_unhand(what, args.task, args.auto, args.ended)
     elif a in ("auto", "manual"):
         out = msg_auto(what, a == "auto")
     elif a == "pending":
@@ -1254,6 +1306,8 @@ def cmd_messages(args):
 def msg_where(c):
     if c.get("hand"):
         return f"  [with {c['hand']['task']}]"
+    if c.get("wait") and not c["wait"].get("off"):
+        return f"  [for {c['wait']['task']}, once its session goes on]"
     return f"  [{c['match']['task']}?]" if c.get("match") else ""
 
 

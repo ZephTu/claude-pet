@@ -3540,6 +3540,28 @@ AU live "[]" && msg auto "$NT" --json | mj 'assert v["auto"], v' && msg --json |
 msg hand dm:13 --task "$NT" --seen 5014 --auto >/dev/null; mc 'assert c["hand"]["auto"], c' && AU live "[]" && msg unhand dm:13 --task "$NT" --auto >/dev/null && mc 'assert c["new"]>=1, c' && AU live "[('dm:13', '$NT', 's-$NT', 5014, True)]" && msg hand dm:13 --task "$NT" --auto >/dev/null && msg unhand dm:13 --task "$NT" >/dev/null && AU live "[]" && ok "messages auto: told once; again when it could not be told, but not after the user took it back" || fail "messages auto once"
 dropd() { msg drop "$(msg reply dm:13 --json | mj 'print(v["id"])')" >/dev/null; }   # the one open there, whoever wrote it
 dropd; dana 5015 "#61 again"; msg fetch >/dev/null; zts 60; AU live "[('dm:13', '$NT', 's-$NT', 5015, True)]" && msg reply dm:13 >/dev/null && AU live "[]" && dropd && msg manual "$NT" >/dev/null && AU live "[]" && ok "messages auto: not while the user writes the answer, nor once turned off" || fail "messages auto off"
+# The task's session is stopped on a prompt: what the user wants is noted, and handed over once it goes on.
+WA() { HQ_ROOT="$T/root" python3 - "$SRC" "$1" "$2" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import messages as M, sessions, watch
+sessions.session_alive = lambda s: sys.argv[2] == "live" and s == "s-1"
+watch.task_session = lambda t: ("s-2", sys.argv[2] == "other")
+got = [(x["key"], x["task"], x["session"]) for x in M.msg_pending()["waits"]]
+assert repr(got) == sys.argv[3], got
+PY
+}
+U61=https://github.com/acme/web/pull/61; WH() { msg hand dm:13 --task "$NT" --do merge --url $U61 --note "be quick" --seen 5015 --wait --session s-1 "$@"; }
+CARD0="$(cat "$T"/root/tasks/$NT-*/TASK.md)"; WH --json | mj 'assert v["wait"] and "text" not in v, v' && [ "$CARD0" = "$(cat "$T"/root/tasks/$NT-*/TASK.md)" ] \
+  && mc 'w=c["wait"]; assert "hand" not in c and (w["task"],w["session"],w["seen"],w["do"],w["note"])==("'"$NT"'","s-1",5015,"merge","be quick") and "off" not in w, c' \
+  && WA live "[('dm:13', '$NT', 's-1')]" && WA other "[('dm:13', '$NT', 's-2')]" && WA none "[('dm:13', '$NT', None)]" && ok "messages hand --wait: noted for the stopped session, nothing told yet" || fail "messages hand --wait"
+dana 5016 "also merge #62"; msg fetch >/dev/null; msg hand dm:13 --waited --json | mj 'assert "#61 again" in v["text"] and "#62" not in v["text"] and "be quick" in v["text"] and "'$U61'" in v["text"], v' \
+  && mc 'assert "wait" not in c and "hand" not in c and c["new"]==1, c' && WA live "[]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "nothing waits" && ok "messages hand --waited: once, as clicked, without what came in after" || fail "messages hand --waited"
+msg unhand dm:13 --task "$NT" --auto >/dev/null; mc 'assert c["wait"]["seen"]==5015 and "off" not in c["wait"], c' && WA live "[('dm:13', '$NT', 's-1')]" && msg unhand dm:13 --task "$NT" --ended >/dev/null \
+  && mc 'assert c["wait"]["off"] and c["wait"]["note"]=="be quick" and "hand" not in c, c' && WA live "[]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "nothing waits" && ok "messages unhand: --auto waits on, --ended gives it back to the user" || fail "messages unhand waited"
+WH >/dev/null; msg unhand dm:13 --task "$NT" >/dev/null; mc 'assert "wait" not in c, c' && WH >/dev/null && msg hand dm:13 --task "$NT" --do check --url $U61 >/dev/null && msg unhand dm:13 --task "$NT" --ended >/dev/null \
+  && mc 'assert "wait" not in c and c["hand"]["task"]=="'"$NT"'", c' && ok "messages hand: taking it back, or handing it over now, ends the wait" || fail "messages wait ends"
+msg unhand dm:13 --task "$NT" >/dev/null; WH >/dev/null; msg done dm:13 >/dev/null; WA live "[]" && msg back dm:13 >/dev/null && WA live "[]" && ok "messages done: nothing waits any more" || fail "messages wait done"
 msg done dm:13 >/dev/null
 # Comments on Jira issues and Confluence pages: a session's drafts, looked up, then posted by the same click.
 AT="$T/atlassian"; mkdir -p "$AT"

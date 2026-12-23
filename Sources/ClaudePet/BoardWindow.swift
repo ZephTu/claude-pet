@@ -1709,6 +1709,18 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         return r.1 == nil
     }
 
+    /// The session's process has ended (its id may be another program's by now).
+    static func hasEnded(_ session: String) -> Bool {
+        recordedPid(session).map { !ProcessProbe.isClaude(pid: $0) } ?? false
+    }
+
+    /// Whether `tell` would try now: no prompt is up in the session and nobody is typing in a terminal. A
+    /// session that is gone counts too: there is nothing left to wait for.
+    static func takesText(_ session: String) -> Bool {
+        if hasEnded(session) { return true }
+        return !BoardSend.refuses(state: currentState(session)) && !typingInTerminal()
+    }
+
     /// A terminal is in front and a key went down in the last half minute.
     private static func typingInTerminal() -> Bool {
         let terminals = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", orcaBundleID]

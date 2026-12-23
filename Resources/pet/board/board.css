@@ -2351,6 +2351,15 @@ button.df-st:hover { text-decoration: underline; }
 .mx-chips button { border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; background: none; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
 .mx-chips button:hover { color: var(--text); }
 .mx-chips button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); }
+.mx-hint { margin: 10px 0 0; color: var(--dim); font-size: 12.5px; } .mx-chips + .mx-hint { margin-top: 6px; } .mx-hint + .mx-chips { margin-top: 5px; }
+.mx-stuck { display: flex; align-items: center; gap: 10px; margin-top: 9px; padding: 7px 12px; border-radius: 8px; background: var(--wash-amber); font-size: 13px; }
+.mx-stuck > div { flex: 1; min-width: 0; } .mx-stuck .btn { flex: none; }
+.mx-stuck code { display: block; margin-top: 2px; overflow: hidden; color: var(--dim); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.mx-stuck > i, .mx-stand > i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--amber); }
+.mx-stand { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; } .mx-stand > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mx-stand small { display: block; margin-top: 2px; color: var(--dim); font-size: 12.5px; } .mx-stand .btn { flex: none; }
+.mx > .mx-hint, .mx > .mx-stuck, .mx > .mx-stand { margin-left: 32px; }
+.tw-out .tw-fold .late { margin-left: 8px; color: var(--amber); font: 400 12.5px var(--sans, inherit); }
 .mx-untold { color: var(--dim); font-size: 12.5px; }
 .mx-chips .rest { display: flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
 .mx-chips .rest button { border: 0; border-radius: 6px; padding: 3px 8px; }
@@ -2412,6 +2421,7 @@ button.mx-st:hover { text-decoration: underline; }
 .mx-sent span:nth-child(2) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 @media (max-width: 760px) {
   #msgs { padding: 14px 12px 40px; }
-  .mx > .mx-to, .mx > .mx-tasks, .mx > .mx-chips, .mx > .mx-go, .mx > .mx-stat { margin-left: 0; }
+  .mx > .mx-to, .mx > .mx-tasks, .mx > .mx-chips, .mx > .mx-go, .mx > .mx-stat, .mx > .mx-hint, .mx > .mx-stuck, .mx > .mx-stand { margin-left: 0; }
+  #tw-foot:has(.mx-stuck) { max-height: 86%; }       /* the button below it stays in sight */
   .mx-chips .rest { margin-left: 0; }
 }
