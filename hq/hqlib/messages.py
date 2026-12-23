@@ -65,7 +65,8 @@ MSG_DRAFT_KEYS = {"to": "to", "收件人": "to", "发给": "to", "via": "via", "
                   "subject": "subject", "主题": "subject", "标题": "subject", "cc": "cc", "抄送": "cc", "bcc": "bcc", "密送": "bcc"}   # board.js, DRAFT_KEYS
 MSG_VIA = {"zulip": None, "email": "email", "e-mail": "email", "mail": "email", "gmail": "email", "邮件": "email",
            **{ch: ch for ch in COMMENT_NAMES}}      # a draft's "ch"
-MSG_SAME_BREATH = 5 * 60      # s between two messages that belong together
+MSG_SAME_BREATH = 5 * 60      # s before a request: said together with it
+MSG_ASK_MSGS = 20
 MSG_REVIEW_EXTRA = {
     "zh": """
 
@@ -249,7 +250,7 @@ def msg_view(st):
         seen = max(c.get("read") or 0, cut)
         hand = msg_hand_now(c)
         if hand:
-            head["hand"] = {k: hand[k] for k in ("task", "at", "auto") if hand.get(k)}
+            head["hand"] = {k: hand[k] for k in ("task", "at", "auto", "left") if hand.get(k)}
         else:
             rows = task_rows() if rows is None else rows
             head.update(msg_about(st, c, rows))
@@ -898,15 +899,26 @@ def zulip_post(conf, to, body):
 
 # ---- on to a task: what came in is work for its session
 def msg_asking(c, pr_key, seen):
-    """The messages that ask for this review: of those not dealt with, from the first that names the PR on,
-    and what was said just before it ("Hi", then the link). The rest is about something else."""
-    new = msg_new(c, seen) or [m for m in c["msgs"] if not m.get("me")][-1:]
-    n = int(pr_key.rsplit("#", 1)[1])
-    at = next((i for i, m in enumerate(new) for it in named(m["text"]) if it["kind"] == "pr"
-               and (it["key"].lower() == pr_key.lower() if it.get("key") else it["n"] == n)), 0)
-    while at and new[at]["ts"] - new[at - 1]["ts"] <= MSG_SAME_BREATH:
-        at -= 1
-    return new[at:]
+    """The messages that ask for this review: of the new ones, from the first that names the PR on, and what
+    was said just before it ("Hi", then the link). The rest is about something else. When no new one names
+    it, from the last that did; when none ever did, all the new ones."""
+    them = [m for m in c["msgs"] if not m.get("me") and m["id"] <= seen]
+    first, n = len(them) - len(msg_new(c, seen)), int(pr_key.rsplit("#", 1)[1])
+
+    def links(m):
+        return any((it.get("key") or "").lower() == pr_key.lower() for it in named(m["text"]))
+
+    def number(m):          # "#78", but not as the words of a link to something else
+        return any(it["kind"] == "pr" and not it.get("key") and it["n"] == n for it in named(m["text"])) \
+            and not re.search(rf"\[[^\]]*#{n}\b[^\]]*\]\(", m["text"])
+    at = next((i for part in (range(first, len(them)), reversed(range(first))) for says in (links, number)
+               for i in list(part) if says(them[i])), None)
+    if at is None:
+        return (them[first:] or them[-1:])[-MSG_ASK_MSGS:]
+    start = at
+    while start > (first if at >= first else 0) and at - start < 5 and them[at]["ts"] - them[start - 1]["ts"] <= MSG_SAME_BREATH:
+        start -= 1
+    return them[start:at + 1] + them[at + 1:][-(MSG_ASK_MSGS - (at + 1 - start)):]
 
 
 def msg_talk(msgs, lang):
@@ -914,7 +926,7 @@ def msg_talk(msgs, lang):
     out, pics = [], []
     for m in msgs:
         when = dt.datetime.fromtimestamp(m["ts"]).strftime("%m-%d %H:%M")
-        out.append(f"[{when}] {'me' if m.get('me') else m['who']}: {clip(m['text'], 2000)}")
+        out.append(f"[{when}] {m['who']}: {clip(m['text'], 2000)}")
         for p in m.get("images") or []:
             pics.append(p)
             out.append(f"  (picture {len(pics)})")
@@ -940,7 +952,7 @@ def msg_review(key, url, claude=None, lang="en", note=""):
     """Makes a task for a PR linked in a conversation and starts a session reviewing it, told what was
     said and to draft the reply. The duty that watches this repository says how (PROJECT.md, Auto
     intake). An open task that has the PR is only named, for the board to hand the conversation to: {task,
-    existing}. Otherwise returns {task, error?}."""
+    existing}. Otherwise returns {task, error?, left?: new messages the session was not given}."""
     from .intake import gh_json, intake_duties, intake_lock, intake_make, intake_state, IntakeError, repo_matches, save_intake_state
     m = MSG_PR_RE.match(url or "")
     if not m:
@@ -950,6 +962,8 @@ def msg_review(key, url, claude=None, lang="en", note=""):
     c = msg_conv(msg_state(), key)
     seen, cut, began = last_in(c), msg_cut(c), now_iso()
     msg_free(c, seen)
+    ask = msg_asking(c, pr_key, seen)
+    left = len({m["id"] for m in msg_new(c, seen)} - {m["id"] for m in ask})        # the user is told
 
     def link(tid):
         with msg_edit() as st:
@@ -957,7 +971,7 @@ def msg_review(key, url, claude=None, lang="en", note=""):
             if x:
                 x["read"] = max(x.get("read") or 0, seen)
                 x.setdefault("reviews", {})[pr_key.lower()] = {"task": tid, "seen": seen, "cut": cut, "at": began}
-                msg_give(x, tid, seen, cut, began)
+                msg_give(x, tid, seen, cut, began, left=left)
 
     source = "github-review"
     try:
@@ -989,18 +1003,21 @@ def msg_review(key, url, claude=None, lang="en", note=""):
             with hand_lock():
                 msg_free(msg_conv(msg_state(), key), seen)      # handed over while GitHub was asked
             extra = (MSG_REVIEW_EXTRA.get(duty.get("lang")) or MSG_REVIEW_EXTRA["en"]).replace("{to}", c["name"])
-            return intake_make(source, duty, dict(cfg, run=True), item, claude=claude, record=record,
-                               extra=extra.replace("{talk}", msg_talk(msg_asking(c, pr_key, seen), duty.get("lang"))) + (
+            made = intake_make(source, duty, dict(cfg, run=True), item, claude=claude, record=record,
+                               extra=extra.replace("{talk}", msg_talk(ask, duty.get("lang"))) + (
                                    ("\n\n我补充：" if duty.get("lang") == "zh" else "\n\nI would add: ") + note.strip() if (note or "").strip() else ""))
+            return dict(made, left=left) if left else made
     except IntakeError as e:
         die(str(e))
 
 
-def msg_give(c, tid, seen, cut, at, auto=False):
+def msg_give(c, tid, seen, cut, at, auto=False, left=0):
     was = c.setdefault("hands", {}).pop(tid, None)
     h = c["hands"][tid] = {"seen": seen, "cut": cut, "at": at}
     if auto:
         h["auto"] = True
+    if left:
+        h["left"] = left
     if was:
         h["was"] = {k: was[k] for k in ("seen", "cut", "at") if k in was}       # msg_unhand
 

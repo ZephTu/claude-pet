@@ -212,6 +212,7 @@ function mxDo(c, inTask) {
       <button class="btn small primary" data-action="mx-hand" data-id="${k}" data-task="${esc(t ? t.id : "")}" data-about="${about}" data-do="${on}" data-url="${esc(url || "")}" data-seen="${mxSeen(c)}" ${busy ? "disabled" : ""}>${busy ? T("Handing over…", "正在交给 Claude…") : t ? T("Claude, carry on", "让 Claude 继续") : T("New task, Claude starts", "建任务，让 Claude 开始")}</button></div>`;
 }
 const mxSeen = (c) => Math.max(0, ...c.msgs.filter((m) => !m.me).map((m) => m.id));
+const mxUntold = (n) => T(`${n} other new message${n > 1 ? "s were" : " was"} not given to it`, `另有 ${n} 条新消息没带给它`);
 // Where one that was handed over stands, from its task: [class, words, the draft it wrote].
 function mxStands(c) {
   const h = c.hand, t = taskById(h.task), at = Date.parse(h.at), live = liveFor(h.task);
@@ -250,7 +251,7 @@ async function mxHand(d) {
         return toast(T(`${r.task} is made, but no session started: ${r.error}`, `${r.task} 建好了，但 session 没启动：${r.error}`), true);
       }
       clear(); mxForget(key);
-      return toast(T(`${r.task}: a session started, with what they asked`, `新建了 ${r.task}，session 已经带着对方的请求开始了`));
+      return toast(T(`${r.task}: a session started, with what they asked`, `新建了 ${r.task}，session 已经带着对方的请求开始了`) + (r.left ? T(". ", "。") + mxUntold(r.left) : ""));
     }
     const r = await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, ...(d.task ? { task: d.task } : { title: mxNewTitle(c) }) });
     clear(); mxForget(key);
@@ -265,7 +266,7 @@ function mxConv(c) {
   return `<article class="mx" id="mxc-${esc(hashText(c.key))}"><div class="mx-top">${c.new && !c.hand ? `<i class="mx-new" title="${T("New", "新消息")}"></i>` : ""}<span class="mx-av" aria-hidden="true">${esc(c.kind === "channel" ? "#" : [...c.name][0] || "?")}</span><b title="${esc(c.name)}">${esc(c.name)}</b><span class="t">${mxWhen(c.ts)}</span></div>
     ${old.length ? (mx.older.has(c.key) ? old.map(mxMsg).join("") : `<button class="btn small ghost mx-older" data-action="mx-older" data-id="${k}">${T(`${old.length} earlier`, `前面 ${old.length} 条`)}</button>`) : ""}${now.map(mxMsg).join("")}
     ${c.hand ? `<button class="mx-stat ${cls}" ${d ? `data-action="mx-show" data-id="${esc(d.id)}"` : `data-action="mx-open" data-task="${esc(c.hand.task)}"`}><i></i><span><b>${esc(c.hand.task)}</b> ${esc(words)}</span><span class="r">${T("Open →", "打开 →")}</span></button>
-    <div class="mx-chips"><span class="rest"><button data-action="mx-unhand" data-id="${k}" data-task="${esc(c.hand.task)}" title="${T("Back to waiting, to hand it over again or to another task", "放回「等你处理」，可以重新交，或者换个任务")}">${T("Hand over again", "重新交")}</button>
+    <div class="mx-chips">${c.hand.left ? `<span class="mx-untold">${mxUntold(c.hand.left)}</span>` : ""}<span class="rest"><button data-action="mx-unhand" data-id="${k}" data-task="${esc(c.hand.task)}" title="${T("Back to waiting, to hand it over again or to another task", "放回「等你处理」，可以重新交，或者换个任务")}">${T("Hand over again", "重新交")}</button>
       <button data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button><button data-action="mx-done" data-id="${k}" title="${T("Folds it here; the task goes on", "只在这里收起来，任务照常进行")}">${T("No reply needed", "不用回")}</button></span></div>` : mxDo(c)}</article>`;
 }
 // In a task's window, over the questions and drafts: what came in about it and nobody has taken up yet.
