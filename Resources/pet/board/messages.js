@@ -158,9 +158,15 @@ function mxMsg(m) {
 }
 // ---- handing a conversation to a task
 const mxConvOf = (key) => (mx.v.convs || []).find((c) => c.key === key);
+// A task picked, and a chip pressed, are for what the conversation said then: once it says more, or is
+// about another PR, "approve and merge" must be pressed again. A chip is for one task, too.
+const mxSaid = (c) => [mxSeen(c), c.pr ? c.pr.key : "", c.doc ? c.doc.url : ""].join(" ");
+const mxPicked = (c) => { const p = mx.pick.get(c.key); return p && p.said === mxSaid(c) ? p : null; };
+const mxChipOf = (c, t) => { const p = mx.chip.get(c.key); return p && p.said === mxSaid(c) && p.task === (t ? t.id : "") ? p.v : ""; };
+function mxForget(key) { mx.pick.delete(key); mx.chip.delete(key); mx.picking = ""; }
 // The task it would go to: the one picked, else the one hq matched. None: a new one.
 function mxTaskFor(c) {
-  const id = mx.pick.has(c.key) ? mx.pick.get(c.key) : c.match && c.match.task;
+  const p = mxPicked(c), id = p ? p.task : c.match && c.match.task;
   return (id && taskById(id)) || null;
 }
 // pr | newpr | doc | talk, for that task: the PR the message names is only looked at *again* in its own task.
@@ -170,8 +176,8 @@ function mxAbout(c, t) {
   return c.doc ? "doc" : "talk";
 }
 function mxChips(c, t) {
-  const about = mxAbout(c, t), n = c.pr && c.pr.n, last = t && c.match && c.match.task === t.id && c.match.why === "last";
-  return [...(about === "pr" ? [["check", T(`Check the changes in #${n}`, `复查 #${n} 的新改动`)], ["merge", T(`If #${n} is good, approve and merge`, `#${n} 没问题就批准并合并`)]]
+  const about = mxAbout(c, t), n = c.pr && c.pr.n, repo = c.pr && c.pr.key.split("/").pop().split("#")[0], last = t && c.match && c.match.task === t.id && c.match.why === "last";
+  return [...(about === "pr" ? [["check", T(`Check the changes in #${n}`, `复查 #${n} 的新改动`)], ["merge", T(`If ${repo}#${n} is good, approve and merge`, `${repo}#${n} 没问题就批准并合并`)]]
     : about === "newpr" ? [["review", T(`Review #${n}`, `review #${n}`)]] : about === "doc" ? [["doc", T("Review this document", "review 这份文档")]] : []),
   ...(about === "talk" || last ? [["do", T("Do what they ask", "按对方说的处理")]] : []), ["brief", T("Only tell me first", "先只告诉我情况")]];
 }
@@ -182,7 +188,7 @@ const mxNewTitle = (c) => { const m = c.msgs.filter((x) => !x.me).pop(), about =
 const mxPlain = (s) => String(s || "").replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/@_?\*\*([^*|\n]+)(?:\|\d+)?\*\*/g, "@$1").replace(/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)\S*/g, "$1#$2");
 function mxWhy(c, t) {
   const m = c.match;
-  if (mx.pick.has(c.key) && mx.pick.get(c.key) !== (m ? m.task : "")) return T("you picked it", "你选的");
+  if (mxPicked(c) && mxPicked(c).task !== (m ? m.task : "")) return T("you picked it", "你选的");
   if (!t) return c.about === "newpr" ? T("no task has this PR yet", "还没有任务在看这个 PR") : c.about === "doc" ? T("no task has this document yet", "还没有任务在看这份文档") : T("no task fits: pick one, or make a new one", "没有对得上的任务，可以自己选，也可以新建");
   const was = isOpen(t) ? "" : T("; it is closed and will open again", "；它已经关闭，会重新打开");
   return (m.why === "last" ? T("you last dealt with them from this task", "你上次就是在这个任务里和对方来往的") : T(`${m.item || "this document"} is in its links`, `${m.item || "这份文档"} 在这个任务的链接里`)) + was;
@@ -191,14 +197,14 @@ function mxWhy(c, t) {
 // carries what it was drawn for: a newer message, or another match, must not slip in under the click.
 function mxDo(c, inTask) {
   const t = inTask || mxTaskFor(c), k = esc(c.key), busy = mx.busy.get(c.key), chips = mxChips(c, t), about = mxAbout(c, t);
-  const on = chips.some(([v]) => v === mx.chip.get(c.key)) ? mx.chip.get(c.key) : "", picking = !inTask && mx.picking === c.key;
+  const set = mxChipOf(c, t), on = chips.some(([v]) => v === set) ? set : "", picking = !inTask && mx.picking === c.key;
   const url = on === "doc" || (!on && about === "doc") ? c.doc && c.doc.url : about === "talk" ? "" : c.pr && c.pr.url;
   const own = (mx.v.drafts || []).find((x) => x.key === c.key && !mxTaskOf(x));
   const open = picking ? tasks().filter((x) => isOpen(x) && x.id !== secId()).sort((a, b) => Number(focusIds().includes(b.id)) - Number(focusIds().includes(a.id))) : [];
   if (picking && t && !isOpen(t)) open.unshift(t);
   return `${inTask ? "" : `<div class="mx-to"><button data-action="mx-pick" data-id="${k}" aria-expanded="${picking}">${t ? `<b>${esc(t.id)}</b> ${esc(t.title)}` : `<b>${T("New task", "新任务")}</b> ${esc(mxNewTitle(c))}`} ▾</button><span>${esc(mxWhy(c, t))}</span></div>
     ${picking ? `<div class="mx-tasks">${open.map((x) => `<button data-action="mx-task" data-id="${k}" data-task="${esc(x.id)}"><b>${esc(x.id)}</b> ${esc(x.title)}</button>`).join("")}<button data-action="mx-task" data-id="${k}" data-task="">＋ ${T("New task: ", "新任务：")}${esc(mxNewTitle(c))}</button></div>` : ""}`}
-    <div class="mx-chips">${chips.map(([v, l]) => `<button data-action="mx-chip" data-id="${k}" data-v="${v}" aria-pressed="${on === v}">${l}</button>`).join("")}<span class="rest">
+    <div class="mx-chips">${chips.map(([v, l]) => `<button data-action="mx-chip" data-id="${k}" data-task="${esc(t ? t.id : "")}" data-said="${esc(mxSaid(c))}" data-v="${v}" aria-pressed="${on === v}">${l}</button>`).join("")}<span class="rest">
       <button data-action="${own ? "mx-show" : "mx-reply"}" data-id="${own ? esc(own.id) : k}">${own ? T("See the draft", "看草稿") : T("Only reply", "只回复")}</button>
       <button data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button>
       <button data-action="mx-done" data-id="${k}" title="${T("Folds it here; Zulip's unread marks stay as they are", "只在这里收起来，不改 Zulip 的已读状态")}">${T("Nothing to do", "不用处理")}</button></span></div>
@@ -219,33 +225,39 @@ function mxStands(c) {
   return ["idle", live.length ? T("Claude has answered: see what it says", "Claude 说完了，看看结果") : T("its session has ended: see what it says", "session 已结束，看看结果")];
 }
 async function mxHand(d) {
-  const key = d.id, c = mxConvOf(key), nk = `mxn:${key}`, note = draft(nk).trim(), chip = mx.chip.get(key);
+  const key = d.id, c = mxConvOf(key), nk = `mxn:${key}`, note = draft(nk).trim();
   if (!c || mx.busy.has(key)) return;
   return mxBusy(key, "hand", async () => {
-    let task = d.task, made = "";
-    const clear = () => { delete ui.drafts[nk]; saveDrafts(); mx.chip.delete(key); mx.pick.delete(key); mx.picking = ""; };
+    // What was typed since the click stays in the box.
+    const clear = () => { if (draft(nk).trim() === note) { delete ui.drafts[nk]; saveDrafts(); } };
+    // It got to nobody: waiting again as it was, for that task.
+    const back = async (task) => {
+      if (note && !draft(nk).trim()) { ui.drafts[nk] = note; saveDrafts(); }
+      mx.pick.set(key, { task, said: mxSaid(c) });
+      mx.chip.set(key, { v: d.do, task, said: mxSaid(c) });
+      await mxAct("unhand", { id: key, task });
+    };
     // A PR nobody looks at yet: a task by the rules of the duty that watches its repository, and a session of its own.
-    if (!task && d.about === "newpr") {
+    if (!d.task && d.about === "newpr") {
       const words = [d.do === "brief" ? T("Only tell me where things stand first; change nothing.", "先只告诉我情况，什么都不要改。") : "", note].filter(Boolean).join(" ");
       const r = await mxAct("review", { id: key, url: d.url, note: words });
-      if (!r.existing) {
-        clear();
-        if (r.error) toast(T(`${r.task} is made, but no session started: ${r.error}`, `${r.task} 建好了，但 session 没启动：${r.error}`), true);
-        else toast(T(`${r.task}: a session started, with this conversation`, `新建了 ${r.task}，session 已经带着这段对话开始了`));
-        return;
+      if (r.existing) {
+        mx.pick.set(key, { task: r.task, said: mxSaid(c) });
+        return toast(T(`${r.task} has this PR already. Click again to give it the message.`, `${r.task} 已经在看这个 PR 了，再点一次就交给它`));
       }
-      task = r.task;
+      if (r.error) {
+        await back(r.task);
+        return toast(T(`${r.task} is made, but no session started: ${r.error}`, `${r.task} 建好了，但 session 没启动：${r.error}`), true);
+      }
+      clear(); mxForget(key);
+      return toast(T(`${r.task}: a session started, with this conversation`, `新建了 ${r.task}，session 已经带着这段对话开始了`));
     }
-    const r = await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, ...(task ? { task } : { title: mxNewTitle(c) }) });
-    clear();
+    const r = await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, ...(d.task ? { task: d.task } : { title: mxNewTitle(c) }) });
+    clear(); mxForget(key);
     await refresh();      // a task just made, or opened again
     const got = await handOff(taskById(r.task), `mx:${key}`, r.text, r.prompt, (place) => T(`${r.task}: a session started with it (${place})`, `${r.task} 新开了一个 session（${place}）来处理`));
     if (got) { if (got.session && !got.started) openTaskAt(r.task, got.session); return; }
-    // It got to nobody: waiting again, as it was.
-    if (note) { ui.drafts[nk] = note; saveDrafts(); }
-    if (chip) mx.chip.set(key, chip);
-    mx.pick.set(key, r.task);
-    await mxAct("unhand", { id: key, task: r.task });
+    await back(r.task);
   });
 }
 function mxConv(c) {
@@ -595,11 +607,11 @@ async function messagesAction(d, el) {
   switch (d.action) {
     case "mx-on": return messagesSwitch(true);
     case "mx-pick": mx.picking = mx.picking === id ? "" : id; return render();
-    case "mx-task": mx.pick.set(id, d.task); mx.chip.delete(id); mx.picking = ""; return render();
-    case "mx-chip": mx.chip.get(id) === d.v ? mx.chip.delete(id) : mx.chip.set(id, d.v); return render();
+    case "mx-task": { const c = mxConvOf(id); mxForget(id); if (c) mx.pick.set(id, { task: d.task, said: mxSaid(c) }); return render(); }
+    case "mx-chip": el.getAttribute("aria-pressed") === "true" ? mx.chip.delete(id) : mx.chip.set(id, { v: d.v, task: d.task, said: d.said }); return render();
     case "mx-infold": mx.inOpen.set(id, !d.open); return render();
     case "mx-hand": return mxHand({ ...d });
-    case "mx-unhand": mx.pick.set(id, d.task); return mxDone("unhand", { id, task: d.task });
+    case "mx-unhand": { const c = mxConvOf(id); mxForget(id); if (c) mx.pick.set(id, { task: d.task, said: mxSaid(c) }); } return mxDone("unhand", { id, task: d.task });
     case "mx-fold": mx[d.m] = !mx[d.m]; return render();
     case "mx-older": mx.older.add(id); return render();
     case "mx-show": return mxFocus(id);
@@ -615,8 +627,10 @@ async function messagesAction(d, el) {
       return;
     }
     case "mx-done": {
+      const k = `mxn:${id}`, note = draft(k);
+      mxForget(id); delete ui.drafts[k]; saveDrafts();
       const c = (mx.v.convs || []).find((x) => x.key === id);
-      return mxDone("done", { id }, T(`${c ? c.name : id}: put away`, `${c ? c.name : id} 的对话收起来了`), () => mxDone("back", { id }));
+      return mxDone("done", { id }, T(`${c ? c.name : id}: put away`, `${c ? c.name : id} 的对话收起来了`), () => { if (note) { ui.drafts[k] = note; saveDrafts(); } return mxDone("back", { id }); });
     }
     case "mx-back": return mxDone("back", { id });
     case "mx-drop":

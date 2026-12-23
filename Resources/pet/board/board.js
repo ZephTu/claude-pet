@@ -1499,9 +1499,13 @@ async function handOff(t, key, message, prompt, started) {
     const s = doTarget(t);
     if (s) {
       const busy = s.state === "busy";
-      await api("send", { session: s.sessionId, text: message, queue: busy, ...sendExtra(s) });
+      // Typed in with no turn seen to start, or no answer from the Mac: it may well be there, so it
+      // counts as given. Sending it again could deliver it twice.
+      const r = await apiObj("send", { session: s.sessionId, text: message, queue: busy, outbox: true, ...sendExtra(s) })
+        .catch((e) => { if (e.lost) return { unsure: true, error: String(e.message || e) }; throw e; });
       got = { session: s.sessionId };
       ui.handed[key] = { to: s.title || s.project, at: Date.now() };
+      if (r.unsure) return toast(T(`May not have gone in: ${r.error || ""}`, `可能没提交：${r.error || ""}`), true), got;
       toast(T(`${busy ? "Queued for" : "Sent to"} ${s.title || s.project}`, `${busy ? "已排队发给" : "已发给"} ${s.title || s.project}`));
     } else if (doBlocked(t)) {
       throw new Error(`${doBlocked(t).title || doBlocked(t).project}: ${ON_PROMPT()}`);
@@ -1509,7 +1513,9 @@ async function handOff(t, key, message, prompt, started) {
       const dir = await ensureLaunchDir(t);
       if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
       const place = launchPlace();
-      const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() });
+      const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() })
+        .catch((e) => { if (e.lost) return { lost: String(e.message || e) }; throw e; });
+      if (r && r.lost) return toast(T(`A session may have started: ${r.lost}`, `session 可能已经开了：${r.lost}`), true), { started: true };
       got = { session: r && r.session, started: true };
       stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       ui.handed[key] = { to: T("a new session", "新 session"), at: Date.now() };
@@ -7874,7 +7880,7 @@ document.addEventListener("mousemove", (ev) => {
   if (ui.pointerDown && ev.buttons === 0) { ui.pointerDown = false; flushPending(); }
 }, true);
 document.addEventListener("mouseover", (ev) => {
-  const over = Boolean(ev.target.closest && ev.target.closest('.approve, [data-action="mx-send"]'));
+  const over = Boolean(ev.target.closest && ev.target.closest('.approve, [data-action="mx-send"], [data-action="mx-hand"]'));
   if (over === Boolean(ui.overApprove)) return;
   ui.overApprove = over;
   if (!over) flushPending();

@@ -14,8 +14,6 @@ final class MessagesController {
 
     private var timer: Timer?
     private var fetching = false
-    /// Told, by "conversation last-message": not told again, even when hq couldn't write that down.
-    private var told: Set<String> = []
     private let bridge = BoardBridge()
 
     func start() {
@@ -121,18 +119,19 @@ final class MessagesController {
     /// What came in about a task whose messages go to Claude by themselves: told to its running session,
     /// as the user typing it would. One that can't take it now (a question on its screen, the user typing
     /// in its terminal) is tried after the next fetch; until then it waits on the page like any other.
+    /// Written down first: hq refuses the second of two hand-overs, so a click meanwhile can't double it.
     private func handOver() async {
         guard let auto = Self.viewDoc()?["auto"] as? [String], !auto.isEmpty else { return }
         let r = await BoardBridge.hq(["messages", "--json", Self.lang, "--", "pending"], timeout: 30)
         for t in Self.object(r.0)?["tell"] as? [[String: Any]] ?? [] {
             guard let key = t["key"] as? String, let task = t["task"] as? String, let sid = t["session"] as? String,
-                  let text = t["text"] as? String, let seen = (t["seen"] as? NSNumber)?.intValue else { continue }
-            let mark = "\(key) \(seen)"
-            if !told.contains(mark) {
-                guard await bridge.tell(session: sid, text: text) == true else { continue }
-                told.insert(mark)
+                  let seen = (t["seen"] as? NSNumber)?.intValue else { continue }
+            let options = ["messages", "--json", Self.lang, "--auto", "--task=\(task)"]
+            let h = await BoardBridge.hq(options + ["--seen=\(seen)", "--", "hand", key], timeout: 30)
+            guard h.1 == nil, let text = Self.object(h.0)?["text"] as? String else { continue }
+            if await bridge.tell(session: sid, text: text) != true {
+                _ = await BoardBridge.hq(options + ["--", "unhand", key], timeout: 30)
             }
-            _ = await BoardBridge.hq(["messages", "--json", "--auto", "--task=\(task)", "--seen=\(seen)", "--", "hand", key], timeout: 30)
         }
     }
 
