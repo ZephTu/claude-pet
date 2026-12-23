@@ -129,7 +129,7 @@ ECHO_WORDS = {
            "not_end": "hq-update 块不在回复末尾，当成了示例", "lead": "HQ {id}："},
     "en": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} todo done",
            "drop": "{n} todo dropped", "change": "{n} todo reworded", "log": "+{n} log", "ref": "+{n} ref",
-           "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "workdir": "+{n} workdir", "project": "moved project", "draft": "{n} draft on the Messages page", "sep": ", ", "status": "status {a} → {b}",
+           "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "workdir": "+{n} workdir", "project": "moved project", "draft": "{n} draft to send", "sep": ", ", "status": "status {a} → {b}",
            "asked": "ask {ids}", "answered": "answer {ids} recorded", "touch": "nothing new on the card",
            "held": "{s} held: waiting on {n} question(s)", "refused": "hq-update NOT applied: {why}",
            "refused_lines": "{n} hq-update line(s) NOT applied: {why}",
@@ -513,7 +513,7 @@ def _hook_main():
         for c in resolved - {card}:
             settle_status(c, "session")
         if "```draft" in text:
-            # A message to a colleague on Zulip: it waits on the board's Messages page.
+            # A message to a colleague: it waits on the task's card on the board, for the user to send.
             try:
                 from .protocol import msg_on
                 if msg_on():

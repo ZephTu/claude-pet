@@ -17,7 +17,7 @@ def protocol(meta, card_shown=False):
         text += "\n" + INTAKE_MANUAL_DONE[(p or {}).get("lang") or "en"]
     if msg_on():
         text += ("\n5. A Zulip message for the user to send: write it as a ```draft block — `to: <name>` (or `#channel > "
-                 "topic`), `via: Zulip`, a blank line, the text; ````draft … ```` when the text has a code block of its own. HQ puts it on the board's Messages page, where they "
+                 "topic`), `via: Zulip`, a blank line, the text; ````draft … ```` when the text has a code block of its own. HQ puts it on the task's card on the board, where they "
                  "edit and send it, so it needs no @me todo. Never send it yourself.")
         from .feeds import site_setting
         if site_setting("jira"):

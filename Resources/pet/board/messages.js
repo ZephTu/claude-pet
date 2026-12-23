@@ -1,6 +1,8 @@
-// The board's Messages page: Zulip conversations waiting for a reply on the left, drafts to send on
-// the right (Zulip messages, comments on Jira issues and Confluence pages, emails: a draft's `ch`). Loaded after board.js and projects.js and uses their helpers (api, apiObj, esc, T,
-// toast, render, refresh, tasks, openDrawer…).
+// The board's messages: Zulip conversations waiting for a reply, and drafts to send (Zulip messages,
+// comments on Jira issues and Confluence pages, emails: a draft's `ch`). A draft a task's session wrote
+// is edited and sent in that task's window (mxDock), and is one line on the Messages page; any other is
+// edited on the page. A draft's boxes are in one of the two places, never both. Loaded after board.js and
+// projects.js and uses their helpers (api, apiObj, esc, T, toast, render, refresh, tasks, openDrawer…).
 //
 // What it shows is hq's (`hq messages`, read by the pet from a file: op "messages"); every button is
 // one op "message". Messages are what other people wrote: shown as text, with web links, and nothing
@@ -17,7 +19,8 @@
 // Buttons carry data-action="mx-…"; board.js's click handler hands them to messagesAction().
 
 const mx = { v: {}, side: "in", older: new Set(), doneOpen: false, sentOpen: false, busy: new Map(), pics: new Map(),
-  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), copied: new Map(), keep: "", skew: 0, looked: 0, wait: 0 };
+  save: {}, saving: {}, savedNo: {}, asked: new Set(), going: new Set(), copied: new Map(), keep: "", skew: 0, looked: 0, wait: 0,
+  cur: new Map(), folded: new Set() };      // in tasks' windows: task → the draft open there; tasks whose drafts are folded
 const mxAct = (what, args = {}) => apiObj("message", Object.assign({ do: what }, args));
 
 // ---- reading
@@ -156,9 +159,9 @@ function mxConv(c) {
     const t = p.task && taskById(p.task);
     if (busy === p.key) return `<span class="mx-st run">${T(`Starting the review of #${p.n}…`, `正在开始 review #${p.n}…`)}</span>`;
     if (t && isOpen(t)) {
-      const ready = (mx.v.drafts || []).some((x) => x.key === c.key && x.task === p.task);
-      return `<button class="mx-st ${ready ? "" : "run"}" data-action="goto" data-task="${esc(p.task)}" title="${T("Open the task", "打开这个任务")}">${ready
-        ? T(`${p.task} reviewed #${p.n}; its reply is under To send`, `${p.task} review 完了 #${p.n}，回复在待发里`) : T(`${p.task} is reviewing #${p.n}`, `${p.task} 在 review #${p.n}`)}</button>`;
+      const ready = (mx.v.drafts || []).find((x) => x.key === c.key && x.task === p.task);
+      return `<button class="mx-st ${ready ? "" : "run"}" ${ready ? `data-action="mx-show" data-id="${esc(ready.id)}"` : `data-action="goto" data-task="${esc(p.task)}"`} title="${T("Open the task", "打开这个任务")}">${ready
+        ? T(`${p.task} reviewed #${p.n}; see its reply`, `${p.task} review 完了 #${p.n}，看它写的回复`) : T(`${p.task} is reviewing #${p.n}`, `${p.task} 在 review #${p.n}`)}</button>`;
     }
     return `<button class="btn small primary" data-action="mx-review" data-id="${k}" data-url="${esc(p.url)}" data-pr="${esc(p.key)}" ${busy ? "disabled" : ""}
       title="${T("Makes a task and starts a session on it, with this conversation", "新建任务并开一个 session，带上这段对话")}">${T(`Review #${p.n}`, `开始 review #${p.n}`)}</button>`;
@@ -225,7 +228,64 @@ function mxErr(e, ch) {
         : e.kind === "network" ? T(`Not sent: can't reach ${on} (${t}). The text is still here.`, `没发出去：连不上 ${on}（${t}）。内容还在，可以再发一次。`)
           : T(`Not sent: ${on} refused it (${t}). The text is still here.`, `没发出去：${on} 拒绝了（${t}）。内容还在。`);
 }
-function mxDraft(d) {
+// ---- in a task's window: its drafts above the message box, one open at a time
+// The task whose window holds the draft: not the secretary's (a chat of its own), nor one the board lacks.
+function mxTaskOf(d) {
+  const t = d && d.task && d.task !== secId() ? taskById(d.task) : null;
+  return t || null;
+}
+const mxOfTask = (t) => (mx.v.on && t.id !== secId() ? (mx.v.drafts || []).filter((d) => d.task === t.id) : []);
+const mxGoing = (d) => d.state === "queued" || d.state === "sending";
+const mxText0 = (key) => ui.drafts[key] ?? ((mx.v.drafts || []).find((d) => `mx:${d.id}` === key) || {}).body ?? "";
+const mxCount = (n) => T(`${n} message${n === 1 ? "" : "s"} to send`, `${n} 条消息等你发出`);
+// `busy`: there are questions to answer under it, so none opens by itself.
+function mxDock(t, busy) {
+  const ds = mxOfTask(t);
+  if (!ds.length) return "";
+  const fold = mx.folded.has(t.id), picked = mx.cur.get(t.id);
+  const cur = ds.some((d) => d.id === picked) ? picked : busy ? "" : (ds.find((d) => !mxGoing(d)) || {}).id;
+  // One on its way out shows even when folded: it can still be taken back.
+  return `<div class="tw-out ${fold ? "fold" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds.length)}</button></div>
+    ${ds.map((d) => (mxGoing(d) || (!fold && d.id === cur) ? mxDraft(d, true) : fold ? "" : mxLine(d, T("Edit and send", "改和发送")))).join("")}</div>`;
+}
+function mxOnCard(t) {
+  const n = mxOfTask(t).length;
+  return n ? `<button class="mx-kc" data-action="mx-open" data-task="${esc(t.id)}">✉ ${mxCount(n)}</button>` : "";
+}
+// A draft as one line; a click opens it where it is edited.
+function mxLine(d, go) {
+  const text = ui.drafts[`mx:${d.id}`] ?? d.body;
+  return `<button class="mx-line" data-action="mx-show" data-id="${esc(d.id)}"><span class="mx-ch">${MX_CH[d.ch] || "Zulip"}</span><b>${esc(d.name)}</b>${d.err || d.late || d.fixed || d.gone
+    ? `<span class="warn" title="${esc(d.err ? mxErr(d.err, d.ch) : T("Something changed since it was written", "写完草稿后有变化"))}">!</span>` : ""}<span class="x">${esc(clipText(d.subject ? `${d.subject} · ${text}` : text, 200))}</span><span class="go"${mxGoing(d)
+    ? ` data-mxleft="${d.state === "queued" ? d.send_at : 0}">${mxLeft(d.state === "queued" ? d.send_at : 0)}` : `>${go}`}</span></button>`;
+}
+// The draft a ```draft block in a conversation became: found by where it goes and the words the session
+// wrote. None for a block of before the page was on, an older version, or one long gone.
+const MX_VIA = { zulip: "", jira: "jira", confluence: "confluence", email: "email", "e-mail": "email", mail: "email", gmail: "email", "邮件": "email" };      // messages.py, MSG_VIA
+function mxBlockDraft(via, to, body) {
+  const ch = MX_VIA[String(via || "").toLowerCase()], v = mx.v, flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  if (!v.on || ch === undefined || !to || !body.trim()) return null;
+  const fits = [...(v.drafts || []), ...(v.sent || []), ...(v.dropped || [])].filter((d) => d.by === "session" && (d.ch || "") === ch
+    && flat(d.asked ?? d.name).toLowerCase() === flat(to).toLowerCase() && mxSameText(body, flat(d.first ?? d.body)));
+  return fits.find((d) => d.task === ui.drawer) || fits[0] || null;
+}
+function mxBlockState(via, to, body) {
+  const d = mxBlockDraft(via, to, body);
+  if (!d) return "";
+  if (d.state === "dropped") return `<span class="df-st">${T("Discarded", "已丢掉")}</span>`;
+  if (d.state === "sent") return `<span class="df-st ok">✓ ${mxWhen(Date.parse(d.ended) / 1000)} ${d.changed ? T("sent (you edited it)", "已发出（你改过）") : T("sent", "已发出")}</span>`;
+  if (mxGoing(d)) return `<span class="df-st">${T("Sending…", "正在发出…")}</span>`;
+  return `<button class="df-st" data-action="mx-show" data-id="${esc(d.id)}">${d.task === ui.drawer && !ui.modal ? T("Not sent: edit and send below ↓", "待发，在下面改和发送 ↓") : T("Not sent: edit and send →", "待发，去改和发送 →")}</button>`;
+}
+// A conversation isn't drawn again when a draft in it goes out: what its blocks say changes in place.
+function mxPaintBlocks() {
+  for (const el of document.querySelectorAll(".draftv .df-slot")) {
+    const copy = el.parentElement.querySelector('[data-action="copy-draft"]'), html = mxBlockState(el.dataset.via, el.dataset.to, copy ? copy.dataset.text : "");
+    if (el.drawn !== html) { el.drawn = html; el.innerHTML = html; }
+  }
+}
+// `inTask`: in its task's window, where whose it is needs no saying.
+function mxDraft(d, inTask) {
   const id = esc(d.id), going = d.state === "queued" || d.state === "sending";
   const head = `<div class="mx-top"><span class="mx-ch">${MX_CH[d.ch] || "Zulip"}</span><b title="${esc(d.name)}">${esc(d.name)}</b>${going ? "" : `<button class="btn small ghost end" data-action="mx-drop" data-id="${id}">${T("Discard", "丢掉")}</button>`}</div>${d.to && d.to.url ? `<div class="mx-where">${T("Comment", "评论")} · <a href="${webHref(d.to.url)}" data-action="link" data-url="${esc(d.to.url)}">${esc(d.to.title)}</a></div>` : ""}`;
   if (going) {
@@ -234,7 +294,7 @@ function mxDraft(d) {
   }
   const key = `mx:${d.id}`, text = ui.drafts[key] ?? d.body, toKey = `mxto:${d.id}`, to = d.to ? d.name : ui.drafts[toKey] ?? d.name;
   const from = d.by === "me" ? T("written by you", "你写的") : d.by === "claude" ? T("drafted by Claude", "Claude 起草")
-    : `<button class="linkish" data-action="goto" data-task="${esc(d.task || "")}">${T(`from ${esc(d.task || "")}'s session`, `${esc(d.task || "")} 的 session`)}</button>`;
+    : inTask ? "" : `<button class="linkish" data-action="goto" data-task="${esc(d.task || "")}">${T(`from ${esc(d.task || "")}'s session`, `${esc(d.task || "")} 的 session`)}</button>`;
   if (d.ch === "email") return mxMail(d, head, from);
   return `<article class="mx" id="mxd-${id}">${head}
     ${d.late ? `<div class="mx-warn">${d.late.n > 1 ? T(`${d.late.n} more messages came in after this was written, the last: “${esc(d.late.text)}”`, `写完草稿后，对方又发了 ${d.late.n} 条，最后一条：“${esc(d.late.text)}”`)
@@ -275,6 +335,7 @@ setInterval(() => {
 
 function renderMessages(shown) {
   const box = $("#msgs");
+  mxPaintBlocks();
   if (!shown) { if (box.firstChild) box.innerHTML = ""; return; }
   const v = mx.v;
   if (!v.on) {
@@ -291,6 +352,7 @@ function renderMessages(shown) {
   const day = new Date().toDateString(), sent = v.sent.filter((d) => new Date(d.ended).toDateString() === day && hit(d.name, d.body, d.subject));
   const done = v.handled.filter((c) => hit(c.name, c.text));
   const fold = (what, open, label) => `<button class="btn small ghost mx-fold" data-action="mx-fold" data-m="${what}" aria-expanded="${open}">${open ? "▾" : "▸"} ${label}</button>`;
+  const [ofTasks, own] = [drafts.filter(mxTaskOf), drafts.filter((d) => !mxTaskOf(d))];
   const page = `<div class="vhead"><h1>${T("Messages", "消息")}</h1>${mxFetched()}<button class="btn small ghost" data-action="mx-fetch" ${mx.busy.has("fetch") ? "disabled" : ""}>${mx.busy.has("fetch") ? T("Fetching…", "正在收…") : T("Fetch now", "现在收")}</button>
       <span class="seg mx-pick">${[["in", T("Received", "收到"), convs.length], ["out", T("To send", "待发"), drafts.length]].map(([m, l, n]) => `<button class="${mx.side === m ? "on" : ""}" data-action="mx-side" data-m="${m}">${l} ${n}</button>`).join("")}</span></div>
     <div class="mx-cols" data-side="${mx.side}">
@@ -298,7 +360,9 @@ function renderMessages(shown) {
         ${convs.map(mxConv).join("") || `<div class="mx-empty">${f ? T("Nothing matches the filter.", "没有匹配的对话。") : T("All dealt with. New direct messages show up here.", "都处理完了。有新私聊会出现在这里。")}</div>`}
         ${done.length ? fold("doneOpen", mx.doneOpen, T(`Dealt with ${done.length}`, `处理过的 ${done.length}`)) + (mx.doneOpen ? done.map((c) => `<div class="mx-sent"><span>${esc(c.name)}</span><span>${c.me ? T("You: ", "我：") : ""}${esc(c.text)}</span><button class="btn small ghost" data-action="mx-back" data-id="${esc(c.key)}">${T("Put back", "放回去")}</button></div>`).join("") : "") : ""}</section>
       <section class="mx-out"><h2 class="mx-h">${T("To send", "待发")} <span>${drafts.length ? T(`${drafts.length} draft${drafts.length > 1 ? "s" : ""}`, `${drafts.length} 条草稿`) : ""}</span></h2>
-        ${drafts.map(mxDraft).join("") || `<div class="mx-empty">${f ? T("Nothing matches the filter.", "没有匹配的草稿。") : T("No drafts. The ones sessions write land here by themselves.", "没有待发的草稿。session 写好的草稿会自动放到这里。")}</div>`}
+        ${ofTasks.length ? `<div class="mx-sub">${T("Written in tasks: open one to edit and send it on its card", "任务里写的，点开到任务卡里改和发送")}</div>${ofTasks.map((d) => mxLine(d, `${esc(d.task)} →`)).join("")}` : ""}
+        ${ofTasks.length && own.length ? `<div class="mx-sub">${T("Your replies: sent from here", "在这一页回复的，直接在这里发")}</div>` : ""}${own.map((d) => mxDraft(d)).join("")}
+        ${drafts.length ? "" : `<div class="mx-empty">${f ? T("Nothing matches the filter.", "没有匹配的草稿。") : T("No drafts. The ones sessions write land here by themselves.", "没有待发的草稿。session 写好的草稿会自动放到这里。")}</div>`}
         ${sent.length ? fold("sentOpen", mx.sentOpen, T(`Sent today ${sent.length}`, `今天发出的 ${sent.length}`)) + (mx.sentOpen ? sent.map((d) => `<div class="mx-sent"><span>${d.ch === "email" ? `Email · ${esc(d.name)}` : d.ch ? `${MX_CH[d.ch]} · <a href="${webHref(d.link || d.to.url)}" data-action="link" data-url="${esc(d.link || d.to.url)}">${esc(d.name)}</a>` : esc(d.name)}</span><span>${esc(d.subject || d.body)}</span></div>`).join("") : "") : ""}</section></div>`;
   if (!mxKeepBox(box, page)) box.innerHTML = page;
   mxLoadPics();
@@ -306,7 +370,7 @@ function renderMessages(shown) {
 // Redraws everything but the box being typed in: a new box would forget what ⌘Z can take back, and
 // every pause in typing saves, which redraws. False: nothing is being typed.
 function mxKeepBox(box, page) {
-  const t = document.activeElement, card = t && ["TEXTAREA", "INPUT"].includes(t.tagName) && t.closest("#msgs .mx-out .mx");
+  const t = document.activeElement, card = t && ["TEXTAREA", "INPUT"].includes(t.tagName) && box.contains(t) && t.closest(".mx-out .mx, .tw-out .mx");
   if (!card) return false;
   const doc = document.createElement("template");
   doc.innerHTML = page;
@@ -318,12 +382,11 @@ function mxKeepBox(box, page) {
     keep.before(...all.slice(0, at));
     keep.after(...all.slice(at + 1));
   };
-  around(t, t2);
-  const out = card.parentNode, cols = out.parentNode, out2 = card2.parentNode, cols2 = out2.parentNode;
-  cols.dataset.side = cols2.dataset.side;
-  around(card, card2);
-  around(out, out2);
-  around(cols, cols2);
+  // From the box outwards: at each level its parents stay, with the new one's attributes, and all else is new.
+  for (let a = t, b = t2; a !== box; a = a.parentNode, b = b.parentNode) {
+    if (a !== t) for (const x of b.attributes) if (a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value);
+    around(a, b);
+  }
   mxCheckSend(card);
   return true;
 }
@@ -342,11 +405,21 @@ function mxCheckSend(card) {
 
 // ---- doing
 function mxFocus(id) {
-  mx.side = "out"; mx.keep = id; render();
-  const card = document.getElementById(`mxd-${id}`), t = card && card.querySelector("textarea");
+  const d = (mx.v.drafts || []).find((x) => x.id === id), t = mxTaskOf(d);
+  if (d && ui.modal) closePeek();
+  if (t) {
+    mx.cur.set(t.id, id); mx.folded.delete(t.id);
+    if (ui.drawer !== t.id) revealTask(t.id); else { ui.twView = "conv"; render(); }
+  } else {
+    mx.side = "out"; mx.keep = id;
+    if (d && ui.mode !== "messages") { ui.mode = "messages"; savePref("hq-mode", "messages"); }
+    if (d) ui.drawer = null;
+    render();
+  }
+  const card = document.getElementById(`mxd-${id}`), box = card && card.querySelector("textarea");
   if (!card) return;
   card.scrollIntoView({ block: "nearest" });
-  if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
+  if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(box.value.length, box.value.length); }
 }
 // Typed text goes to hq a moment after the last key, so it is there on the other boards (and no
 // session's newer version replaces it). It stays in ui.drafts until a read shows hq has it.
@@ -370,6 +443,11 @@ document.addEventListener("input", (ev) => {
   if (m[1] && !ev.target.closest(".mx").querySelector('[data-action="mx-mail"]')) return;       // a name is looked up at the click
   clearTimeout(mx.save[m[2]]);
   mx.save[m[2]] = setTimeout(() => mxSave(m[2]), 1200);
+});
+// The draft you are in stays the open one, whatever a session writes meanwhile.
+document.addEventListener("focusin", (ev) => {
+  const card = ev.target.closest && ev.target.closest(".tw-out .mx");
+  if (card && ui.drawer) mx.cur.set(ui.drawer, card.id.slice(4));
 });
 async function mxBusy(key, what, fn) {
   if (mx.busy.has(key)) return;
@@ -402,6 +480,8 @@ async function messagesAction(d, el) {
     case "mx-fold": mx[d.m] = !mx[d.m]; return render();
     case "mx-older": mx.older.add(id); return render();
     case "mx-show": return mxFocus(id);
+    case "mx-open": mx.folded.delete(d.task); return revealTask(d.task);
+    case "mx-outfold": if (!mx.folded.delete(id)) mx.folded.add(id); return render();
     case "mx-fetch": return mxBusy("fetch", "fetch", async () => {
       const r = await mxAct("fetch");
       toast(r.busy ? T("Already fetching: a moment", "正在收，稍等一下") : r.new ? T(`${r.new} conversation${r.new > 1 ? "s" : ""} with something new`, `${r.new} 个对话有新消息`) : T("Nothing new", "没有新消息"));
