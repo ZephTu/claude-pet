@@ -972,7 +972,8 @@ up in both.
 | `queue D-3 [--text …] [--shown NAME]`, `unqueue D-3`, `send D-3`, `settle`, `lookup` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. Where a name turns out to be somebody's of another name ("Bob" is Bob Li), it stays a draft that shows who, for a second click. `--shown` is the name on the button: refused when the draft goes to someone else by now. `send` refuses before that time; more than 15 seconds after it (the pet quit, the Mac slept) the draft is a draft again, which `settle` does without sending anything. `lookup` finds the issues and pages of new comment drafts, as `fetch` does too |
 
 While it is on, a bound session is told to put a message for someone in a ` ```draft ` block; the Stop
-hook makes one whose `via:` is Zulip a draft of the session's task. Only the full name of someone you have a conversation
+hook makes one whose `via:` is Zulip a draft of the session's task. It is told to write the PRs, builds,
+issues and pages it names as Markdown links, which Zulip shows as they are and a comment gets as real links. Only the full name of someone you have a conversation
 with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one

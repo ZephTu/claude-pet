@@ -61,7 +61,9 @@ things, and never write HTML: the window shows it as text.
 
 - **A message to send**: ` ```draft `: header lines `to:`, then any of `via:` (Zulip, email,
   Slack…), `subject:` and `cc:`, a blank line, and the message exactly as it would be sent. The
-  window gives it a Copy button that copies the message alone.
+  window gives it a Copy button that copies the message alone. For Zulip, Jira and Confluence each PR,
+  build, issue or page it names is a Markdown link, `[PR 3345](https://…)`; in an email, the full URL.
+  Never guess a URL: without one, leave plain text.
 
   ````text
   ```draft
