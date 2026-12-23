@@ -982,12 +982,16 @@ def msg_repo_dir(repo):
     return None
 
 
-def msg_review(key, url, claude=None, lang="en", note=""):
+def msg_review(key, url, claude=None, lang="en", note="", trust=""):
     """Makes a task for a PR linked in a conversation and starts a session reviewing it, told what was
     said and to draft the reply. The duty that watches this repository says how (PROJECT.md, Auto
     intake). An open task that has the PR is only named, for the board to hand the conversation to: {task,
-    existing}. Otherwise returns {task, error?, left?: new messages the session was not given}."""
-    from .intake import gh_json, intake_duties, intake_lock, intake_make, intake_state, IntakeError, repo_matches, save_intake_state
+    existing}. In a folder Claude Code doesn't trust yet nothing is made: {untrusted, folder, repo, home}, for
+    the board to ask and come back with `trust`, that folder. Otherwise returns {task, error?, left?: new
+    messages the session was not given}."""
+    from .intake import (gh_json, intake_duties, intake_lock, intake_make, intake_state, intake_workdir, IntakeError,
+                         repo_matches, save_intake_state)
+    from .trust import accept, look
     m = MSG_PR_RE.match(url or "")
     if not m:
         die("not a GitHub PR link")
@@ -1027,6 +1031,12 @@ def msg_review(key, url, claude=None, lang="en", note=""):
                 duty["paths"] = [p for p in duty["paths"] if p]
                 # Someone else's code: read-only tools, and nothing to ask.
                 cfg = {"repos": [repo], "permissions": "review", "done": "manual", "focus": True}
+            wd = intake_workdir(duty, cfg)
+            at = look(wd) if wd else {}
+            if at.get("trusted") is False:
+                if not trust:
+                    return {"untrusted": True, "folder": at["folder"], "repo": at["repo"], "home": at["home"]}
+                accept(wd, trust)
             st = intake_state()
 
             def record(tid):
@@ -1324,7 +1334,7 @@ def cmd_messages(args):
     elif a == "pending":
         out = msg_pending(args.lang)
     elif a == "review":
-        out = msg_review(what, args.url, args.claude, args.lang, args.note)
+        out = msg_review(what, args.url, args.claude, args.lang, args.note, args.trust)
     elif a == "edit":
         out = msg_change(what, args.text, args.to, args.subject)
     elif a in ("opened", "mailed"):

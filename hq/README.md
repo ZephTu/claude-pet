@@ -154,7 +154,7 @@ board's top bar. Its source is `Resources/pet/board/guide.html`.
 ```
 
 Or from a shell: `hq board`, `hq show T-012`, `hq asks`, `hq ask resolve T-012.3 drop`,
-`hq project list|show|brief|add|set|paths|rename|remove|auto|order` (see Projects), `hq ask reopen T-012.3`, `hq ask snooze T-012.3 [--until 2026-11-22T09:00] [--note WHY]` (Later: hidden until then — tomorrow by default; `--until ""` brings it back; `hq ask resolve T-012.3 later [until DATE]` is the same), `hq ref add|pin|remove|restore T-012 <url>`, `hq continue T-012 [--title TITLE] [--json]` (Card budget, below), `hq workdir add|remove T-012 <folder>` (the task's workdirs; New session starts in the first; `remove` prints `{"removed": [{i, path}]}` and `hq workdir restore T-012 '<that JSON>'` puts them back at the same place), `hq peek <session-id-prefix> [--meta] [--tool ID] [--commands]` (live or ended), `hq history T-012` (the task's sessions, newest first, with what resuming one needs; `--json` rows carry `terminal`, the kind of terminal the session last ran in as Claude Pet's hook records it in `~/.claude/pet/terminals/<session-id>`, or null),
+`hq project list|show|brief|add|set|paths|rename|remove|auto|order` (see Projects), `hq ask reopen T-012.3`, `hq ask snooze T-012.3 [--until 2026-11-22T09:00] [--note WHY]` (Later: hidden until then — tomorrow by default; `--until ""` brings it back; `hq ask resolve T-012.3 later [until DATE]` is the same), `hq ref add|pin|remove|restore T-012 <url>`, `hq continue T-012 [--title TITLE] [--json]` (Card budget, below), `hq workdir add|remove T-012 <folder>` (the task's workdirs; New session starts in the first; `remove` prints `{"removed": [{i, path}]}` and `hq workdir restore T-012 '<that JSON>'` puts them back at the same place), `hq trust <folder> [--accept]` (whether Claude Code trusts a folder; see Starting sessions from the board), `hq peek <session-id-prefix> [--meta] [--tool ID] [--commands]` (live or ended), `hq history T-012` (the task's sessions, newest first, with what resuming one needs; `--json` rows carry `terminal`, the kind of terminal the session last ran in as Claude Pet's hook records it in `~/.claude/pet/terminals/<session-id>`, or null),
 `hq todo T-012 2 done`, `hq set T-012 status=blocked "next=wait for token"` (`status=` also takes the board's column names: `ready` = active, `needs-you` = waiting-on-me), `hq log T-012 "…"`, `hq garden` (Tidying the board, under Secretary), `hq doctor [--fix]` (Checking HQ itself, below).
 
 ### Where things stand: `hq status`
@@ -725,6 +725,18 @@ A task's **▶ New session** starts `claude` in the task's workdir, named after 
 it from the first prompt (it reads the card, reports, and waits). It opens in a new Orca, iTerm2 or
 Terminal tab, or in the background (`claude --bg`); background sessions show on the board with
 Attach (`claude attach` in your terminal) and Stop.
+
+In a folder Claude Code doesn't trust yet it asks "Trust this folder?" first, with No selected, and
+`claude --bg` fails. So the board checks with `hq trust <folder>` before it starts or resumes a
+session, and asks you itself. The command prints `{"folder", "repo", "home", "trusted"}`: `folder`
+is where the trust is recorded (a git repository's main checkout, from a subfolder or a worktree
+too; the repository's own folder for a worktree of a bare one), `trusted` is null when Claude Code's
+config can't be read. `--accept` sets
+`projects[<folder>].hasTrustDialogAccepted` in Claude Code's `~/.claude.json` (under
+`CLAUDE_CONFIG_DIR` when set), holding Claude Code's own lock on the file, and changes nothing else
+in it; with `--shown <folder>` it refuses when `folder` is another one by now. It never records
+the home folder. `hq messages review` checks its folder the same way before it makes a card (`--trust
+<folder>` comes back with your yes). Only your click records trust: sessions a duty starts by itself never trust a folder for you.
 
 ## Leads
 
