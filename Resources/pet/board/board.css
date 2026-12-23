@@ -1535,6 +1535,15 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .tw-asks.fold { padding-bottom: 6px; }
 .tw-asks + .pfoot { border-top-color: transparent; background: var(--wash-amber); }
 .tw-asks.fold + .pfoot { background: none; border-top-color: var(--line); }
+/* Its drafts to send, over the questions. */
+.tw-out { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 2px solid var(--blue); background: var(--wash-blue); padding: 6px 16px 8px; }
+/* One picked while there are questions to answer: it gets the room, and they scroll. */
+.tw-out.pick + .tw-asks { flex-shrink: 40; min-height: 84px; }
+#tw-foot:has(.tw-out.pick) { max-height: 76%; }
+.tw-out .tw-fold { color: var(--blue); }
+.tw-out .mx { margin: 6px 0 0; padding: 10px 12px; }
+.tw-out .mx textarea.grow { max-height: 200px; }
+.tw-out .mx-line { margin: 6px 0 0; padding: 7px 12px; }
 .tw-ah { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .tw-fold { flex: 1; text-align: left; border: 0; background: none; padding: 2px 0; color: var(--amber); font: 650 13px var(--round); cursor: pointer; }
 .tw-fold .tw { display: inline-block; width: 14px; }
@@ -2007,6 +2016,12 @@ a.dv-name:hover { color: var(--blue); text-decoration: underline; }
 .df-ico { color: var(--blue); }
 .df-who { flex: 1; min-width: 0; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .df-head .btn { margin-left: auto; }
+.df-slot:empty { display: none; }
+.df-slot { flex: none; }
+.df-st { font-size: 12px; color: var(--dim); white-space: nowrap; }
+button.df-st { border: 0; background: none; padding: 0; font-family: inherit; color: var(--blue); cursor: pointer; }
+button.df-st:hover { text-decoration: underline; }
+.df-st.ok { color: var(--teal); }
 .df-subj { padding: 8px 12px 0; font-weight: 650; }
 .df-body { padding: 4px 12px 8px; }
 
@@ -2346,6 +2361,16 @@ button.mx-st:hover { text-decoration: underline; }
 .mx-start p { margin: 0 0 14px; }
 .mx-fold { margin: 4px 0 8px; }
 .mx-sent { display: flex; align-items: center; gap: 8px; padding: 7px 4px; font-size: 12.5px; color: var(--dim); border-top: 1px solid var(--line); }
+.mx-sub { margin: 14px 2px 6px; color: var(--dim); font-size: 12.5px; }
+.mx-h + .mx-sub { margin-top: 0; }
+.mx-line { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 6px; padding: 10px 14px; border: 0; border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mx-line:hover { background: var(--panel-2); }
+.mx-line b { flex: none; max-width: 34%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-line .x { flex: 1; min-width: 0; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-line .go { flex: none; color: var(--blue); font-size: 12.5px; }
+.mx-line .warn { flex: none; color: var(--amber); font-weight: 700; }
+.mx-kc { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.mx-kc:hover { text-decoration: underline; }
 .mx-where { margin-top: 3px; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
 .mx-where a, .mx-sent a { color: var(--blue); text-decoration: none; }
 .mx-where a:hover, .mx-sent a:hover { text-decoration: underline; }

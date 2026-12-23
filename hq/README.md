@@ -953,8 +953,9 @@ likely skip 2 ($0.02)`; for `all`, `zulip 4 · jira 2 → to review 2, likely sk
 
 ### Messages: `hq messages`
 
-The board's Messages page: Zulip direct messages in, drafts of replies (and of Jira and Confluence
-comments, and emails) out. Off until `hq messages
+Zulip direct messages in, drafts of replies (and of Jira and Confluence comments, and emails) out. On
+the board, a draft a session wrote is edited and sent in its task's window, any other on the Messages
+page, which lists them all. Off until `hq messages
 on` (the page's **Turn on**). It reads the same account as `hq feed zulip` and is separate from it:
 nothing here is sorted or jotted, and no model is called except by `ai`. With both on, a message shows
 up in both.
@@ -971,7 +972,7 @@ up in both.
 | `queue D-3 [--text …] [--shown NAME]`, `unqueue D-3`, `send D-3`, `settle`, `lookup` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. Where a name turns out to be somebody's of another name ("Bob" is Bob Li), it stays a draft that shows who, for a second click. `--shown` is the name on the button: refused when the draft goes to someone else by now. `send` refuses before that time; more than 15 seconds after it (the pet quit, the Mac slept) the draft is a draft again, which `settle` does without sending anything. `lookup` finds the issues and pages of new comment drafts, as `fetch` does too |
 
 While it is on, a bound session is told to put a message for someone in a ` ```draft ` block; the Stop
-hook puts one whose `via:` is Zulip on the page. Only the full name of someone you have a conversation
+hook makes one whose `via:` is Zulip a draft of the session's task. Only the full name of someone you have a conversation
 with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one
@@ -999,6 +1000,9 @@ draft again, with why; one whose answer was lost says it may have gone out (and 
 fetch finds it). Nothing is sent after the zuliprc changed to another account, until a fetch. A message
 that came in unseen just before yours went out still shows as new. A draft says so when somebody
 wrote again after it (`late`), or edited (`fixed`) or deleted (`gone`) what it answers; an edit alone brings no conversation back.
+`view.json` also has the drafts sent or dropped in the last 7 days (`sent`, `dropped`), and for a session's
+draft a hash of the text it wrote (`was`) and where it asked for it to go, when that reads otherwise now
+(`asked`, `first_subject`), so that the board can show on the block in the conversation what became of it.
 
 State is in `<root>/secretary/messages/` (readable by you only): `state.json`, `view.json` (what the
 board reads, rewritten with every change) and `img/`. A conversation quiet for 30 days is forgotten; a

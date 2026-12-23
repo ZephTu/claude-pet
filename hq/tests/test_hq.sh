@@ -3371,8 +3371,8 @@ PY
 msg fetch >/dev/null; msg --json | mj 'assert not v["convs"], v["convs"]' && ok "messages: an answer given in Zulip itself deals with it" || fail "messages own answer after send"
 # Drafts from a session's replies.
 say() { python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"hook_event_name":"Stop","last_assistant_message":sys.stdin.read()}))' "$1" | "$HQ" hook; }
-printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: Slack\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft on the Messages page" \
-  && msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="Hi Alice,\n\nmerged." and d[0]["task"]=="'"$ITA"'" and d[0]["by"]=="session" and d[0]["to"]=={"type":"dm","ids":[7]}, d' && ok "a session's Zulip draft goes to the Messages page; other channels and quoted examples don't" || fail "messages hook: $(msg --json)"
+printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: Slack\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft to send" \
+  && msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="Hi Alice,\n\nmerged." and d[0]["task"]=="'"$ITA"'" and d[0]["by"]=="session" and d[0]["to"]=={"type":"dm","ids":[7]}, d' && ok "a session's Zulip draft waits to be sent; other channels and quoted examples don't" || fail "messages hook: $(msg --json)"
 draft() { printf '```draft\nto: %s\nvia: Zulip\n\n%s\n```\n' "$1" "$2" | say sess-m1 >/dev/null; }
 draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v2"
 D2="$(msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="merged, v2", d; print(d[0]["id"])')" && ok "a new version takes the place of the old; the same one again adds nothing" || fail "messages draft versions"
@@ -3387,6 +3387,21 @@ for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if "PR 40" in d
 printf '````draft\nto: Alice Wu\nvia: Zulip\n\nRun:\n```bash\nmake\n```\nthen tell me\n````\n' | say sess-m1 >/dev/null; bodies | grep -q "then tell me" || fail "messages draft with code"
 msg drop "$(msg --json | mj 'print(v["drafts"][0]["id"])')" >/dev/null; msg restore "$V3" >/dev/null; ok "a draft with a code block in it, in four backticks"
 msg drop "$D2" >/dev/null; msg --json | mj 'assert len(v["drafts"])==1' && msg restore "$D2" >/dev/null && msg --json | mj 'assert len(v["drafts"])==2' && ok "messages drop / restore" || fail "messages drop"
+msg --json | PYTHONPATH="$SRC" mj 'from hqlib.messages import text_hash as H; d=[d for d in v["drafts"] if d["id"]=="'"$D2"'"][0]; assert d["was"]==H("merged, v2")!=H(d["body"]) and d["changed"], d; o=[d for d in v["drafts"] if d["id"]!="'"$D2"'"][0]; assert o["was"]==H(o["body"]) and "changed" not in o, o' \
+  && msg drop "$D2" >/dev/null && msg --json | PYTHONPATH="$SRC" mj 'from hqlib.messages import text_hash as H; d=[d for d in v["dropped"] if d["id"]=="'"$D2"'"][0]; assert d["was"]==H("merged, v2") and d["changed"] and d["body"]=="my words", d; assert all(d.get("by")=="session" for d in v["dropped"]), v["dropped"]' \
+  && msg restore "$D2" >/dev/null && ok "messages: a session's draft carries a hash of what the session wrote" || fail "messages was: $(msg --json)"
+HQ_ROOT="$T/root-was" python3 - "$SRC" <<'PY' && ok "messages: the hash is the board's, of the whole text; an email with another subject counts as edited" || fail "messages text_hash"
+import os, sys
+sys.path.insert(0, sys.argv[1]); os.makedirs(os.environ["HQ_ROOT"] + "/tasks")
+from hqlib import messages as M
+assert M.text_hash("\nHi  \u4f60\u597d\n\n\U0001f600 there \n") == "1e8o6mj", M.text_hash("\nHi  \u4f60\u597d\n\n\U0001f600 there \n")      # what board.js's hashText makes of it
+with M.msg_edit() as st: st["on"] = True
+long = "word " * 60
+assert M.take_drafts(f"```draft\nto: a@b.example\nvia: Email\nsubject: One\n\n{long}99\n```", "T-1", "s") == 1
+v = lambda: M.msg_view(M.msg_state())["drafts"][0]
+d = v(); assert d["was"] == M.text_hash(long + "99") != M.text_hash(long + "12") and not {"changed", "asked", "first_subject"} & set(d), d
+M.msg_change("D-1", subject="Two"); d = v(); assert d["changed"] and d["first_subject"] == "One" and d["was"] == M.text_hash(long + "99"), d
+PY
 draft "bob" "hello bob"; msg --json | mj 'd=v["drafts"][0]; assert not d.get("to") and not d.get("err") and d["name"]=="bob", d'
 msg fetch >/dev/null; D3="$(msg --json | mj 'd=v["drafts"][0]; assert d["err"]["kind"]=="who" and "Bob Li" in d["err"]["text"] and "Bob Chen" in d["err"]["text"], d; print(d["id"])')" && ok "a name that fits two people is asked about, not guessed" || fail "messages ambiguous"
 msg queue "$D3" --json | mj 'assert v["state"]=="draft"' && msg queue "$D3" --to "Bob Li" --json | mj 'assert v["state"]=="queued" and v["to"]["ids"]==[9], v' && ok "messages: no countdown until it is known who it goes to" || fail "messages who"

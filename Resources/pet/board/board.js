@@ -2992,7 +2992,7 @@ function kcard(t, opt = {}) {
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在 Focus 里——点击拿掉") : T("Add to Focus", "加进 Focus")}">${star ? "★" : "☆"}</button>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>
-    ${you}${watchOnCard(t, opt.compact ? 1 : 2)}${next}
+    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 2)}${next}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
@@ -3303,30 +3303,32 @@ function taskFoot(t) {
         ${!fold && recs.length ? `<button class="btn small" data-action="ask-rec" data-task="${esc(t.id)}" title="${T("Pick the recommended option of each question not answered yet; Send still sends", "给还没答的选择题都选上推荐项；还要点发送才会发出")}">${T("Pick the recommended", "都选推荐的")}</button>` : ""}</div>
       ${fold ? "" : askReply(t, away) + asks.map((a) => askCard(t, a, { inTask: true, group: true, sharedTarget: true, dock: true })).join("")}</div>` : "";
   const btn = `<button class="btn small primary" data-action="tw-send" data-task="${esc(t.id)}" title="${T("Send (⌘Enter)", "发送（⌘回车）")}" ${footOff(t) ? "disabled" : ""}>${footWords(t)}</button>`;
-  if (!m) return dock + (asks.length && !fold ? `<div class="send pfoot"><span class="spacer"></span>${btn}</div>` : "");
-  return bars + dock + peekFoot(m, { button: btn, hint: asks.length && !fold ? T("Add a line — it goes with the answers you picked", "补充一句，和选好的回答一起发") : "" });
+  // The messages it wrote for you to send, open for editing unless a question comes first (messages.js).
+  const out = typeof mxDock === "function" ? mxDock(t, asks.length > 0 && !fold) : "";
+  if (!m) return out + dock + (asks.length && !fold ? `<div class="send pfoot"><span class="spacer"></span>${btn}</div>` : "");
+  return bars + out + dock + peekFoot(m, { button: btn, hint: asks.length && !fold ? T("Add a line — it goes with the answers you picked", "补充一句，和选好的回答一起发") : "" });
 }
 function drawTaskFoot() {
   const box = $("#tw-foot"), t = drawerTask();
   if (!box || !t || ui.composing) return;   // (composing: the redraw after it draws this too)
   // Nothing in it changed but what you typed: leave the boxes, and their undo, alone.
-  const html = taskFoot(t), bare = html.replace(/(<textarea\b[^>]*>)[^]*?(<\/textarea>)/g, "$1$2");
-  const same = [...box.querySelectorAll("textarea")].every((x) => x.value === draft(x.dataset.key));
+  const html = taskFoot(t), bare = html.replace(/(<textarea\b[^>]*>)[^]*?(<\/textarea>)/g, "$1$2").replace(/(data-mxleft="[^"]*">)[^<]*/g, "$1");
+  const same = [...box.querySelectorAll("textarea")].every((x) => x.value === (/^mx:/.test(x.dataset.key) ? mxText0(x.dataset.key) : draft(x.dataset.key)));
   if (box.drawnFoot === bare && same) return footSync();
   box.drawnFoot = bare;
   const body = $("#tw-conv .peek-body");
   const pinned = body && body.scrollHeight - body.scrollTop - body.clientHeight < 12;
   const el = document.activeElement;
-  const typing = el && box.contains(el) && el.tagName === "TEXTAREA" ? [el.selectionStart, el.selectionEnd, el.dataset.key] : null;
-  const dock = box.querySelector(".tw-asks"), top = dock ? dock.scrollTop : 0, ts = textScrolls(box);
-  box.innerHTML = html;
+  const typing = el && box.contains(el) && ["TEXTAREA", "INPUT"].includes(el.tagName) ? [el.selectionStart, el.selectionEnd, el.dataset.key] : null;
+  const docks = [".tw-asks", ".tw-out"].map((q) => [q, (box.querySelector(q) || {}).scrollTop || 0]), ts = textScrolls(box);
+  if (typeof mxKeepBox !== "function" || !mxKeepBox(box, html)) box.innerHTML = html;
   fitAllGrow(box);
-  if (typing) {
-    const ta = [...box.querySelectorAll("textarea")].find((x) => x.dataset.key === typing[2]);
+  if (typing && !el.isConnected) {
+    const ta = [...box.querySelectorAll("textarea, input")].find((x) => x.dataset.key === typing[2]);
     if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(typing[0], typing[1]); }
   }
   restoreTextScrolls(box, ts);
-  if (top && box.querySelector(".tw-asks")) box.querySelector(".tw-asks").scrollTop = top;
+  for (const [q, top] of docks) if (top && box.querySelector(q)) box.querySelector(q).scrollTop = top;
   if (pinned) body.scrollTop = body.scrollHeight;
   paintArmed();
 }
@@ -3341,6 +3343,7 @@ function footSync() {
     c.className = c.className.replace(/\bv-\S+/g, "").trim() + " v-" + cls;
     if (tag) { tag.className = "ask-tag v-" + cls; tag.textContent = word; }
   }
+  if (typeof mxCheckSend === "function") box.querySelectorAll(".tw-out .mx").forEach(mxCheckSend);
   const b = box.querySelector('[data-action="tw-send"]');
   if (b) { b.textContent = footWords(t); b.disabled = footOff(t); }
 }
@@ -5588,17 +5591,32 @@ function draftView(code) {
   if (i && i < lines.length && !lines[i].trim()) i++;
   const body = lines.slice(i).join("\n").replace(/^\n+|\s+$/g, "");
   const who = [meta.to && T(`To ${meta.to}`, `发给 ${meta.to}`), meta.cc && T(`cc ${meta.cc}`, `抄送 ${meta.cc}`), meta.bcc && T(`bcc ${meta.bcc}`, `密送 ${meta.bcc}`), meta.via].filter(Boolean);
+  const st = typeof mxBlockState === "function" ? mxBlockState(meta.via, meta.to, meta.subject, body) : "";      // sent, waiting…: see messages.js
   return `<div class="draftv"><div class="df-head"><span class="df-ico">✉</span><b>${T("Draft", "草稿")}</b>${who.length ? `<span class="df-who">${who.map(esc).join(" · ")}</span>` : ""}
+      <span class="df-slot" data-via="${esc(meta.via || "")}" data-to="${esc(meta.to || "")}" data-subject="${esc(meta.subject || "")}">${st}</span>
       <button class="btn small" data-action="copy-draft" data-text="${esc(body)}" title="${T("Copy the message (without the header)", "复制消息正文（不含抬头）")}">${T("Copy", "复制")}</button></div>
     ${meta.subject ? `<div class="df-subj">${esc(meta.subject)}</div>` : ""}
     <div class="df-body md">${markdown(body)}</div></div>`;
 }
 
+// The text cut at its ``` fences: outside, inside, outside… One of four backticks or more ends only at
+// one as long, so what is written about a block, or a draft with code in it, stays whole.
+function fenceParts(text) {
+  const parts = [""];
+  let open = 0;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
+    const n = /^`*/.exec(line)[0].length;
+    if (n < 3 || (open > 3 && (n < open || line.slice(n).trim()))) { parts[parts.length - 1] += line; continue; }
+    open = open ? 0 : n;
+    parts.push(line.slice(n));
+  }
+  return parts;
+}
 // `scope` names the message the text is from, so a folded block's open state is that message's
 // alone: five replies ending in the same one-line `touch` update must not open together.
 function markdown(text, scope = "") {
   const out = [];
-  const parts = String(text).split(/^```/m);
+  const parts = fenceParts(String(text));
   parts.forEach((part, idx) => {
     if (idx % 2 === 1) {                       // fenced code: drop the language tag line
       const nl = part.indexOf("\n");
@@ -7537,10 +7555,10 @@ document.addEventListener("scroll", (ev) => { if (ev.target.id !== "slash") slas
 function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
   if (el.closest(".qform")) return near(".qform", "qa-send");   // your own words for a question: Send answers
+  if (/^mx:/.test(el.dataset.key || "")) return near(".mx", "mx-send");   // a message to somebody: its own Send
   if (el.closest("#tw-foot")) return near("#tw-foot", "tw-send");   // a task's window: one Send for all of it
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
-  if (/^mx:/.test(el.dataset.key || "")) return near(".mx", "mx-send");
   if (el.classList.contains("logbox")) return near(".addbox", "add-log");
   // An ask's box: the group's Send answers, else the ask's own Send.
   if (/^note:/.test(el.dataset.key || "")) {
