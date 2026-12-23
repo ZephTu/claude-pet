@@ -11,7 +11,8 @@ from .core import OPEN_STATUSES
 from .history import read_history
 
 PR_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
-BARE_PR_RE = re.compile(r"(?<![\w/&#])#(\d{2,7})\b")
+BARE_PR_RE = re.compile(r"(?<![\w/&#])#(\d{1,7})\b")
+BUILD_RE = re.compile(r"\b(?:build|mit|wip|hourly|run|job)s?[ :]*#\d+", re.I)        # "build #32366" is no PR
 ISSUE_RE = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])")
 # ASCII only, as the board reads links: a Chinese comma and what follows it are not part of one.
 URL_CHAR = r"[\x21\x23-\x26\x28\x2a-\x3b\x3d\x3f-\x5c\x5e\x5f\x61-\x7e]"
@@ -52,7 +53,7 @@ def named(text):
     for u in DOC_RE.findall(text):
         t = titles.get(u, "")
         out.append({"kind": "doc", "url": u.rstrip(".,;:!?*_~"), "title": "" if t.startswith("http") else t})
-    out += [{"kind": "pr", "n": int(n)} for n in BARE_PR_RE.findall(text)]
+    out += [{"kind": "pr", "n": int(n)} for n in BARE_PR_RE.findall(BUILD_RE.sub(" ", text))]
     return out + [{"kind": "issue", "key": k} for k in ISSUE_RE.findall(text)]
 
 

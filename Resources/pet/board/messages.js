@@ -586,9 +586,11 @@ async function mxBusy(key, what, fn) {
   finally { mx.busy.delete(key); await refresh(); }
 }
 async function mxDone(what, args, msg, undo) {
+  let ok = true;
   try { await mxAct(what, args); if (msg) toast(msg, false, undo); }
-  catch (e) { toast(String(e.message || e), true); }
+  catch (e) { ok = false; toast(String(e.message || e), true); }
   await refresh();
+  return ok;
 }
 function messagesSwitch(on) {
   return mxBusy("on", "on", async () => {
@@ -611,7 +613,11 @@ async function messagesAction(d, el) {
     case "mx-chip": el.getAttribute("aria-pressed") === "true" ? mx.chip.delete(id) : mx.chip.set(id, { v: d.v, task: d.task, said: d.said }); return render();
     case "mx-infold": mx.inOpen.set(id, !d.open); return render();
     case "mx-hand": return mxHand({ ...d });
-    case "mx-unhand": { const c = mxConvOf(id); mxForget(id); if (c) mx.pick.set(id, { task: d.task, said: mxSaid(c) }); } return mxDone("unhand", { id, task: d.task });
+    case "mx-unhand": {
+      const ok = await mxDone("unhand", { id, task: d.task }), c = mxConvOf(id);      // as it is now: what it names is known again
+      if (ok && c) { mxForget(id); mx.pick.set(id, { task: d.task, said: mxSaid(c) }); render(); }
+      return;
+    }
     case "mx-fold": mx[d.m] = !mx[d.m]; return render();
     case "mx-older": mx.older.add(id); return render();
     case "mx-show": return mxFocus(id);
@@ -628,9 +634,10 @@ async function messagesAction(d, el) {
     }
     case "mx-done": {
       const k = `mxn:${id}`, note = draft(k);
-      mxForget(id); delete ui.drafts[k]; saveDrafts();
       const c = (mx.v.convs || []).find((x) => x.key === id);
-      return mxDone("done", { id }, T(`${c ? c.name : id}: put away`, `${c ? c.name : id} 的对话收起来了`), () => { if (note) { ui.drafts[k] = note; saveDrafts(); } return mxDone("back", { id }); });
+      const ok = await mxDone("done", { id }, T(`${c ? c.name : id}: put away`, `${c ? c.name : id} 的对话收起来了`), () => { if (note) { ui.drafts[k] = note; saveDrafts(); } return mxDone("back", { id }); });
+      if (ok) { mxForget(id); if (draft(k) === note) { delete ui.drafts[k]; saveDrafts(); } }
+      return;
     }
     case "mx-back": return mxDone("back", { id });
     case "mx-drop":

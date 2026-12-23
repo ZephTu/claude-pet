@@ -130,7 +130,8 @@ final class MessagesController {
             let h = await BoardBridge.hq(options + ["--seen=\(seen)", "--", "hand", key], timeout: 30)
             guard h.1 == nil, let text = Self.object(h.0)?["text"] as? String else { continue }
             if await bridge.tell(session: sid, text: text) != true {
-                _ = await BoardBridge.hq(options + ["--", "unhand", key], timeout: 30)
+                let back = await BoardBridge.hq(options + ["--", "unhand", key], timeout: 30)
+                if back.1 != nil { _ = await BoardBridge.hq(options + ["--", "unhand", key], timeout: 30) }
             }
         }
     }

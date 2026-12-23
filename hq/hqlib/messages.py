@@ -936,6 +936,7 @@ def msg_review(key, url, claude=None, lang="en", note=""):
     pr_key, url = f"{repo}#{n}", f"https://github.com/{repo}/pull/{n}"
     c = msg_conv(msg_state(), key)
     seen, cut, began = last_in(c), msg_cut(c), now_iso()
+    msg_free(c, seen)
 
     def link(tid):
         with msg_edit() as st:
@@ -972,6 +973,8 @@ def msg_review(key, url, claude=None, lang="en", note=""):
                     "task": tid, "head": v.get("headRefOid", ""), "at": now_iso(), "duty": duty["name"]}
                 save_intake_state(st)
                 link(tid)
+            with hand_lock():
+                msg_free(msg_conv(msg_state(), key), seen)      # handed over while GitHub was asked
             extra = (MSG_REVIEW_EXTRA.get(duty.get("lang")) or MSG_REVIEW_EXTRA["en"]).replace("{to}", c["name"])
             return intake_make(source, duty, dict(cfg, run=True), item, claude=claude, record=record,
                                extra=extra.replace("{talk}", msg_talk(c, duty.get("lang"))) + (
@@ -1006,6 +1009,12 @@ def hand_lock():
     return f            # let go when closed
 
 
+def msg_free(c, seen):
+    has = next((t for t, h in (c.get("hands") or {}).items() if h["seen"] >= seen), None)
+    if has:
+        die(f"{has} has this already (unhand takes it back)")
+
+
 def msg_hand(*args, **kw):
     with hand_lock():
         return _msg_hand(*args, **kw)
@@ -1025,9 +1034,7 @@ def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lan
     new = msg_new(c, seen)
     if not new:
         die("nothing new in this conversation")
-    has = next((t for t, h in (c.get("hands") or {}).items() if h["seen"] >= seen), None)
-    if has:
-        die(f"{has} has this already (unhand takes it back)")
+    msg_free(c, seen)
     # The link goes into what the user is said to want: nothing but a link.
     if do in NEEDS_URL and not re.fullmatch(rf"https://{URL_CHAR}+", url or ""):
         die(f"--do {do}: which one? (--url)")
@@ -1061,7 +1068,8 @@ def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lan
     text, prompt = msg_tell(st, c, task, seen, lang, do or "", note or "", url or "")
     with msg_edit() as st:
         x = msg_conv(st, key)
-        x["read"] = max(x.get("read") or 0, seen)
+        if not auto:            # by itself: the user has not seen it
+            x["read"] = max(x.get("read") or 0, seen)
         msg_give(x, task, seen, msg_cut(c), now_iso(), auto)
     return dict(out, key=key, task=task, title=str(parse_card(card).get("title") or ""), text=text, prompt=prompt)
 
