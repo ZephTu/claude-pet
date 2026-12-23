@@ -151,7 +151,7 @@ def comment_post(conf, to, body, people=None):
 INLINE_RE = re.compile(
     r"(?P<code>(?<!`)(?P<tick>`+)(?!`)(?P<codetext>.+?)(?<!`)(?P=tick)(?!`))"
     r"|(?P<who>@\*\*(?P<name>[^*\n]+)\*\*)"
-    r"|(?P<link>\[(?P<label>[^\]\n]{1,1000})\]\((?P<href>https?://(?:[^()\s]|\([^()\s]*\))+)\))"
+    r"|(?P<link>\[(?P<label>(?:[^\[\]\n]|\[[^\[\]\n]*\]){1,1000})\]\((?P<href>https?://(?:[^()\s]|\([^()\s]*\))+)\))"
     r"|(?P<url>https?://[\x21\x23-\x26\x28-\x3b\x3d\x3f-\x7e]+)"
     r"|(?P<strong>\*\*(?=\S)(?P<strongtext>(?:@\*\*[^*\n]+\*\*|(?!@\*\*[^*\n]+\*\*).){1,2000}?)(?<=\S)\*\*)"
     r"|(?P<strike>~~(?=\S)(?P<striketext>.{1,2000}?)(?<=\S)~~)"

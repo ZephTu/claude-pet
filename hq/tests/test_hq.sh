@@ -2064,6 +2064,8 @@ assert "'"$RQ"'" in [q["id"] for q in p["quiet"]], p["quiet"]' && ok "not report
 "$HQ" secretary init --json >/dev/null; grep -q "^## Reports" "$T/root/.claude/agents/secretary.md" && ok "init brings a stale agent definition up to date" || fail "stale agent upgrade"
 (cd "$SRC/.." && git show d941986:hq/template/agents/secretary.md) > "$T/root/.claude/agents/secretary.md"
 "$HQ" secretary init --json >/dev/null; grep -q "^## How you talk" "$T/root/.claude/agents/secretary.md" && ok "init brings the pre-chat agent definition up to date" || fail "pre-chat agent upgrade"
+(cd "$SRC/.." && git show 00b5d12:hq/template/agents/secretary.md) > "$T/root/.claude/agents/secretary.md"
+"$HQ" secretary init --json >/dev/null; grep -qF "[PR 3345](https://" "$T/root/.claude/agents/secretary.md" && ok "init brings the agent definition from before links up to date" || fail "pre-links agent upgrade"
 echo "mine" >> "$T/root/.claude/agents/secretary.md"; "$HQ" secretary init --json >/dev/null
 tail -1 "$T/root/.claude/agents/secretary.md" | grep -q mine && ok "init keeps an edited agent definition" || fail "edited agent overwritten"
 rm "$T/root/secretary/reports.md"; "$HQ" report daily --no-gh >/dev/null; grep -q "报告格式" "$T/root/secretary/reports.md" && ok "hq report remakes a missing reports.md" || fail "reports.md remade"
@@ -3550,6 +3552,20 @@ PY
 # An email: nothing here sends it. The board opens it in Gmail, and the user says when it is sent.
 mdraft() { printf '```draft\nto: %s\nvia: %s\nsubject: %s\n%s\n%b\n```\n' "$1" "$2" "$3" "$4" "$5" | say sess-m1 >/dev/null; }
 "$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Email" && ok "messages on: bound sessions are told how to hand over an email" || fail "email protocol"
+"$HQ" bind "$ITA" --session sess-m1 | grep -F 'is a link, `[PR 3345](https://' | grep -q "write the URL out" && ok "messages on: bound sessions are told to link what a message names" || fail "links protocol"
+PYTHONPATH="$SRC" python3 - <<'PY' && ok "comments: a link stays one in a list, a table, bold and code; the review prompts ask for them" || fail "comment links"
+import json
+from hqlib import comments as C, messages as M
+U = "https://github.com/a/b/pull/"
+got = json.dumps(C.adf(f"1. [PR 1]({U}1)\n\n**[PR 2]({U}2)** and [`PR 3`]({U}3)\n\n| A |\n|---|\n| [PR 4]({U}4) |"))
+assert all(f'"href": "{U}{n}"' in got and f'"text": "PR {n}"' in got for n in "1234") and "](" not in got, got
+for label, u in [("[QA] PR 3345", U + "3345"), ("wiki", "https://x.net/wiki/A+(b)+c"), ("run 7", "https://ci.x/blue/organizations/jenkins/a%2Fb_c_/detail/7/pipeline"),
+                 ("thread", "https://z.x/#narrow/channel/5-a/topic/b.20c/near/9")]:
+    got = C.adf(f"see [{label}]({u}).")["content"][0]["content"][1]
+    assert got == {"type": "text", "text": label, "marks": [{"type": "link", "attrs": {"href": u}}]}, got
+assert [x["text"] for x in C.adf("[a] [b](https://x.y/1)")["content"][0]["content"]] == ["[a] ", "b"]
+assert all("[PR 3345](https://" in p.format(talk="t", to="x") for p in M.MSG_REVIEW_EXTRA.values()) and "[PR 3345](https://" in M.MSG_SYSTEM
+PY
 mdraft 'Chen <chen@example.com>, Bob' Email 'Weekly update' 'cc: dana@example.com' 'Hi Chen,\n\nAll done.'
 E1="$(msg --json | mj 'd=v["drafts"][0]; assert (d["ch"], d["name"], d["subject"], d["cc"], d["body"])==("email", "Chen <chen@example.com>, Bob", "Weekly update", "dana@example.com", "Hi Chen,\n\nAll done.") and v["email"]=="me@example.com", (d, v.get("email")); print(d["id"])')" \
   && msg lookup >/dev/null && msg fetch >/dev/null && msg --json | mj 'd=v["drafts"][0]; assert not d.get("err") and not d.get("to"), d' && ok "an email waits under To send, and nobody looks its address up" || fail "email draft"

@@ -18,12 +18,15 @@ def protocol(meta, card_shown=False):
     if msg_on():
         text += ("\n5. A Zulip message for the user to send: write it as a ```draft block — `to: <name>` (or `#channel > "
                  "topic`), `via: Zulip`, a blank line, the text; ````draft … ```` when the text has a code block of its own. HQ puts it on the task's card on the board, where they "
-                 "edit and send it, so it needs no @me todo. Never send it yourself.")
+                 "edit and send it, so it needs no @me todo. Never send it yourself. Markdown: every PR, build, run, issue, page "
+                 "or comment it names is a link, `[PR 3345](https://…)`, not a bare number or URL. Link each one the first time "
+                 "it comes up, every item of a list included. Take the URL from what you have seen, or look it up; never guess one, and leave plain "
+                 "text where there is none.")
         from .feeds import site_setting
         if site_setting("jira"):
             text += (" A Jira or Confluence comment for the user to look over goes the same way: `via: Jira` with `to: <issue key>`, "
-                     "or `via: Confluence` with `to: <page link>`; Markdown, and @**Full Name** to mention someone.")
-        text += (" An email too: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text, not Markdown.")
+                     "or `via: Confluence` with `to: <page link>`; Markdown with links as well, and @**Full Name** to mention someone.")
+        text += (" An email too: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text, not Markdown: write the URL out after what it is for.")
     return text
 
 

@@ -5365,7 +5365,8 @@ function inline(text) {
   s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(looksLikePath(c)
     ? `<code><a href="#" data-action="link" data-path="${esc(c.trim())}">${esc(c)}</a></code>`
     : `<code>${esc(c)}</code>`));
-  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, t, u) =>
+  // One pair of brackets in the text ("[QA] PR 3") or in the URL is part of it (comments.py, INLINE_RE).
+  s = s.replace(/\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (_, t, u) =>
     hold(`<a href="${webHref(u)}" data-action="link" data-url="${esc(u)}">${label(t)}</a>`));
   s = s.replace(/\[([^\[\]\n]+)\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)/g, (all, t, u) => {
     const p = localTarget(u);
