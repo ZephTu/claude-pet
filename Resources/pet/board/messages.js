@@ -234,7 +234,7 @@ function mxWaiting(c) {
   const pr = /([^/]+)\/pull\/(\d+)/.exec(w.url || ""), said = [w.do ? esc(mxAim(w.do, pr ? `${pr[1]}#${pr[2]}` : "")) : "", w.note ? esc(clipText(w.note, 200)) : ""].filter(Boolean).join(T("; ", "；"));
   return `<div class="mx-stand"><i></i><span><b>${s ? T("Noted.", "已记下，") : T("About to go to Claude.", "马上交给 Claude。")}</b>${s ? T(` ${esc(w.task)} gets it by itself once its terminal is dealt with`, `终端那边处理完就自动交给 ${esc(w.task)}`) : T(" It waits while you type in a terminal", "你在终端里打字时会稍等一下")}
       ${said ? `<small>${T("What you want: ", "你的要求：")}${said}</small>` : ""}${more ? `<small>${T(`${more} newer message${more > 1 ? "s are" : " is"} not part of it: take it back and hand it over again to include ${more > 1 ? "them" : "it"}`, `之后又来的 ${more} 条不会一起交；想带上就撤回再交`)}</small>` : ""}</span>
-    <button class="btn small ghost" data-action="mx-unhand" data-noted="1" data-id="${k}" data-task="${esc(w.task)}">${T("Take back", "撤回")}</button></div>${s ? mxStuckAt(s) : ""}`;
+    <button class="btn small ghost" data-action="mx-unhand" data-of="${esc(w.id || "")}" data-id="${k}" data-task="${esc(w.task)}">${T("Take back", "撤回")}</button></div>${s ? mxStuckAt(s) : ""}`;
 }
 // What to do with a conversation: which task (`inTask`: this one), what for, and the button. The button
 // carries what it was drawn for: a newer message, or another match, must not slip in under the click.
@@ -671,17 +671,13 @@ async function messagesAction(d, el) {
     case "mx-infold": mx.inOpen.set(id, !d.open); return render();
     case "mx-hand": return mxHand({ ...d });
     case "mx-unhand": {
-      const w = d.noted ? mxWaits(mxConvOf(id) || {}) : null;
-      if (d.noted) {
-        try { await mxAct("unhand", { id, task: d.task, noted: true }); }
-        catch (e) {
-          const late = /too late/.test(String(e.message || e));
-          toast(late ? T(`Too late to take back: ${d.task} has it already. To stop it, tell Claude there.`, `来不及撤回，已经交给 ${d.task} 了。要停下来，去那里告诉 Claude`) : String(e.message || e), true);
-          return refresh();
-        }
-        await refresh();
-      }
-      const ok = d.noted || await mxDone("unhand", { id, task: d.task }), c = mxConvOf(id);      // as it is now: what it names is known again
+      const w = d.of ? mxWaits(mxConvOf(id) || {}) : null;
+      let r = {}, ok = true;
+      try { r = await mxAct("unhand", { id, task: d.task, of: d.of }) || {}; } catch (e) { ok = false; toast(String(e.message || e), true); }
+      if (r.late) toast(T(`Too late to take back: ${d.task} has it already. To stop it, tell Claude there.`, `来不及撤回，已经交给 ${d.task} 了。要停下来，去那里告诉 Claude`), true);
+      await refresh();
+      if (r.late || r.gone) return;     // gone: taken back or answered elsewhere, as the page shows now
+      const c = mxConvOf(id);      // as it is now: what it names is known again
       if (ok && c) { mxForget(id); mx.pick.set(id, { task: d.task, said: mxSaid(c) }); if (w) mxPutBack(c, w); render(); }
       return;
     }

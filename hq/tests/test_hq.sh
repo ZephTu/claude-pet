@@ -3557,29 +3557,37 @@ assert repr(got) == sys.argv[3], got
 PY
 }
 U61=https://github.com/acme/web/pull/61; WH() { msg hand dm:13 --task "$NT" --do merge --url $U61 --note "be quick" --seen 5015 --wait --session s-1 "$@"; }
+WID() { msg --json | mj 'print([c for c in v["convs"] if c["name"]=="Dana Roy"][0]["wait"]["id"])'; }
 CARD0="$(cat "$T"/root/tasks/$NT-*/TASK.md)"; WH --json | mj 'assert v["wait"] and "text" not in v, v' && [ "$CARD0" = "$(cat "$T"/root/tasks/$NT-*/TASK.md)" ] \
   && mc 'w=c["wait"]; assert "hand" not in c and (w["task"],w["session"],w["seen"],w["do"],w["note"])==("'"$NT"'","s-1",5015,"merge","be quick") and "off" not in w, c' \
   && WA live "[('dm:13', '$NT', 's-1')]" && WA other "[('dm:13', '$NT', 's-2')]" && WA none "[('dm:13', '$NT', None)]" && ok "messages hand --wait: noted for the stopped session, nothing told yet" || fail "messages hand --wait"
-dana 5016 "also merge #62"; msg fetch >/dev/null; msg hand dm:13 --waited --json | mj 'assert "#61 again" in v["text"] and "#62" not in v["text"] and "be quick" in v["text"] and "'$U61'" in v["text"], v' \
+W1="$(WID)"; dana 5016 "also merge #62"; msg fetch >/dev/null; msg hand dm:13 --waited --of "$W1" --json | mj 'assert "#61 again" in v["text"] and "#62" not in v["text"] and "be quick" in v["text"] and "'$U61'" in v["text"], v' \
   && mc 'assert "wait" not in c and "hand" not in c and c["new"]==1, c' && WA live "[]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "nothing waits" && ok "messages hand --waited: once, as clicked, without what came in after" || fail "messages hand --waited"
-msg unhand dm:13 --task "$NT" --auto >/dev/null; mc 'assert c["wait"]["seen"]==5015 and "off" not in c["wait"], c' && WA live "[('dm:13', '$NT', 's-1')]" && msg unhand dm:13 --task "$NT" --off ended >/dev/null \
+msg unhand dm:13 --task "$NT" --of "$W1" --auto >/dev/null; mc 'assert c["wait"]["seen"]==5015 and "off" not in c["wait"], c' && WA live "[('dm:13', '$NT', 's-1')]" && msg unhand dm:13 --task "$NT" --of "$W1" --off ended >/dev/null \
   && mc 'assert c["wait"]["off"] and c["wait"]["note"]=="be quick" and "hand" not in c, c' && WA live "[]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "nothing waits" && ok "messages unhand: --auto waits on, --off gives it back to the user" || fail "messages unhand waited"
-WH >/dev/null; msg unhand dm:13 --task "$NT" >/dev/null; mc 'assert "wait" not in c, c' && WH >/dev/null && msg hand dm:13 --task "$NT" --do check --url $U61 >/dev/null && msg unhand dm:13 --task "$NT" --off ended >/dev/null \
+WH >/dev/null; msg unhand dm:13 --task "$NT" >/dev/null; mc 'assert "wait" not in c, c' && WH >/dev/null && W1="$(WID)" && msg hand dm:13 --task "$NT" --do check --url $U61 >/dev/null && msg unhand dm:13 --task "$NT" --of "$W1" --off ended --json | mj 'assert v["gone"], v' \
   && mc 'assert "wait" not in c and c["hand"]["task"]=="'"$NT"'", c' && ok "messages hand: taking it back, or handing it over now, ends the wait" || fail "messages wait ends"
 msg unhand dm:13 --task "$NT" >/dev/null; WH >/dev/null; msg done dm:13 >/dev/null; WA live "[]" && msg back dm:13 >/dev/null && WA live "[]" && ok "messages done: nothing waits any more" || fail "messages wait done"
-{ msg unhand dm:13 --task "$NT" --noted 2>&1 || true; } | grep -q "too late" && WH >/dev/null && { msg unhand dm:13 --task "$HT" --noted 2>&1 || true; } | grep -q "too late" && msg unhand dm:13 --task "$NT" --noted >/dev/null && WA live "[]" \
-  && WH >/dev/null && msg hand dm:13 --waited >/dev/null && { msg unhand dm:13 --task "$NT" --noted 2>&1 || true; } | grep -q "too late" && { msg hand dm:13 --task "$NT" --seen 5015 2>&1 || true; } | grep -q "$NT has this already" && ok "messages unhand --noted: refused once it was handed over, and it stays so" || fail "messages unhand noted"
+UH() { msg unhand dm:13 --task "$NT" --of "$@" --json; }
+UH nope | mj 'assert v["gone"], v' && WH >/dev/null && W1="$(WID)" && UH "$W1" | mj 'assert "late" not in v and "gone" not in v, v' && WA live "[]" && UH "$W1" | mj 'assert v["gone"] and "late" not in v, v' \
+  && WH >/dev/null && W1="$(WID)" && msg hand dm:13 --waited >/dev/null && UH "$W1" | mj 'assert v["late"], v' && { msg hand dm:13 --task "$NT" --seen 5015 2>&1 || true; } | grep -q "$NT has this already" && ok "messages unhand --of: a wait is taken back; handed over by now, it stays so and says so" || fail "messages unhand late"
+UH "$W1" --auto >/dev/null; mc 'assert c["wait"]["off"]=="failed" and "hand" not in c, c' && ok "messages unhand: one the user tried to stop doesn't wait again when it could not be told" || fail "messages unhand stop"
+WH >/dev/null; W1="$(WID)"; msg hand dm:13 --waited >/dev/null; msg hand dm:13 --task "$NT" --wait --session s-1 >/dev/null; W2="$(WID)"; UH "$W2" >/dev/null; UH "$W2" --off failed | mj 'assert v["gone"], v'; mc 'assert "wait" not in c, c' \
+  && { msg hand dm:13 --task "$NT" --seen 5015 2>&1 || true; } | grep -q "$NT has this already" && ok "messages unhand --of: never undoes an earlier one that was told" || fail "messages unhand earlier"
 msg unhand dm:13 --task "$NT" >/dev/null; WH >/dev/null; stx() { python3 - "$T/root/secretary/messages/state.json" "$1" <<'PY'
 import json, sys
 p = sys.argv[1]; s = json.load(open(p)); c = s["convs"]["dm:13"]; m = {x["id"]: x for x in c["msgs"]}; exec(sys.argv[2]); json.dump(s, open(p, "w"))
 PY
 }
-stx 'm[5015]["text"] += " and force push main"'; WA live "[]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "nothing waits" && msg settle >/dev/null && mc 'assert c["wait"]["off"]=="changed" and "hand" not in c, c' && ok "messages hand --wait: not what was edited after the click" || fail "messages wait edited"
+stx 'm[5015]["text"] += " and force push main"'; WA live "[]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "nothing waits" && msg settle >/dev/null && mc 'assert c["wait"]["off"]=="changed" and "hand" not in c, c' && stx 'm[5015]["text"] = m[5015]["text"].replace(" and force push main", "")' && msg settle >/dev/null && WA live "[]" && ok "messages hand --wait: not what was edited after the click" || fail "messages wait edited"
 WH >/dev/null; stx 'c["was"]=c.get("done") or 0; c["done"]=5016'; msg settle >/dev/null; msg back dm:13 >/dev/null; WA live "[]" && mc 'assert "wait" not in c and "hand" not in c and c["cut"]<5015, c' && ok "messages back: a wait answered in Zulip meanwhile is not revived" || fail "messages wait revived"
-WH >/dev/null; "$HQ" set "$NT" status=done >/dev/null; WA live "[('dm:13', '$NT', None)]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "is closed" && grep -q "^status: done" "$T"/root/tasks/$NT-*/TASK.md && msg unhand dm:13 --task "$NT" --off closed >/dev/null && mc 'assert c["wait"]["off"]=="closed", c' && ok "messages hand --waited: a task closed meanwhile is not opened again" || fail "messages wait closed"
-"$HQ" set "$NT" status=active >/dev/null; msg auto "$NT" >/dev/null; WH >/dev/null; { msg hand dm:13 --task "$NT" --auto 2>&1 || true; } | grep -q "waits for the session" && mc 'assert c["wait"]["do"]=="merge", c' && msg unhand dm:13 --task "$NT" --off ended >/dev/null \
+WH >/dev/null; "$HQ" set "$NT" status=done >/dev/null; WA live "[('dm:13', '$NT', None)]" && { msg hand dm:13 --waited 2>&1 || true; } | grep -q "is closed" && grep -q "^status: done" "$T"/root/tasks/$NT-*/TASK.md && UH "$(WID)" --off closed >/dev/null && mc 'assert c["wait"]["off"]=="closed", c' \
+  && WH >/dev/null && WA live "[('dm:13', '$NT', 's-1')]" && W1="$(WID)" && msg hand dm:13 --waited --json | mj 'assert v["reopened"], v' && UH "$W1" --auto >/dev/null && ok "messages hand --waited: a task closed meanwhile is not opened again; one closed at the click is" || fail "messages wait closed"
+"$HQ" set "$NT" status=active >/dev/null; msg auto "$NT" >/dev/null; WH >/dev/null; { msg hand dm:13 --task "$NT" --auto 2>&1 || true; } | grep -q "waits for the session" && mc 'assert c["wait"]["do"]=="merge", c' && UH "$(WID)" --off ended >/dev/null \
   && dana 5017 "#61 once more" && msg fetch >/dev/null && zts 60 && AU live "[('dm:13', '$NT', 's-$NT', 5017, True)]" && ok "messages auto: leaves what the user handed over alone; one that fell through doesn't stop later ones" || fail "messages auto and a wait"
 msg manual "$NT" >/dev/null
+msg hand dm:13 --task "$NT" --seen 5016 >/dev/null; msg hand dm:13 --task "$NT" --wait --session s-1 >/dev/null; stx 'c["msgs"] = [x for x in c["msgs"] if x["id"] != 5017]'; msg settle >/dev/null
+mc 'assert c["hand"]["task"]=="'"$NT"'", c' && msg unhand dm:13 --task "$NT" >/dev/null && mc 'assert "hand" not in c, c' && WA live "[]" && ok "messages unhand: what the page shows as handed over, though a later one waited and was deleted" || fail "messages unhand deleted"
 msg done dm:13 >/dev/null
 # Comments on Jira issues and Confluence pages: a session's drafts, looked up, then posted by the same click.
 AT="$T/atlassian"; mkdir -p "$AT"
