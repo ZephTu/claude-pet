@@ -963,7 +963,7 @@ up in both.
 | --- | --- |
 | `list` (the default) | the conversations waiting and the drafts; `--json` prints `view.json` |
 | `on`, `off` | the switch |
-| `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out unless the feed's `bots` is on; never @-mentions). Claude Pet runs it every 3 minutes |
+| `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out unless the feed's `bots` is on; never @-mentions). It also reads the 200 newest messages it holds again (one request, `message_ids`: Zulip 10 or later), so one edited or deleted on Zulip since is edited or gone here. Claude Pet runs it every 3 minutes |
 | `reply KEY`, `ai KEY` | a draft for the conversation: empty, or written by one model call (`sonnet`; `"messages": {"model": …}` in `hq.json`) |
 | `review KEY --url PR` | a task and session for a GitHub PR linked in it, by the rules of the duty whose Auto intake covers the repository; an open task on the PR is used instead |
 | `done KEY`, `back KEY` | folds the conversation away, and brings it back. Zulip's unread marks stay as they are |
@@ -997,7 +997,8 @@ mistakes and is not a security boundary, since a program that can read the zulip
 draft is marked as going out before Zulip is called and never retried by itself. One that failed is a
 draft again, with why; one whose answer was lost says it may have gone out (and counts as sent once a
 fetch finds it). Nothing is sent after the zuliprc changed to another account, until a fetch. A message
-that came in unseen just before yours went out still shows as new.
+that came in unseen just before yours went out still shows as new. A draft says so when somebody
+wrote again after it (`late`), or edited what it answers (`fixed`); an edit alone brings no conversation back.
 
 State is in `<root>/secretary/messages/` (readable by you only): `state.json`, `view.json` (what the
 board reads, rewritten with every change) and `img/`. A conversation quiet for 30 days is forgotten; a

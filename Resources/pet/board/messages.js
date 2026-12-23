@@ -147,7 +147,7 @@ function mxFetched() {
 const clipText = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
 
 function mxMsg(m) {
-  return `<div class="mx-m ${m.me ? "me" : ""}"><span class="w">${m.me ? T("You", "我") : esc(m.who)} ${mxWhen(m.ts)}</span>${mxText(m)}</div>`;
+  return `<div class="mx-m ${m.me ? "me" : ""}"><span class="w">${m.me ? T("You", "我") : esc(m.who)} ${mxWhen(m.ts)}${m.edited ? ` · <span title="${mxWhen(m.edited)}">${T("edited", "已编辑")}</span>` : ""}</span>${mxText(m)}</div>`;
 }
 function mxConv(c) {
   const old = c.msgs.filter((m) => m.id <= c.cut), now = c.msgs.filter((m) => m.id > c.cut);
@@ -238,7 +238,7 @@ function mxDraft(d) {
   if (d.ch === "email") return mxMail(d, head, from);
   return `<article class="mx" id="mxd-${id}">${head}
     ${d.late ? `<div class="mx-warn">${d.late.n > 1 ? T(`${d.late.n} more messages came in after this was written, the last: “${esc(d.late.text)}”`, `写完草稿后，对方又发了 ${d.late.n} 条，最后一条：“${esc(d.late.text)}”`)
-      : T(`Another message came in after this was written: “${esc(d.late.text)}”`, `写完草稿后，对方又发了一条：“${esc(d.late.text)}”`)}</div>` : ""}${d.err ? `<div class="mx-warn bad">${esc(mxErr(d.err, d.ch))}</div>` : ""}
+      : T(`Another message came in after this was written: “${esc(d.late.text)}”`, `写完草稿后，对方又发了一条：“${esc(d.late.text)}”`)}</div>` : ""}${d.fixed ? `<div class="mx-warn">${T(`A message was edited after this was written; it now says: “${esc(d.fixed.text)}”`, `写完草稿后，对方改过前面的消息，现在是：“${esc(d.fixed.text)}”`)}</div>` : ""}${d.err ? `<div class="mx-warn bad">${esc(mxErr(d.err, d.ch))}</div>` : ""}
     ${d.to ? "" : `<input data-key="${esc(toKey)}" aria-label="${d.ch ? T("Comment on", "评论到") : T("To", "收件人")}" placeholder="${d.ch === "jira" ? T("Issue key or link", "Jira 单号或链接") : d.ch ? T("Page link", "页面链接") : T("Full name on Zulip", "Zulip 上的全名")}" value="${esc(to)}">`}
     <textarea class="grow" data-key="${esc(key)}" rows="2" aria-label="${d.ch ? T("Comment on", "评论到") : T("Message to", "发给")} ${esc(d.name)}" placeholder="${d.ch ? T("Write a comment…", "写评论…") : T("Write a reply…", "写回复…")}">${esc(text)}</textarea>
     <div class="mx-row"><button class="btn small primary" data-action="mx-send" data-id="${id}" data-name="${esc(to)}" data-ch="${esc(d.ch || "")}" ${text.trim() && to.trim() && !mx.busy.has(d.id) ? "" : "disabled"}>${mxSendTo(to, d.ch)}</button><span class="src">${from}</span></div></article>`;
