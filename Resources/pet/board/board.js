@@ -1489,16 +1489,23 @@ const doBlocked = (t) => liveFor(t.id).filter(canMessage).find(onPrompt) || null
 // Hand a task something to do: as a message to its live session (queued when it is busy), or
 // to a new session started the way "New session" would, when none can take one. Nothing goes to
 // a session stopped on a prompt. `key` marks the button that asked, so it can say who got it.
+// Returns who has it, { session, started: a new one }, or nothing when nobody does.
 async function handOff(t, key, message, prompt, started) {
   if (!t || ui.handing.has(key)) return;
+  let got;
   ui.handing.add(key);
   render();
   try {
     const s = doTarget(t);
     if (s) {
       const busy = s.state === "busy";
-      await api("send", { session: s.sessionId, text: message, queue: busy, ...sendExtra(s) });
+      // Typed in with no turn seen to start, or no answer from the Mac: it may well be there, so it
+      // counts as given. Sending it again could deliver it twice.
+      const r = await apiObj("send", { session: s.sessionId, text: message, queue: busy, outbox: true, ...sendExtra(s) })
+        .catch((e) => { if (e.lost) return { unsure: true, error: String(e.message || e) }; throw e; });
+      got = { session: s.sessionId };
       ui.handed[key] = { to: s.title || s.project, at: Date.now() };
+      if (r.unsure) return toast(T(`May not have gone in: ${r.error || ""}`, `可能没提交：${r.error || ""}`), true), got;
       toast(T(`${busy ? "Queued for" : "Sent to"} ${s.title || s.project}`, `${busy ? "已排队发给" : "已发给"} ${s.title || s.project}`));
     } else if (doBlocked(t)) {
       throw new Error(`${doBlocked(t).title || doBlocked(t).project}: ${ON_PROMPT()}`);
@@ -1506,7 +1513,10 @@ async function handOff(t, key, message, prompt, started) {
       const dir = await ensureLaunchDir(t);
       if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
       const place = launchPlace();
-      const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() });
+      const r = await apiObj("launch", { task: t.id, title: t.title, dir, where: place, prompt, skip: skipPerms(), focus: !stayOnBoard() })
+        .catch((e) => { if (e.lost) return { lost: String(e.message || e) }; throw e; });
+      if (r && r.lost) return toast(T(`A session may have started: ${r.lost}`, `session 可能已经开了：${r.lost}`), true), { started: true };
+      got = { session: r && r.session, started: true };
       stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       ui.handed[key] = { to: T("a new session", "新 session"), at: Date.now() };
       toast(started(PLACES[place]));
@@ -1514,6 +1524,7 @@ async function handOff(t, key, message, prompt, started) {
     }
   } catch (e) { toast(String(e.message || e), true); }
   finally { ui.handing.delete(key); render(); }
+  return got;
 }
 function doTodo(taskId, text) {
   const t = taskById(taskId);
@@ -3304,7 +3315,7 @@ function taskFoot(t) {
       ${fold ? "" : askReply(t, away) + asks.map((a) => askCard(t, a, { inTask: true, group: true, sharedTarget: true, dock: true })).join("")}</div>` : "";
   const btn = `<button class="btn small primary" data-action="tw-send" data-task="${esc(t.id)}" title="${T("Send (⌘Enter)", "发送（⌘回车）")}" ${footOff(t) ? "disabled" : ""}>${footWords(t)}</button>`;
   // The messages it wrote for you to send, open for editing unless a question comes first (messages.js).
-  const out = typeof mxDock === "function" ? mxDock(t, asks.length > 0 && !fold) : "";
+  const out = typeof mxDock !== "function" ? "" : mxIn(t, asks.length > 0 || mxOfTask(t).length > 0) + mxDock(t, asks.length > 0 && !fold);
   if (!m) return out + dock + (asks.length && !fold ? `<div class="send pfoot"><span class="spacer"></span>${btn}</div>` : "");
   return bars + out + dock + peekFoot(m, { button: btn, hint: asks.length && !fold ? T("Add a line — it goes with the answers you picked", "补充一句，和选好的回答一起发") : "" });
 }
@@ -3330,6 +3341,7 @@ function drawTaskFoot() {
   restoreTextScrolls(box, ts);
   for (const [q, top] of docks) if (top && box.querySelector(q)) box.querySelector(q).scrollTop = top;
   if (pinned) body.scrollTop = body.scrollHeight;
+  if (typeof mxLoadPics === "function") mxLoadPics();
   paintArmed();
 }
 // Typing in a question's box: its tag, its edge and Send change in place (see noteFlip).
@@ -3800,6 +3812,7 @@ function renderTaskBody(t) {
             <button class="lnk ${resEdit ? "on" : ""}" data-action="toggle-res" data-task="${esc(t.id)}">${resEdit ? T("Done", "完成") : refs.length ? T("Edit", "编辑") : T("+ Add", "+ 添加")}</button>
           </dd>
         </dl>
+        ${typeof mxAuto === "function" ? mxAuto(t) : ""}
         ${resEdit ? `<div class="res">
           <div class="row nowrap"><input class="note" data-key="${k("addref")}" data-task="${esc(t.id)}" data-enter="addref" placeholder="${T("URL, or QA-123, repo#45", "网址，或 QA-123、repo#45")}" value="${esc(draft(k("addref")))}">
             <button class="btn small" data-action="add-ref" data-task="${esc(t.id)}">${T("Add", "添加")}</button></div>
@@ -7114,6 +7127,7 @@ document.addEventListener("change", (ev) => {
   if (el.type === "checkbox" && d.key) { ui.drafts[d.key] = el.checked; saveDrafts(); return; }
   if (d.action === "launch-place") { savePref("hq-launch", el.value); return render(); }
   if (d.action === "mx-pref") return messagesSwitch(el.checked);
+  if (d.action === "mx-auto") return messagesAuto(d.task, el.checked);
   if (d.action === "watch-pref") { savePref("hq-watch", el.checked ? "1" : "0"); return render(); }
   if (d.action === "skip-perms") { savePref("hq-skip-perms", el.checked ? "1" : "0"); return render(); }
   if (d.action === "remote-tailnet") {
@@ -7557,6 +7571,7 @@ function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
   if (el.closest(".qform")) return near(".qform", "qa-send");   // your own words for a question: Send answers
   if (/^mx:/.test(el.dataset.key || "")) return near(".mx", "mx-send");   // a message to somebody: its own Send
+  if (/^mxn:/.test(el.dataset.key || "")) return near(".mx-go", "mx-hand");   // a word for Claude about one: hand it over
   if (el.closest("#tw-foot")) return near("#tw-foot", "tw-send");   // a task's window: one Send for all of it
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop
   if (el.closest(".prompt-foot")) return near(".prompt-foot", "plan-feedback");
@@ -7865,7 +7880,7 @@ document.addEventListener("mousemove", (ev) => {
   if (ui.pointerDown && ev.buttons === 0) { ui.pointerDown = false; flushPending(); }
 }, true);
 document.addEventListener("mouseover", (ev) => {
-  const over = Boolean(ev.target.closest && ev.target.closest('.approve, [data-action="mx-send"]'));
+  const over = Boolean(ev.target.closest && ev.target.closest('.approve, [data-action="mx-send"], [data-action="mx-hand"]'));
   if (over === Boolean(ui.overApprove)) return;
   ui.overApprove = over;
   if (!over) flushPending();
