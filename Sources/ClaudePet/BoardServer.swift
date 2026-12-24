@@ -12,7 +12,7 @@ import WebKit
 @MainActor
 enum BoardPrefs {
     /// The page's own storage keys; the values are the strings it stores ("1"/"0", "orca"…).
-    static let keys = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch"]
+    static let keys = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-worktrees"]
     private static let defaultsKey = "boardSharedPrefs"
 
     static var current: [String: String] {

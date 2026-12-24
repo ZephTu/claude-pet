@@ -10,7 +10,7 @@ import Foundation
 enum PetBoard {
     static var file: URL { HookEmit.baseDirectory.appending(path: "board.json") }
     /// The page's own storage keys (BoardPrefs.keys on the Mac).
-    static let prefKeys = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch"]
+    static let prefKeys = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-worktrees"]
 
     private static func load() -> [String: Any] {
         guard let data = try? Data(contentsOf: file),
