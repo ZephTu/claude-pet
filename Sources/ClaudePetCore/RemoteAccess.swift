@@ -474,6 +474,8 @@ public enum RemoteAccess {
         // Asks, todos and the cards themselves.
         "resolve", "reopen", "snooze", "delivered", "todo", "todo-date", "finish", "watch", "set", "log", "focus", "project", "ref",
         "workdir", "continue", "addtodo", "bind", "unbind", "new",
+        // Worktrees finished work left behind: what there is, and removing the ones picked.
+        "worktrees", "worktrees-do",
         // Quick notes.
         "note-add", "note-sort", "note-move", "note-drop", "note-restore",
         // The Messages page: reading it, and replying from it.

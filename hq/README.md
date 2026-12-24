@@ -154,7 +154,7 @@ board's top bar. Its source is `Resources/pet/board/guide.html`.
 ```
 
 Or from a shell: `hq board`, `hq show T-012`, `hq asks`, `hq ask resolve T-012.3 drop`,
-`hq project list|show|brief|add|set|paths|rename|remove|auto|order` (see Projects), `hq ask reopen T-012.3`, `hq ask snooze T-012.3 [--until 2026-11-22T09:00] [--note WHY]` (Later: hidden until then — tomorrow by default; `--until ""` brings it back; `hq ask resolve T-012.3 later [until DATE]` is the same), `hq ref add|pin|remove|restore T-012 <url>`, `hq continue T-012 [--title TITLE] [--json]` (Card budget, below), `hq workdir add|remove T-012 <folder>` (the task's workdirs; New session starts in the first; `remove` prints `{"removed": [{i, path}]}` and `hq workdir restore T-012 '<that JSON>'` puts them back at the same place), `hq trust <folder> [--accept]` (whether Claude Code trusts a folder; see Starting sessions from the board), `hq peek <session-id-prefix> [--meta] [--tool ID] [--commands]` (live or ended), `hq history T-012` (the task's sessions, newest first, with what resuming one needs; `--json` rows carry `terminal`, the kind of terminal the session last ran in as Claude Pet's hook records it in `~/.claude/pet/terminals/<session-id>`, or null),
+`hq project list|show|brief|add|set|paths|rename|remove|auto|order` (see Projects), `hq ask reopen T-012.3`, `hq ask snooze T-012.3 [--until 2026-11-22T09:00] [--note WHY]` (Later: hidden until then — tomorrow by default; `--until ""` brings it back; `hq ask resolve T-012.3 later [until DATE]` is the same), `hq ref add|pin|remove|restore T-012 <url>`, `hq continue T-012 [--title TITLE] [--json]` (Card budget, below), `hq workdir add|remove T-012 <folder>` (the task's workdirs; New session starts in the first; `remove` prints `{"removed": [{i, path}]}` and `hq workdir restore T-012 '<that JSON>'` puts them back at the same place), `hq worktrees [list|scan|remove|restore|keep|fine]` (Cleaning up worktrees, below), `hq trust <folder> [--accept]` (whether Claude Code trusts a folder; see Starting sessions from the board), `hq peek <session-id-prefix> [--meta] [--tool ID] [--commands]` (live or ended), `hq history T-012` (the task's sessions, newest first, with what resuming one needs; `--json` rows carry `terminal`, the kind of terminal the session last ran in as Claude Pet's hook records it in `~/.claude/pet/terminals/<session-id>`, or null),
 `hq todo T-012 2 done`, `hq set T-012 status=blocked "next=wait for token"` (`status=` also takes the board's column names: `ready` = active, `needs-you` = waiting-on-me), `hq log T-012 "…"`, `hq garden` (Tidying the board, under Secretary), `hq doctor [--fix]` (Checking HQ itself, below).
 
 ### Where things stand: `hq status`
@@ -461,6 +461,36 @@ card titled `<title> (follow-up)` / `（后续）` with the task's project, fold
 links; they are `[-]` on the old card, and each card's log names the other. The new card takes the
 old one's place in Focus. Without `--status` it settles what a closed card was closed with. The
 board asks for each todo when you close a task, and calls this.
+
+### Cleaning up worktrees: `hq worktrees`
+
+Working in a git worktree per task leaves a folder behind each time, mostly build output.
+`hq worktrees scan` looks at the linked worktrees of every repository that a card's workdirs or a
+project's paths name, and sorts them; `hq worktrees [list]` shows the last look (`--json` for the board):
+
+| Group | Means |
+| --- | --- |
+| Can go (`ok`) | its commits are in the default branch (as last fetched) or in one of your merged PRs, nothing is uncommitted, its tasks are closed, no program runs in it, and what git ignores in it can be made again |
+| Look first (`look`) | it holds ignored files found nowhere else, commits that aren't merged, or nothing says what it was for (no PR of its branch, no card) |
+| In use (`use`) | an open task or PR, uncommitted changes, a program running in it, commits on no branch, another worktree inside it |
+| Kept (`keep`) | locked with `git worktree lock` |
+
+A worktree belongs to a card that has it as a workdir, or whose number is in its folder's or
+branch's name (`app-t194b`) and that works in the same repository. PRs are read with `gh` (your own,
+the latest 500). "Can be made again" is a list of build and cache names (`WT_REGEN_RE`), compiled
+programs, links, and files identical to the main checkout's. Worktrees in a session's scratch folder
+(`/tmp/claude-…`) are left out.
+
+- `hq worktrees remove PATH… [--look]` looks at each again, then runs `git worktree remove`, never
+  with `--force`. Branches stay. One to look at needs `--look`; the board passes `--sig`, what the user was
+  shown, and one that reads differently now is left. It also prunes entries of folders deleted by hand.
+- `restore PATH` checks a removed one's branch out in the same place again (removals are remembered
+  for 30 days); files git ignored don't come back.
+- `keep` / `unkeep PATH` locks and unlocks it. `fine` / `unfine PATH`: the ignored files it was held
+  back for may go in every worktree of that repository.
+- `scan --task T-012` looks at one card's; `scan --older 24` only looks when the last look is older
+  than that many hours, or a task it found open was closed since. Claude Pet runs that every 15
+  minutes; it only looks. Settings → Sessions turns it off.
 
 ### Card budget: HISTORY.md and `hq continue`
 
@@ -1228,6 +1258,7 @@ bindings, todo-seen.json and lock files — shared by every root — are neither
 └── state/
     ├── sessions.json         session id → bound task, delivery cursor, turn start, finished
     ├── todo-seen.json        "T-012|todo text" → when an unstamped todo was first seen
+    ├── worktrees.json        the last look of `hq worktrees`, what was removed, paths that may go
     ├── replies/              <session id>.json: a bound session's last reply (14 days)
     └── locks/                one lock file per card, project and HQ-wide write (`hq doctor --fix` prunes)
 ```
@@ -1265,6 +1296,7 @@ and reaches a later one with an import inside the function that needs it.
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |
 | `finish` | `hq finish` |
+| `worktrees` | `hq worktrees`: sorting, removing and restoring what finished work left behind |
 | `peek`, `onboard`, `status`, `garden`, `reports` | live sessions and Peek, scan/import, status, garden, the secretary's reports |
 | `board`, `commands` | `hq board` / `hq show`, and the small card commands |
 | `hooks`, `cli` | the hook entry, and the command line |

@@ -151,6 +151,7 @@ function askClose(id, status) {
   if (ui.orcaAsk) closeOrcaAsk();
   if (ui.finishAsk) answerFinishAsk(null);
   if (ui.trustAsk) closeTrustAsk();
+  if (ui.wtAsk) answerWtAsk(false);
   const t = taskById(id);
   ui.closeAsk = { task: id, status, dflt: (status || t.status) === "abandoned" ? "drop" : "move", picks: {}, busy: false };
   render();   // draws it

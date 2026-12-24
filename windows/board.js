@@ -45,7 +45,7 @@ const SORT_TIMEOUT = 180000;
 const TTL = { board: 2000, sessions: 2000, status: 2000 };
 const READ_ONLY = new Set(["board", "sessions", "status", "agents", "pet", "peek", "seen", "card-seen", "commands",
   "peek-tool", "history", "prompt", "read-doc", "find-file", "files", "read-asset", "remote", "phrase-suggest", "jobs", "job-detail", "job-preview",
-  "secretary", "intake-job"]);
+  "secretary", "intake-job", "worktrees"]);
 // Not starting with "-": an id is passed as an argument, and must not read as an option.
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -718,6 +718,14 @@ async function perform(body, win) {
       for (const k of ["move", "drop", "done"]) for (const t of Array.isArray(body[k]) ? body[k] : []) args.push(`--${k}=${t}`);
       return hq(args.concat(["--", str(body, "task")]));
     }
+    case "worktrees": return hq(["worktrees", "--json", "--", "list"]);
+    case "worktrees-do": {
+      // Cleaning up after finished work (as BoardWindow.swift): hq looks at a folder again first.
+      const act = str(body, "action"), where = str(body, "path"), task = str(body, "task");
+      if (act === "scan") return hq(["worktrees", "--json"].concat(task ? [`--task=${task}`] : [], ["--", "scan"]), 300000);
+      if (!["remove", "restore", "keep", "unkeep", "fine", "unfine"].includes(act) || !where) return { error: "unknown worktrees action" };
+      return hq(["worktrees", "--json"].concat(act === "remove" ? [`--sig=${str(body, "sig")}`] : [], ["--", act, where]), 660000);
+    }
     case "watch": {
       switch (str(body, "action")) {
         case "add": {
@@ -953,7 +961,23 @@ async function tellSession(sid, text) {
   // Ended at its timeout: the words may be in — sending again could double them.
   return !r.error || r.timedOut === true;
 }
+// ---- hq worktrees: hq looks once a day, and soon after a task is closed, for worktrees finished work
+// left behind (WorktreesController.swift). Only looks: removing is the user's click on the board.
+async function lookWorktrees() {
+  try {
+    const store = await board({ op: "store" });
+    if (((store.result || {}).prefs || {})["hq-worktrees"] !== "0") {
+      const r = await hq(["worktrees", "--json", "--older=24", "--", "scan"], 300000);
+      if (!r.error && JSON.parse(r.result).looked) { dropReads(); onChanged(); }
+    }
+  } catch (_) { /* hq missing, or one without it */ }
+  startWorktrees(900000);
+}
+function startWorktrees(delay) {
+  const t = setTimeout(lookWorktrees, delay);
+  if (t.unref) t.unref();
+}
 const dropReads = () => { for (const k of ["board", "sessions", "status"]) kept.delete(k); };
 
-module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startWatch: () => checkWatch(20000),
+module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startWatch: () => { checkWatch(20000); startWorktrees(120000); },
   HQ_CONFIG: path.join(HQ_DIR, "config.json") };

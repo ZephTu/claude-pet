@@ -459,6 +459,14 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             case "sent": return await hq(["watch", "--session=\(str("session"))", "--", "sent"] + ((body["ids"] as? [String]) ?? []))
             default: return (nil, "unknown watch action")
             }
+        case "worktrees": return await hq(["worktrees", "--json", "--", "list"])
+        case "worktrees-do":
+            // Cleaning up after finished work: the user picked it on the board. hq looks at a folder
+            // again before removing it, and leaves one that isn't as it was shown (`sig`).
+            let act = str("action"), path = str("path")
+            if act == "scan" { return await hq(["worktrees", "--json"] + (str("task").isEmpty ? [] : ["--task=\(str("task"))"]) + ["--", "scan"], timeout: 300) }
+            guard ["remove", "restore", "keep", "unkeep", "fine", "unfine"].contains(act), !path.isEmpty else { return (nil, "unknown worktrees action") }
+            return await hq(["worktrees", "--json"] + (act == "remove" ? ["--sig=\(str("sig"))"] : []) + ["--", act, path], timeout: 660)
         case "set":
             let fields = (body["fields"] as? [String]) ?? []
             guard !fields.isEmpty else { return (nil, L("no fields", "没有要改的字段")) }

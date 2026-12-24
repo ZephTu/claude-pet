@@ -75,7 +75,7 @@ JENKINS_FAILED = ("FAILURE", "ABORTED", "UNSTABLE", "NOT_BUILT")
 _same_step = "merge|review|approve|land|close|resolve|fix|verify"
 AUTOCLOSE_AFTER = re.compile(
     _ascii_word(rf"then|after(?:wards)?|and(?!\s+(?:{_same_step}))") +
-    "|然后|之后|以后|随后|再|后[：:，,]|(?<![今最前背稍售])后\s*(?![续端台面果天来])[^\s。.…]|(?<!合)并(?!合并|合入|关闭|关掉|解决|修复|验证|跟进)|[;；]", re.I)
+    r"|然后|之后|以后|随后|再|后[：:，,]|(?<![今最前背稍售])后\s*(?![续端台面果天来])[^\s。.…]|(?<!合)并(?!合并|合入|关闭|关掉|解决|修复|验证|跟进)|[;；]", re.I)
 AUTOCLOSE_LINK_MARK = " \x00link\x00 "
 
 

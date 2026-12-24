@@ -100,7 +100,7 @@ const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.termina
 // How sessions start (skip permissions, where they open) and what finishing a task does to its
 // live sessions are one choice for the Mac's board and every phone's: the app keeps it
 // (BoardPrefs), and the "pet" read brings it with every refresh.
-const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch"];
+const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-worktrees"];
 let sharedPrefs = null;   // null until the first read
 // A choice just made, until a read started after its save brings it back (one sent before has the
 // old value): key → { value, after: the last read started when the save landed }.
@@ -1442,7 +1442,7 @@ async function startSession(op, args, call = apiObj) {
   if (!pick) return { cancelled: true };
   return pick === "yes" ? call(op, { ...args, trust: "yes", folder: r.folder }) : there(args);
 }
-const questionUp = () => Boolean(ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk);
+const questionUp = () => Boolean(ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk || ui.wtAsk);
 const ANSWER_THERE = (r) => T(`Answer Claude Code's question in ${r.answerIn}: pick Yes (No is selected)`, `去 ${r.answerIn} 里回答 Claude Code 的提问：选 Yes（默认选中的是 No）`);
 function askTrust(r, noTerminal) {
   const box = $("#confirm");
@@ -1782,7 +1782,7 @@ function renderCounts() {
     (asks || mine || later || loose ? `<span class="sgroup jump" data-action="mode" data-m="needs" title="${T("Open Needs you", "打开 Needs you")}">` +
       [asks ? np(asks, T(`ask${asks === 1 ? "" : "s"}`, "个问题")) : "", mine ? np(mine, T(`todo${mine === 1 ? "" : "s"}`, "条待办")) : "",
        loose ? np(loose, T(`unsorted note${loose === 1 ? "" : "s"}`, "条未分拣")) : ""].filter(Boolean).join(" · ") +
-      `${later ? `<span class="sp">${T(`${later} for later`, `${later} 条稍后再答`)}</span>` : ""}</span>` : "");
+      `${later ? `<span class="sp">${T(`${later} for later`, `${later} 条稍后再答`)}</span>` : ""}</span>` : "") + wtChip();
   $("#quota").innerHTML = usageChips();
 }
 // The page leaves room under it for the status bar, which on a phone can take a few lines.
@@ -3968,13 +3968,14 @@ async function setStatus(id, status, settle, saved) {
   if (ui.statusPending[id] === pend) pend.after = ui.readNo;
   if (!latest()) return true;
   const words = settle ? closedWords(id, done, true) : T("Status saved", "状态已保存");
-  if (live.length && finishStop() === "stop") { await stopAll(live, words + T("; ", "；")); return true; }
+  if (live.length && finishStop() === "stop") { await stopAll(live, words + T("; ", "；")); wtAfterClose(id); return true; }
   toast(words);
   // Asked as soon as the status is saved, from the sessions the board already has: on a phone over
   // a slow link, reading the whole board back first kept it from showing for many seconds.
-  if (live.length && finishStop() === "ask" && !ui.closeAsk) { if (ui.orcaAsk) closeOrcaAsk(); if (ui.trustAsk) closeTrustAsk(); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
+  if (live.length && finishStop() === "ask" && !ui.closeAsk) { if (ui.orcaAsk) closeOrcaAsk(); if (ui.trustAsk) closeTrustAsk(); if (ui.wtAsk) answerWtAsk(false); ui.finishAsk = { task: id, status }; drawFinishAsk(); }
   await refresh();
   if (ui.finishAsk && ui.finishAsk.task === id) drawFinishAsk();   // the sessions as they are now
+  else if (!isOpen({ status })) wtAfterClose(id);   // otherwise once that is answered
   return true;
 }
 // The question, in its own small window over the board. Its list is the task's sessions at the
@@ -4018,7 +4019,8 @@ function answerFinishAsk(stop) {
   ui.finishAsk = null;
   drawFinishAsk();
   const live = a && stop ? liveFor(a.task) : [];
-  if (live.length) return stopAll(live, remember ? T("Remembered; ", "已记住；") : "");
+  if (live.length) return stopAll(live, remember ? T("Remembered; ", "已记住；") : "").then(() => wtAfterClose(a.task));
+  if (a && stop !== null) wtAfterClose(a.task);
   if (remember) { toast(T("Remembered — finishing a task leaves its sessions running", "已记住——以后结束任务时不停 session")); render(); }
 }
 
@@ -4047,7 +4049,7 @@ function sessionFinishes() {
   for (const [id, finishers] of byTask) {
     const t = taskById(id), live = liveFor(id), mode = finishStop();
     if (t && !isOpen(t) && live.length && mode === "ask") {
-      if (ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk) continue;   // one question at a time; this one waits for the next refresh
+      if (questionUp()) continue;   // one question at a time; this one waits for the next refresh
       ui.finishAsk = { task: id, status: t.status, auto: true };
       drawFinishAsk();
     } else if (t && !isOpen(t) && live.length && mode === "stop") {
@@ -4249,6 +4251,7 @@ function renderSessionSettings() {
     ${row(T("Watch builds and PRs", "自动盯构建和 PR"), T("Every few minutes, look at the PRs, Jenkins builds and Jira issues your tasks wait for, and tell the task's session when one has a result, fails or runs far too long. A session that has ended is not resumed by itself: its card gets a button", "每隔几分钟看一次任务在等的 PR、Jenkins 构建和 Jira 单，有结果、失败或跑得太久时告诉它的 session。已结束的 session 不会自动恢复，卡片上会出现按钮"),
       `<input type="checkbox" data-action="watch-pref" ${pref("hq-watch", "1") !== "0" ? "checked" : ""}>`)}
     ${typeof messagesSetting === "function" ? messagesSetting(row) : ""}
+    ${wtSetting(row)}
     ${row(T("Finishing a task", "结束任务时"), T("When you set a task to done or abandoned here and it still has live sessions", "在看板上把任务改成 done 或 abandoned、它还有 session 在跑时"),
       `<select class="bind" data-action="finish-stop-pref">${[["ask", T("Ask each time", "每次问")], ["stop", T("Stop its sessions", "停掉它的 session")], ["keep", T("Leave them running", "不停")]].map(([k, v]) => `<option value="${k}" ${finishStop() === k ? "selected" : ""}>${v}</option>`).join("")}</select>`)}
     ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane (Focus and a project's page), the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；每一列里（Focus 和项目页），session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
@@ -5317,6 +5320,7 @@ document.addEventListener("mousedown", (ev) => {
   if (ui.closeAsk && ev.target === $("#confirm")) return ui.closeAsk.busy ? undefined : endCloseAsk();
   if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
   if (ui.trustAsk && ev.target === $("#confirm")) return closeTrustAsk();
+  if (ui.wtAsk && ev.target === $("#confirm")) return answerWtAsk(false);
   if (ui.modal && ev.target === $("#modal")) closePeek();
   if (ui.drawer && ev.target === $("#drawer")) {   // around a task's window
     if (document.activeElement && document.activeElement.tagName === "SELECT") document.activeElement.blur();   // (render() waits for a dropdown)
@@ -6072,7 +6076,7 @@ async function pumpResume(sid, head) {
       if (r.cancelled) return end("failed", r.busy ? ASK_FIRST() : T("not resumed", "没有恢复"));
       if (r.silent) return end("unsure", T("no answer about resuming it — check its terminal", "一直没等到恢复的结果——去它的终端看一眼"));
       if (r.orcaAsleep) {
-        if (ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk) return end("failed", ASK_FIRST());
+        if (questionUp()) return end("failed", ASK_FIRST());
         head.state = "wait"; head.hold = true;
         ui.orcaAsk = { task: b.task, session: sid, dir: b.dir, name: b.name, where: b.place, pick: false, trust: r.answerIn ? "terminal" : "" };
         drawOrcaAsk();
@@ -6545,7 +6549,7 @@ document.addEventListener("click", async (ev) => {
         } else if (r.orcaAsleep) {
           asked = true;
           // One question at a time: the finish question is up — this waits for it.
-          if (ui.finishAsk || ui.closeAsk || ui.trustAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true), obHeld(d.session, ASK_FIRST());
+          if (ui.finishAsk || ui.closeAsk || ui.trustAsk || ui.wtAsk) toast(T("Answer the question on screen first, then Resume again", "先回答屏幕上的问题，再点 Resume"), true), obHeld(d.session, ASK_FIRST());
           else { ui.orcaAsk = { task: d.task, session: d.session, dir: d.dir || "", name: d.name || "", where: place, pick: d.pick === "1", trust: r.answerIn ? "terminal" : "" }; drawOrcaAsk(); }
         } else if (r.orcaNoTab) {
           obHeld(d.session, r.message || T("Orca couldn't open a tab", "Orca 开不了标签页"));
@@ -6575,6 +6579,8 @@ document.addEventListener("click", async (ev) => {
       const m = document.querySelector(".dsplit .menu");
       return m && m.scrollIntoView({ block: "nearest" });
     }
+    case "wt-open": case "wt-look": case "wt-fold": case "wt-back": case "wt-list": case "wt-sure": case "wt-go": case "wt-keep": case "wt-unkeep":
+    case "wt-fine": case "wt-restore": case "wt-ask-keep": case "wt-ask-go": return wtClick(d);
     case "date-pick": return pickDate(d);
     case "later-todos": ui.laterTodos = !ui.laterTodos; return render();
     case "watch-add": return watchAdd(d.task);
@@ -7190,6 +7196,8 @@ document.addEventListener("change", (ev) => {
   if (d.action === "mx-pref") return messagesSwitch(el.checked);
   if (d.action === "mx-auto") return messagesAuto(d.task, el.checked);
   if (d.action === "watch-pref") { savePref("hq-watch", el.checked ? "1" : "0"); return render(); }
+  if (d.action === "wt-pref") { savePref("hq-worktrees", el.checked ? "1" : "0"); return render(); }
+  if (d.action === "wt-sel") return wtPick(el);
   if (d.action === "skip-perms") { savePref("hq-skip-perms", el.checked ? "1" : "0"); return render(); }
   if (d.action === "remote-tailnet") {
     // A Tailscale code shown unused is cancelled with it, as Hide the code would.
@@ -7657,6 +7665,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.launchMenu) { ev.preventDefault(); ui.launchMenu = null; return render(); }
   if (ev.key === "Escape" && ui.orcaAsk) { ev.preventDefault(); return closeOrcaAsk(); }
   if (ev.key === "Escape" && ui.trustAsk) { ev.preventDefault(); return closeTrustAsk(); }
+  if (ev.key === "Escape" && ui.wtAsk) { ev.preventDefault(); return answerWtAsk(false); }
   if (ev.key === "Escape" && ui.resumeMenu) { ev.preventDefault(); ui.resumeMenu = null; return render(); }
   if (ev.key === "Escape" && ui.unreadPop) { ev.preventDefault(); ui.unreadPop = false; return render(); }
   // Reading a document (last clicked in the reading area): Esc leaves the window beside it open.

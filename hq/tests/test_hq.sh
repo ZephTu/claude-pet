@@ -4198,6 +4198,65 @@ chmod 700 "$TR/ro"
 echo '{"projects": [' > "$TR/cfg/.claude.json"
 tr_is "$TR/new" trusted null && { TQ --accept "$TR/new" 2>&1 || true; } | grep -q "can't read" && grep -q '^{"projects": \[$' "$TR/cfg/.claude.json" && ok "trust: a config it can't read is left alone" || fail "trust broken config"
 
+# ---- hq worktrees: what finished work left behind, and removing it — an HQ and repositories of its own.
+WR="$(cd "$T" && mkdir -p wtrees && cd wtrees && python3 -c 'import os; print(os.path.realpath(os.getcwd()).replace(os.sep, "/"))')"
+mkdir -p "$WR/root/tasks" "$WR/bin"
+WQ() { PATH="$(pd "$WR/bin"):$PATH" HQ_ROOT="$WR/root" "$HQ" worktrees "$@"; }
+wr_card() { mkdir -p "$WR/root/tasks/$1-x"; printf -- '---\nid: %s\ntitle: "x"\nstatus: %s\nupdated: 2026-01-01\nworkdirs: ["%s"]\nrefs: []\nsessions: []\n---\n' "$1" "$2" "$3" > "$WR/root/tasks/$1-x/TASK.md"; }
+(cd "$WR" && git init -q app && cd app && git checkout -q -b main 2>/dev/null; printf '.build/\ndata/\n*.yaml\n' > .gitignore; echo one > f; echo same > a.yaml; git add .gitignore f && tr_git commit -q -m one
+ for n in t11 t12 t13 t14 t15 t16 t17 t18 other; do git worktree add -q -b "$n" "../app-$n" 2>/dev/null; done
+ git remote add origin https://github.com/o/app.git
+ mkdir -p ../app-t11/.build ../app-t12/data; echo x > ../app-t11/.build/x; echo same > ../app-t11/a.yaml; echo db > ../app-t12/data/a.db; echo more >> ../app-t13/f
+ for n in t14 t16 t17; do (cd "../app-$n" && echo "$n" > "$n" && git add . && tr_git commit -q -m "$n"); done
+ git worktree add -q --detach ../app-loose 2>/dev/null; cd ../app-loose; echo l > l; git add l; tr_git commit -q -m l)
+for n in 11 12 13 14 16 17; do wr_card "T-$n" done "$WR/app"; done
+wr_card T-15 active "$WR/app-t15"; wr_card T-18 done "$WR/app"
+# t16 was squash-merged (its PR says so, main doesn't have the commit); t17's PR is open.
+cat > "$WR/bin/gh" <<EOF
+#!/bin/sh
+cat <<J
+[{"number": 6, "state": "MERGED", "headRefName": "t16", "headRefOid": "$(git -C "$WR/app-t16" rev-parse HEAD)", "url": "https://github.com/o/app/pull/6"},
+ {"number": 7, "state": "OPEN", "headRefName": "t17", "headRefOid": "$(git -C "$WR/app-t17" rev-parse HEAD)", "url": "https://github.com/o/app/pull/7"}]
+J
+EOF
+fake_exe "$WR/bin/gh"
+WQ | grep -q "not looked yet" && ok "worktrees: says it hasn't looked yet" || fail "worktrees before a look"
+# wr_is "NAME GROUP REASONS;…": each listed worktree is sorted so.
+wr_is() { WQ list --json | python3 -c '
+import json, sys
+got = {i["name"][4:]: (i["g"] + " " + ",".join(y["k"] for y in i["why"])).strip() for i in json.load(sys.stdin)["items"]}
+want = dict(x.split(" ", 1) for x in sys.argv[1].split(";"))
+bad = {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v}
+sys.exit(str(bad) if bad else 0)' "$1"; }
+wr_field() { WQ list --json | python3 -c 'import json,sys; print([i for i in json.load(sys.stdin)["items"] if i["name"] == sys.argv[1]][0][sys.argv[2]])' "$1" "$2"; }
+WQ scan >/dev/null
+wr_is "t11 ok;t16 ok;t18 ok" && ok "worktrees: merged (in main, or by its PR when squashed), its task closed, only build output or a copy of main's file: can go" || fail "worktrees ok"
+wr_is "t12 look files;t14 look unmerged;other look unknown" && ok "worktrees: files found nowhere else, commits not merged, nothing saying what it was for: look first" || fail "worktrees look"
+wr_is "t13 use dirty;t15 use task;t17 use pr;loose use loose" && ok "worktrees: uncommitted changes, an open task or PR, commits on no branch: not to be removed" || fail "worktrees use"
+out="$(WQ remove "$WR/app-t11" "$WR/app-t12" "$WR/app-t13" 2>&1 || true)"
+[ ! -e "$WR/app-t11" ] && [ -e "$WR/app-t12/data/a.db" ] && [ -e "$WR/app-t13" ] && git -C "$WR/app" rev-parse -q --verify t11 >/dev/null && echo "$out" | grep -q -- "--look" && ok "worktrees remove: takes what can go, leaves the rest and says why; the branch stays" || fail "worktrees remove: $out"
+WQ restore "$WR/app-t11" >/dev/null && [ "$(git -C "$WR/app-t11" symbolic-ref --short HEAD)" = t11 ] && wr_is "t11 ok" && ok "worktrees restore: the folder is back, on its branch" || fail "worktrees restore"
+sig="$(wr_field app-t11 sig)"; echo new > "$WR/app-t11/new"
+WQ --json --sig="$sig" -- remove "$WR/app-t11" | grep -q '"ok": false' && [ -e "$WR/app-t11/new" ] && ok "worktrees remove: one that changed since it was shown is left" || fail "worktrees changed"
+rm "$WR/app-t11/new"; mkdir "$WR/app-t11/data"; echo d > "$WR/app-t11/data/d"
+WQ --json --sig="$sig" -- remove "$WR/app-t11" | grep -q '"changed"' && [ -e "$WR/app-t11/data/d" ] && ok "worktrees remove: so is one that has a file of its own now" || fail "worktrees changed files"
+WQ fine "$WR/app-t12" >/dev/null && wr_is "t12 ok;t14 look unmerged" && WQ scan >/dev/null && wr_is "t11 ok;t12 ok" && ok "worktrees fine: that path no longer holds back a worktree of the repository" || fail "worktrees fine"
+WQ unfine "$WR/app-t12" >/dev/null && wr_is "t12 look files" && ok "worktrees unfine takes it back" || fail "worktrees unfine"
+WQ keep "$WR/app-t14" >/dev/null && wr_is "t14 keep" && { WQ remove --look "$WR/app-t14" >/dev/null 2>&1 || true; } && [ -e "$WR/app-t14" ] && WQ unkeep "$WR/app-t14" >/dev/null && wr_is "t14 look unmerged" && ok "worktrees keep: locked, not removed, until unkeep" || fail "worktrees keep"
+WQ remove --look "$WR/app-t14" >/dev/null && [ ! -e "$WR/app-t14" ] && git -C "$WR/app" show t14:t14 >/dev/null && ok "worktrees remove --look: one to look at; its commits stay on the branch" || fail "worktrees look remove"
+if [ "$WINDOWS" = 0 ] && { [ -d /proc/self ] || command -v lsof >/dev/null; }; then
+  (cd "$WR/app-t16" && exec sleep 30) & WRP=$!; sleep 0.5
+  { WQ remove "$WR/app-t16" || true; } | grep -q "program is running" && [ -e "$WR/app-t16" ] && ok "worktrees remove: not while a program runs in it" || fail "worktrees busy"
+  kill "$WRP"; wait "$WRP" 2>/dev/null || true
+fi
+WQ scan --older 24 --json | grep -q '"looked"' && fail "worktrees older" || ok "worktrees scan --older: nothing while the last look is fresh"
+wr_card T-15 done "$WR/app-t15"
+WQ scan --older 24 --json | grep -q '"looked"' && wr_is "t15 ok" && ok "worktrees scan --older: looks again once an open task was closed" || fail "worktrees closed"
+WQ scan --task T-15 --json | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if len(d["looked"]) == 1 and len(d["items"]) > 5 else 1)' && ok "worktrees scan --task: only that task's, the others kept" || fail "worktrees task"
+HQ_ROOT="$WR/root" "$HQ" board --json | python3 -c 'import json,sys; w=json.load(sys.stdin)["worktrees"]; sys.exit(0 if w["n"] >= 3 and w["at"] else str(w))' && ok "board --json: how many worktrees can go" || fail "board worktrees"
+printf '#!/bin/sh\necho "not signed in" >&2; exit 1\n' > "$WR/bin/gh"; fake_exe "$WR/bin/gh"
+WQ scan | grep -q "PRs not looked up: o/app: not signed in" && wr_is "t16 look unmerged;t17 look unmerged" && ok "worktrees: without GitHub, a squashed branch is one to look at" || fail "worktrees without gh"
+
 "$SRC/uninstall.sh" >/dev/null
 grep -q 'hq/bin/hq hook' "$HOME/.claude/settings.json" && fail "uninstall left hooks" || ok "uninstall removes hooks, keeps others"
 grep -q other-tool "$HOME/.claude/settings.json" && [ -d "$T/root/tasks/T-001-benchmark-vs-neo4j" ] && ok "uninstall keeps other hooks and data"
