@@ -6580,7 +6580,7 @@ document.addEventListener("click", async (ev) => {
       return m && m.scrollIntoView({ block: "nearest" });
     }
     case "wt-open": case "wt-look": case "wt-fold": case "wt-back": case "wt-list": case "wt-sure": case "wt-go": case "wt-keep": case "wt-unkeep":
-    case "wt-fine": case "wt-restore": case "wt-ask-keep": case "wt-ask-go": return wtClick(d);
+    case "wt-fine-ask": case "wt-fine": case "wt-restore": case "wt-ask-keep": case "wt-ask-go": return wtClick(d);
     case "date-pick": return pickDate(d);
     case "later-todos": ui.laterTodos = !ui.laterTodos; return render();
     case "watch-add": return watchAdd(d.task);

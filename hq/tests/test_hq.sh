@@ -4254,8 +4254,55 @@ wr_card T-15 done "$WR/app-t15"
 WQ scan --older 24 --json | grep -q '"looked"' && wr_is "t15 ok" && ok "worktrees scan --older: looks again once an open task was closed" || fail "worktrees closed"
 WQ scan --task T-15 --json | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if len(d["looked"]) == 1 and len(d["items"]) > 5 else 1)' && ok "worktrees scan --task: only that task's, the others kept" || fail "worktrees task"
 HQ_ROOT="$WR/root" "$HQ" board --json | python3 -c 'import json,sys; w=json.load(sys.stdin)["worktrees"]; sys.exit(0 if w["n"] >= 3 and w["at"] else str(w))' && ok "board --json: how many worktrees can go" || fail "board worktrees"
+# A second repository, for what a plain `git status` doesn't tell: each of these looks clean and merged.
+(cd "$WR" && git init -q bpp && cd bpp && git checkout -q -b main 2>/dev/null; mkdir build
+ printf 'data/\n.env\n*.log\n*.yaml\n*.dat\n.build/\n' > .gitignore; echo one > f; echo c > build/config; git add . && tr_git commit -q -m one
+ for n in 31 32 33 34 35 36 37 38 39 40 41 42; do git worktree add -q -b "t$n" "../bpp-t$n" 2>/dev/null; done
+ git worktree add -q --detach ../bpp-moved 2>/dev/null; (cd ../bpp-moved && echo l > l && git add l && tr_git commit -q -m l); mv ../bpp-moved ../elsewhere
+ cd ../bpp-t31 && git update-index --skip-worktree f && echo mine > f
+ cd ../bpp-t32 && git update-index --assume-unchanged f && echo mine > f
+ cd ../bpp-t33 && echo KEY=1 > build/.env
+ cd ../bpp-t34 && echo t > t && git add t && tr_git commit -q -m t && echo edit >> f && GIT_SEQUENCE_EDITOR="sed -i.bak -e '1s/^/break\\
+/'" tr_git rebase -q -i --autostash main >/dev/null 2>&1
+ cd ../bpp-t35 && echo r > bench.log
+ cd ../bpp-t36 && echo "MZone,1" > zones.dat
+ cd ../bpp-t37 && mkdir -p "$(git rev-parse --absolute-git-dir)/modules/sub"
+ cd ../bpp-t38 && mkdir data && echo 1 > data/one
+ cd ../bpp-t39 && echo 1 > a.yaml && echo 2 > .env
+ cd ../bpp-t40 && echo 1 > a.yaml)
+for n in 31 32 33 34 35 36 37 38 39 40 41 42; do wr_card "T-$n" done "$WR/bpp"; done
+WQ scan >/dev/null
+wr_is "t31 look hidden;t32 look hidden" && ok "worktrees: an edit git was told not to look at: look first" || fail "worktrees hidden"
+wr_is "t33 look files;t35 look files;t36 look files" && ok "worktrees: a file in a tracked build/, a log, a text that starts like a program: not made again" || fail "worktrees regen"
+wr_is "t34 use midway;t37 use submodule" && ok "worktrees: a rebase half done, submodules: not to be removed" || fail "worktrees midway"
+sig="$(wr_field bpp-t38 sig)"; echo 2 > "$WR/bpp-t38/data/two"
+WQ --json --sig="$sig" -- remove "$WR/bpp-t38" | grep -q '"changed"' && [ -e "$WR/bpp-t38/data/two" ] && ok "worktrees remove: a file added to a folder that was shown makes it another" || fail "worktrees print"
+git -C "$WR/bpp" config status.showUntrackedFiles no; echo n > "$WR/bpp-t41/new"
+WQ scan >/dev/null; wr_is "t41 use dirty" && { WQ remove "$WR/bpp-t41" >/dev/null 2>&1 || true; } && [ -e "$WR/bpp-t41/new" ] && ok "worktrees: untracked files a git config hides still count" || fail "worktrees untracked config"
+git -C "$WR/bpp" config --unset status.showUntrackedFiles; rm "$WR/bpp-t41/new"
+git -C "$WR/bpp-t41" checkout -q -b t41b; WQ remove "$WR/bpp-t41" >/dev/null && WQ restore "$WR/bpp-t41" >/dev/null && [ "$(git -C "$WR/bpp-t41" symbolic-ref --short HEAD)" = t41b ] && [ "$(wr_field bpp-t41 restored)" = True ] && ok "worktrees restore: on the branch it had when removed, and marked as brought back" || fail "worktrees restore branch"
+git -C "$WR/bpp" worktree list | grep -q bpp-moved && git -C "$WR/elsewhere" rev-parse -q --verify HEAD >/dev/null && ok "worktrees remove: one that was moved by hand keeps its entry" || fail "worktrees moved"
+WQ --file=a.yaml -- fine "$WR/bpp-t39" >/dev/null && wr_is "t39 look files;t40 ok" && WQ --file=.env -- fine "$WR/bpp-t33" >/dev/null 2>&1 && fail "worktrees fine unshown" || ok "worktrees fine --file: only what the user was shown"
+WQ fine "$WR/bpp-t35" >/dev/null && WQ unfine "$WR/bpp-t35" >/dev/null && wr_is "t35 look files;t40 ok" && ok "worktrees unfine: leaves what was said for another" || fail "worktrees unfine others"
+if [ "$WINDOWS" = 0 ]; then
+  mkdir -p "$WR/bpp-t42/.build/mod"; echo x > "$WR/bpp-t42/.build/mod/x"; chmod 555 "$WR/bpp-t42/.build/mod"
+  if [ ! -w "$WR/bpp-t42/.build/mod" ]; then
+    { WQ remove "$WR/bpp-t42" 2>&1 || true; } | grep -q "can't be deleted" && [ -e "$WR/bpp-t42/f" ] && git -C "$WR/bpp-t42" status >/dev/null && ok "worktrees remove: one with a folder that can't be written is left whole" || fail "worktrees stuck"
+  fi
+  chmod 755 "$WR/bpp-t42/.build/mod"
+  echo only > "$WR/bpp-t42/s.yaml"; ln -s "$WR/bpp-t42/s.yaml" "$WR/bpp/s.yaml"; WQ scan >/dev/null
+  wr_is "t42 look files" && ok "worktrees: main's link to the file is no copy of it" || fail "worktrees twin link"
+fi
+if [ -e "$WR/BPP-T42" ] && [ "$(uname)" = Darwin ]; then
+  wr_card T-42 done "$WR/bpp"; wr_card T-43 active "$WR/BPP-T40"; WQ scan >/dev/null
+  wr_is "t40 use task" && ok "worktrees: an open task's folder written in another case is that folder" || fail "worktrees case"
+fi
+(cd "$WR/bpp-t36" && rm zones.dat && git update-index --add --cacheinfo "100644,$(git hash-object -w f),$(printf 'caf\351.txt')")
+WQ scan >/dev/null && wr_is "t36 use dirty" && ok "worktrees: a name that isn't UTF-8 doesn't stop the look" || fail "worktrees names"
+rm -f "$WR/bin/"gh*         # (Git Bash writes to an existing gh.exe when told gh)
 printf '#!/bin/sh\necho "not signed in" >&2; exit 1\n' > "$WR/bin/gh"; fake_exe "$WR/bin/gh"
-WQ scan | grep -q "PRs not looked up: o/app: not signed in" && wr_is "t16 look unmerged;t17 look unmerged" && ok "worktrees: without GitHub, a squashed branch is one to look at" || fail "worktrees without gh"
+out="$(WQ scan)"
+echo "$out" | grep -q "PRs not looked up: o/app: not signed in" && wr_is "t16 look unmerged;t17 look unmerged" && ok "worktrees: without GitHub, a squashed branch is one to look at" || fail "worktrees without gh: $out"
 
 "$SRC/uninstall.sh" >/dev/null
 grep -q 'hq/bin/hq hook' "$HOME/.claude/settings.json" && fail "uninstall left hooks" || ok "uninstall removes hooks, keeps others"

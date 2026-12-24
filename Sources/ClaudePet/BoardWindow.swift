@@ -466,7 +466,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             let act = str("action"), path = str("path")
             if act == "scan" { return await hq(["worktrees", "--json"] + (str("task").isEmpty ? [] : ["--task=\(str("task"))"]) + ["--", "scan"], timeout: 300) }
             guard ["remove", "restore", "keep", "unkeep", "fine", "unfine"].contains(act), !path.isEmpty else { return (nil, "unknown worktrees action") }
-            return await hq(["worktrees", "--json"] + (act == "remove" ? ["--sig=\(str("sig"))"] : []) + ["--", act, path], timeout: 660)
+            var opts = act == "remove" ? ["--sig=\(str("sig"))"] : []
+            if act == "fine" { opts = ((body["files"] as? [String]) ?? []).map { "--file=\($0)" } }     // what the user was shown
+            guard act != "fine" || !opts.isEmpty else { return (nil, "no files given") }
+            return await hq(["worktrees", "--json"] + opts + ["--", act, path], timeout: 660)
         case "set":
             let fields = (body["fields"] as? [String]) ?? []
             guard !fields.isEmpty else { return (nil, L("no fields", "没有要改的字段")) }

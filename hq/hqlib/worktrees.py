@@ -11,7 +11,7 @@ import time
 from .core import atomic_write, die, HOME_DIR, hq_root, load_json, local_dt, LOCK_DIR, now_iso, OPEN_STATUSES
 from .cards import card_paths, parse_card, secretary_task_id
 from .projects import load_projects
-from .trust import repo_root
+from .trust import _real, repo_root
 from .autoclose import AUTOCLOSE_REMOTE_RE
 
 # Work done in a worktree per task leaves a folder behind each time, mostly build output. `scan` looks
@@ -20,23 +20,28 @@ from .autoclose import AUTOCLOSE_REMOTE_RE
 #         PR merged), nothing runs in it, and what git ignores in it can be made again
 #   look  the user should look first: a file found nowhere else, commits not merged (their branch
 #         stays), or nothing that says what it was for
-#   use   not to be removed: uncommitted changes, an open PR or task, a program running in it, commits
-#         on no branch
+#   use   not to be removed: uncommitted changes, a rebase or bisect half done, an open PR or task, a
+#         program running in it, commits on no branch
 #   keep  locked (`git worktree lock`): the user said to keep it, or another program did
 # Nothing is removed by itself. `remove` checks each folder again and never forces git; the branch
 # stays, so `restore` can bring the folder back (without what git ignored in it).
 #
 # state/worktrees.json (this machine's, like the folders): {"root", "at", "repos", "items", "errors",
-# "fine": {repository: [ignored paths that may go]}, "removed": [{path, main, branch, head, at, kb}]}.
+# "fine": {repository: [ignored paths that may go]}, "fined": {worktree: [those it was asked about for]},
+# "removed": [{path, main, branch, head, at, kb}], "restored": [paths brought back]}.
 # An item's "why" is what it was sorted by, as {"k": …} each: the board words them in its language.
 WT_STATE = os.path.join(HOME_DIR, "state", "worktrees.json")
 WT_REMOVED_DAYS = 30
 WT_KEEP_REASON = "kept on the HQ board"
-# What a build, a package manager or a tool writes and writes again: any part of an ignored path.
+# What a build, a package manager or a tool writes and writes again. The last part of an ignored path as
+# git names it (a folder ignored whole is one entry): in a tracked build/, an ignored .env is not one.
 WT_REGEN_RE = re.compile(r"^(?:\.build|build|dist|target|DerivedData|node_modules|\.?venv|__pycache__|\.next|\.turbo|"
                          r"\.gradle|\.tox|\.cache|\.(?:ruff|pytest|mypy)_cache|coverage|htmlcov|\.coverage|\.DS_Store|"
-                         r".+\.(?:pyc|pyo|o|class|app|egg-info|log))$")
+                         r".+\.(?:pyc|pyo|o|class|app|egg-info))$")
 WT_TASK_RE = re.compile(r"(?:^|[-_/])t-?(\d{2,})(?=[a-z]?(?:$|[-_/]))", re.I)
+# In a worktree's own git folder while one of these is half done. Its status can read clean, with the
+# work only in there (a rebase's autostash).
+WT_MIDWAY = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer")
 # A session's own scratch folder: Claude Code's, cleared by the system.
 WT_SCRATCH_RE = re.compile(r"^(?:/private)?/tmp/claude-")
 WT_SAME_MAX = 5 * 1024 * 1024
@@ -56,10 +61,15 @@ def wt_git(where, *args, timeout=60):
     return r.returncode, r.stdout, err[-1] if err else ""
 
 
+def wt_text(s):
+    """Fit to print and save: a name that isn't valid UTF-8 keeps its other letters."""
+    return s.encode("utf-8", "replace").decode("utf-8")
+
+
 def load_worktrees():
     st = load_json(WT_STATE, {})
     st = st if isinstance(st, dict) and st.get("root") == hq_root() else {}
-    for k, empty in (("items", []), ("removed", []), ("repos", []), ("errors", []), ("fine", {})):
+    for k, empty in (("items", []), ("removed", []), ("repos", []), ("errors", []), ("fine", {}), ("fined", {}), ("restored", [])):
         if not isinstance(st.get(k), type(empty)):
             st[k] = empty
     return st
@@ -78,7 +88,7 @@ class worktree_state:
         try:
             if kind is None:
                 self.st["root"] = hq_root()
-                atomic_write(WT_STATE, json.dumps(self.st, ensure_ascii=False, indent=1) + "\n")
+                atomic_write(WT_STATE, wt_text(json.dumps(self.st, ensure_ascii=False, indent=1)) + "\n")
         finally:
             fcntl.flock(self.f, fcntl.LOCK_UN)
             self.f.close()
@@ -92,13 +102,13 @@ def wt_cards():
         m = parse_card(p)
         if m.get("id") and m["id"] != sec:
             dirs = m.get("workdirs") if isinstance(m.get("workdirs"), list) else []
-            out.append({"id": m["id"], "status": m.get("status"), "dirs": [os.path.realpath(os.path.expanduser(str(d))) for d in dirs]})
+            out.append({"id": m["id"], "status": m.get("status"), "dirs": [_real(str(d)) for d in dirs]})
     return out
 
 
 def wt_repos(cards, known=()):
     """The main checkouts (or bare repositories) of the folders cards and projects name."""
-    dirs = {d for c in cards for d in c["dirs"]} | {os.path.realpath(os.path.expanduser(str(p))) for pr in load_projects() for p in pr.get("paths") or []}
+    dirs = {d for c in cards for d in c["dirs"]} | {_real(str(p)) for pr in load_projects() for p in pr.get("paths") or []}
     out = {repo_root(d) for d in dirs if os.path.isdir(d)} | set(known)
     return sorted(r for r in out if r and os.path.isdir(r))
 
@@ -143,19 +153,20 @@ def wt_prs(main):
 
 
 def wt_busy():
-    """Folders some program is running in, or None when that can't be told."""
+    """Where programs are running: their folders and their own files. None when that can't be told."""
     if os.name == "nt":
-        return set()        # Windows won't remove a folder in use
+        return set()        # wt_remove asks Windows itself
     if os.path.isdir("/proc/self"):
         out = set()
         for pid in filter(str.isdigit, os.listdir("/proc")):
-            try:
-                out.add(os.readlink(f"/proc/{pid}/cwd"))
-            except OSError:
-                pass
+            for what in ("cwd", "exe"):
+                try:
+                    out.add(os.readlink(f"/proc/{pid}/{what}"))
+                except OSError:
+                    pass
         return out
     try:
-        r = subprocess.run(["lsof", "-w", "-a", "-d", "cwd", "-Fn"], capture_output=True, text=True, errors="surrogateescape", timeout=60)
+        r = subprocess.run(["lsof", "-w", "-a", "-d", "cwd,txt", "-Fn"], capture_output=True, text=True, errors="surrogateescape", timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     # (It exits 1 when any one process can't be read; this process's own folder is always there.)
@@ -185,7 +196,7 @@ def wt_inside(path, top):
 def wt_tasks(main, w, cards):
     """The cards a worktree is for: one that has it (or a folder in it) as a workdir, or whose number is
     in its folder's or its branch's name ("claude-pet-t194b") and that works in this repository."""
-    real = os.path.realpath(w["path"])
+    real = _real(w["path"])
     named = {int(n) for s in (os.path.basename(w["path"]), w["branch"]) for n in WT_TASK_RE.findall(s)}
     out = []
     for c in cards:
@@ -208,7 +219,8 @@ def wt_repo_of(d):
 # ---------------------------------------------------------------- sorting one
 def wt_status(path):
     """(uncommitted paths, ignored paths) of a worktree, or None when git can't say."""
-    code, text, _ = wt_git(path, "status", "--porcelain", "-z", "--ignored", timeout=120)
+    # (Untracked files asked for: a git config can turn them off, for git's own check as well.)
+    code, text, _ = wt_git(path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal", timeout=120)
     if code:
         return None
     dirty, ignored, parts = [], [], iter(text.split("\0"))
@@ -222,14 +234,43 @@ def wt_status(path):
     return dirty, ignored
 
 
+def wt_hidden(path):
+    """Tracked files git was told not to look at (skip-worktree, assume-unchanged) that are there: an edit
+    in one shows in no status. None when git can't say."""
+    code, text, _ = wt_git(path, "ls-files", "-v", "-z", timeout=120)
+    if code:
+        return None
+    return [e[2:] for e in text.split("\0") if e and (e[0].islower() or e[0] == "S") and os.path.lexists(os.path.join(path, e[2:]))]
+
+
 def wt_binary(p):
     """A compiled program (Mach-O, ELF, Windows): built from something, so built again."""
     try:
         with open(p, "rb") as f:
-            head = f.read(4)
-    except OSError:
+            head = f.read(64)
+            if head[:2] == b"MZ" and len(head) == 64:
+                f.seek(int.from_bytes(head[60:64], "little"))
+                return f.read(4) == b"PE\0\0"
+    except (OSError, ValueError):
         return False
-    return head in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\x7fELF") or head[:2] == b"MZ"
+    return head[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\x7fELF")
+
+
+def wt_print_of(path, files):
+    """How much is in these files and folders and when it last changed: what is added to one the user
+    was shown makes it another."""
+    n = size = newest = 0
+    for rel in files:
+        p = os.path.join(path, rel.rstrip("/"))
+        walk = os.walk(p) if os.path.isdir(p) and not os.path.islink(p) else [(os.path.dirname(p), [], [os.path.basename(p)])]
+        for top, dirs, names in walk:
+            for name in names + dirs:
+                try:
+                    st = os.lstat(os.path.join(top, name))
+                except OSError:
+                    continue
+                n, size, newest = n + 1, size + st.st_size, max(newest, st.st_mtime_ns)
+    return [n, size, newest]
 
 
 def wt_only_here(path, main, ignored, fine):
@@ -239,13 +280,14 @@ def wt_only_here(path, main, ignored, fine):
     out = []
     for rel in ignored:
         p = os.path.join(path, rel.rstrip("/"))
-        if rel in fine or os.path.islink(p) or any(WT_REGEN_RE.match(x) for x in rel.rstrip("/").split("/")):
+        if rel in fine or os.path.islink(p) or WT_REGEN_RE.match(rel.rstrip("/").split("/")[-1]):
             continue
         twin = os.path.join(main, rel)
         if os.path.isfile(p) and wt_binary(p):
             continue
         try:
-            if os.path.isfile(p) and os.path.isfile(twin) and os.path.getsize(p) <= WT_SAME_MAX and filecmp.cmp(p, twin, shallow=False):
+            if os.path.isfile(p) and os.path.isfile(twin) and not os.path.islink(twin) and not os.path.samefile(p, twin) \
+                    and os.path.getsize(p) <= WT_SAME_MAX and filecmp.cmp(p, twin, shallow=False):
                 continue
         except OSError:
             pass
@@ -256,7 +298,7 @@ def wt_only_here(path, main, ignored, fine):
 def wt_look(main, w, ctx, size=True):
     """One worktree, sorted (see the top of this file). ctx: {cards, busy, ref, prs, fine, all}."""
     path = w["path"]
-    real = os.path.realpath(path)
+    real = _real(path)
     it = {"path": path, "name": os.path.basename(path), "main": main, "repo": re.sub(r"\.git$", "", os.path.basename(main)),
           "branch": w["branch"], "head": w["head"], "tasks": wt_tasks(main, w, ctx["cards"]), "prs": [], "why": []}
     use, look = [], []
@@ -277,8 +319,15 @@ def wt_look(main, w, ctx, size=True):
     for p in it["prs"]:
         if p["state"] == "OPEN":
             use.append({"k": "pr", "n": p["n"], "url": p["url"]})
-    seen = wt_status(path)
-    if seen is None or not w["head"]:
+    seen, hidden, held = wt_status(path), wt_hidden(path), []
+    own = wt_git(path, "rev-parse", "--absolute-git-dir")[1].strip()
+    if os.path.islink(path):
+        use.append({"k": "link"})       # git would empty what it points at
+    if own and any(os.path.lexists(os.path.join(own, x)) for x in WT_MIDWAY):
+        use.append({"k": "midway"})
+    if own and os.path.isdir(os.path.join(own, "modules")):
+        use.append({"k": "submodule"})  # git refuses to remove it
+    if seen is None or hidden is None or not own or not w["head"]:
         use.append({"k": "broken"})
     else:
         dirty, ignored = seen
@@ -287,13 +336,16 @@ def wt_look(main, w, ctx, size=True):
         lost = wt_only_here(path, main, ignored, set(ctx["fine"]))
         if lost:
             look.append({"k": "files", "files": lost})
+        if hidden:
+            look.append({"k": "hidden", "files": hidden})
+        held = lost + hidden
     if ctx["busy"] is None:
         look.append({"k": "busy?"})
     elif any(wt_inside(d, real) for d in ctx["busy"]):
         use.append({"k": "busy"})
-    if wt_inside(os.path.realpath(__file__), real) or wt_inside(os.path.realpath(os.path.join(HOME_DIR, "hqlib")), real):
+    if wt_inside(_real(__file__), real) or wt_inside(_real(os.path.join(HOME_DIR, "hqlib")), real):
         use.append({"k": "hq"})         # hq itself runs from it (install.sh --link)
-    if any(o != path and wt_inside(o, path) for o in ctx["all"]):
+    if any(o != path and wt_inside(_real(o), real) for o in ctx["all"]):
         use.append({"k": "nested"})
     if not in_main and not w["branch"] and not wt_git(main, "for-each-ref", "--contains", w["head"], "--count=1")[1].strip():
         use.append({"k": "loose"})      # its commits are on no branch: they'd go with the folder
@@ -307,7 +359,7 @@ def wt_look(main, w, ctx, size=True):
     if it["g"] == "keep":
         it["why"], it["ours"], it["reason"] = [], w["locked"] == WT_KEEP_REASON, w["locked"]
     # What it was sorted by: `remove` compares it with what the user was shown.
-    it["sig"] = hashlib.sha256(json.dumps([w["head"], w["branch"], it["g"], it["why"]], sort_keys=True).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    it["sig"] = hashlib.sha256(json.dumps([w["head"], w["branch"], it["g"], it["why"], wt_print_of(path, held)], sort_keys=True).encode("utf-8", "surrogateescape")).hexdigest()[:16]
     old = os.path.join(os.path.expanduser("~/.claude/projects"), re.sub(r"[^A-Za-z0-9]", "-", path))
     it["sessions"] = sum(n.endswith(".jsonl") for n in os.listdir(old)) if os.path.isdir(old) else 0
     if size:
@@ -371,16 +423,36 @@ def wt_words(it):
            "files": lambda y: "only here: " + ", ".join(y["files"][:3]) + (f" and {len(y['files']) - 3} more" if len(y["files"]) > 3 else ""),
            "busy?": lambda y: "can't tell whether a program is using it", "busy": lambda y: "a program is running in it",
            "hq": lambda y: "hq itself runs from it", "nested": lambda y: "another worktree is inside it",
+           "midway": lambda y: "a rebase, merge or bisect is half done in it", "submodule": lambda y: "it has submodules, which git won't remove",
+           "link": lambda y: "its folder is a link to another place", "hidden": lambda y: f"git was told not to look at: {', '.join(y['files'][:3])}" + (f" and {len(y['files']) - 3} more" if len(y["files"]) > 3 else ""),
            "loose": lambda y: "its commits are on no branch", "unmerged": lambda y: f"{y['n']} commit{'' if y['n'] == 1 else 's'} not merged (the branch stays)",
            "unknown": lambda y: "no PR and no task says what it was for"}
     return "; ".join(say[y["k"]](y) for y in it["why"]) or (it.get("reason") or "locked" if it["g"] == "keep" else "")
+
+
+def wt_stuck(path):
+    """Something in it that can't be deleted, or None. git forgets a worktree first and then fails
+    halfway through its files, so this is asked before."""
+    if os.name == "nt":                 # a folder in use, or with a file open in it, can't be renamed
+        aside = path + ".hq-removing"
+        try:
+            os.rename(path, aside)
+            os.rename(aside, path)
+        except OSError:
+            if os.path.isdir(aside) and not os.path.lexists(path):
+                time.sleep(1)
+                os.rename(aside, path)
+            return path
+        return None
+    if not os.access(os.path.dirname(path), os.W_OK | os.X_OK):
+        return os.path.dirname(path)
+    return next((top for top, _, _ in os.walk(path) if not os.access(top, os.W_OK | os.X_OK)), None)
 
 
 def wt_remove(paths, sigs=None, look=False):
     """Removes worktrees, each looked at again first: [{path, ok, why}]. With `sigs`, what the user was
     shown of each: one that reads differently now is left. Without, one to look at needs `look`."""
     st, cards, busy, out = load_worktrees(), wt_cards(), wt_busy(), []
-    mains = set()
     for i, path in enumerate(paths):
         it = wt_find(st, path)
         if not it:
@@ -401,21 +473,25 @@ def wt_remove(paths, sigs=None, look=False):
             why, reasons = "it changed since you looked: " + (wt_words(now) or "check again"), [{"k": "changed"}] + now["why"]
         elif sigs is None and now["g"] == "look" and not look:
             why = wt_words(now) + " (--look removes it anyway)"
+        stuck = None if why else wt_stuck(path)
+        if stuck:
+            why, reasons = f"it can't be deleted (in use, or not writable): {stuck}", [{"k": "stuck", "files": [stuck]}]
+        gone = False
         if not why:
-            code, _, err = wt_git(main, "worktree", "remove", "--", path, timeout=600)
+            # git's own check too: with the untracked files a git config may turn off.
+            code, _, err = wt_git(main, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", "--", path, timeout=600)
             why = (err or "git could not remove it") if code else None
-        if not why:
-            mains.add(main)
+            gone = not code or all(x["path"] != path for x in wt_list(main))
+            if why and gone:            # git let go of it, then could not delete it all
+                why, reasons = f"only partly removed ({why}): delete what is left of the folder yourself", [{"k": "partly"}]
+        if gone:
             with worktree_state() as cur:
                 cur["items"] = [x for x in cur["items"] if x["path"] != path]
                 cut = time.time() - WT_REMOVED_DAYS * 86400
                 cur["removed"] = [x for x in cur["removed"] if x["path"] != path and (local_dt(x.get("at")) or dt.datetime.now().astimezone()).timestamp() > cut] + [
-                    {k: it.get(k) for k in ("path", "name", "main", "repo", "branch", "head", "kb")} | {"at": now_iso()}]
+                    dict({k: now.get(k) for k in ("path", "name", "main", "repo", "branch", "head")}, kb=it.get("kb", 0), at=now_iso())]
+                cur["restored"] = [x for x in cur["restored"] if x != path]
         out.append({"path": path, "ok": not why, "why": why, "reasons": reasons, "kb": it.get("kb", 0)})
-    for m in mains:
-        # The entries of folders deleted by hand. Not while one is on a disk that may only be unplugged.
-        if not any(w["gone"] and w["path"].startswith(("/Volumes/", "/media/", "/mnt/")) for w in wt_list(m)):
-            wt_git(m, "worktree", "prune")
     return out
 
 
@@ -437,6 +513,7 @@ def wt_restore(path):
         die(f"git could not bring it back: {err}")
     with worktree_state() as cur:
         cur["removed"] = [x for x in cur["removed"] if x["path"] != p]
+        cur["restored"] = [x for x in cur["restored"] if x != p and os.path.isdir(x)] + [p]
         cur["items"].append(dict(r, tasks=[], prs=[], why=[], g="use", sig="", sessions=0, date=""))    # until the look below
     wt_scan(only={p})
     return p
@@ -457,22 +534,26 @@ def wt_keep(path, on):
     wt_scan(only={it["path"]})
 
 
-def wt_fine(path, on):
-    """The ignored files a worktree was held back for may go, in every worktree of its repository."""
+def wt_fine(path, on, files=None):
+    """The ignored files a worktree was held back for may go, in every worktree of its repository.
+    `files`: the ones the user was shown, and only those."""
     it = wt_find(load_worktrees(), path)
     if not it:
         die(f"not a worktree hq knows: {path}")
+    held = [f for y in it["why"] if y["k"] == "files" for f in y["files"] if files is None or f in files]
     with worktree_state() as st:
         have = st["fine"].get(it["main"]) or []
         if on:
-            it["fined"] = [f for y in it["why"] if y["k"] == "files" for f in y["files"] if f not in have]
-            if not it["fined"]:
+            new = [f for f in held if f not in have]
+            if not new:
                 die("nothing in it is held back")
-            st["fine"][it["main"]] = have + it["fined"]
+            st["fine"][it["main"]] = have + new
+            st["fined"][it["path"]] = new
         else:
-            gone = (st.get("fined") or {}).get(it["path"]) or have
-            st["fine"][it["main"]] = [f for f in have if f not in gone]
-        st["fined"] = {it["path"]: it["fined"]} if on else {}
+            # Said for this worktree; else those of them it has.
+            back = st["fined"].pop(it["path"], None) or [f for f in have if os.path.lexists(os.path.join(it["path"], f.rstrip("/")))]
+            st["fine"][it["main"]] = [f for f in have if f not in back]
+        st["fined"] = {p: v for p, v in st["fined"].items() if os.path.isdir(p)}
         paths = {i["path"] for i in st["items"] if i["main"] == it["main"] and i["g"] != "keep"}
     wt_scan(only=paths)
 
@@ -519,15 +600,15 @@ def cmd_worktrees(args):
         elif a in ("keep", "unkeep"):
             wt_keep(rest[0], a == "keep")
         else:
-            wt_fine(rest[0], a == "fine")
+            wt_fine(rest[0], a == "fine", args.file)
     st = load_worktrees()
-    items = [i for i in st["items"] if os.path.isdir(i["path"])]
+    items = [dict(i, restored=True) if i["path"] in st["restored"] else i for i in st["items"] if os.path.isdir(i["path"])]
     if args.json:
-        print(json.dumps(dict({"at": st.get("at"), "items": items, "removed": st["removed"][::-1], "errors": st["errors"]}, **said), ensure_ascii=False))
+        print(wt_text(json.dumps(dict({"at": st.get("at"), "items": items, "removed": st["removed"][::-1], "errors": st["errors"]}, **said), ensure_ascii=False)))
         return
     if a == "remove":
         for r in said["results"]:
-            print(f"{'removed' if r['ok'] else 'left   '}  {r['path']}" + (f"  {r['why']}" if r["why"] else ""))
+            print(f"{'removed' if r['ok'] else 'left   '}  {r['path']}" + (f"  {wt_text(r['why'])}" if r["why"] else ""))
         raise SystemExit(0 if all(r["ok"] for r in said["results"]) else 1)
     if not st.get("at") and not items:
         print("not looked yet: hq worktrees scan")

@@ -471,23 +471,25 @@ project's paths name, and sorts them; `hq worktrees [list]` shows the last look 
 | Group | Means |
 | --- | --- |
 | Can go (`ok`) | its commits are in the default branch (as last fetched) or in one of your merged PRs, nothing is uncommitted, its tasks are closed, no program runs in it, and what git ignores in it can be made again |
-| Look first (`look`) | it holds ignored files found nowhere else, commits that aren't merged, or nothing says what it was for (no PR of its branch, no card) |
-| In use (`use`) | an open task or PR, uncommitted changes, a program running in it, commits on no branch, another worktree inside it |
+| Look first (`look`) | it holds ignored files found nowhere else, commits that aren't merged, tracked files git was told not to look at (`skip-worktree`), or nothing says what it was for (no PR of its branch, no card) |
+| In use (`use`) | an open task or PR, uncommitted changes, a rebase, merge or bisect half done, a program running in it or from it, commits on no branch, another worktree inside it, submodules (git won't remove those) |
 | Kept (`keep`) | locked with `git worktree lock` |
 
 A worktree belongs to a card that has it as a workdir, or whose number is in its folder's or
 branch's name (`app-t194b`) and that works in the same repository. PRs are read with `gh` (your own,
-the latest 500). "Can be made again" is a list of build and cache names (`WT_REGEN_RE`), compiled
+the latest 500). "Can be made again" is a list of build and cache names (`WT_REGEN_RE`), matched
+on the last part of the path as git names it (an ignored `.env` in a tracked `build/` isn't one), compiled
 programs, links, and files identical to the main checkout's. Worktrees in a session's scratch folder
 (`/tmp/claude-…`) are left out.
 
 - `hq worktrees remove PATH… [--look]` looks at each again, then runs `git worktree remove`, never
   with `--force`. Branches stay. One to look at needs `--look`; the board passes `--sig`, what the user was
-  shown, and one that reads differently now is left. It also prunes entries of folders deleted by hand.
+  shown, and one that reads differently now, or whose held files changed, is left. So is one with something
+  in it that can't be deleted. Entries of folders moved or deleted by hand are not pruned.
 - `restore PATH` checks a removed one's branch out in the same place again (removals are remembered
   for 30 days); files git ignored don't come back.
 - `keep` / `unkeep PATH` locks and unlocks it. `fine` / `unfine PATH`: the ignored files it was held
-  back for may go in every worktree of that repository.
+  back for may go in every worktree of that repository (`--file F`: only these of them).
 - `scan --task T-012` looks at one card's; `scan --older 24` only looks when the last look is older
   than that many hours, or a task it found open was closed since. Claude Pet runs that every 15
   minutes; it only looks. Settings → Sessions turns it off.

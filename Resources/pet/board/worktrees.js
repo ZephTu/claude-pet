@@ -7,7 +7,7 @@
 //   asked of hq; run: { n, all, name } while removing; done: the last removal's [{ it, ok, why, back }]
 const wtNew = () => ({ step: "list", data: null, sel: null, open: new Set(), busy: "", run: null, done: null, error: "" });
 const wtOn = () => pref("hq-worktrees", "1") !== "0";
-const wtSize = (kb) => (kb >= 1048576 ? `${(kb / 1048576).toFixed(1)} GB` : `${Math.max(1, Math.round((kb || 0) / 1024))} MB`);
+const wtSize = (kb) => (kb >= 1048576 ? `${(kb / 1048576).toFixed(1)} GB` : `${kb ? Math.max(1, Math.round(kb / 1024)) : 0} MB`);
 const wtSum = (xs) => xs.reduce((n, i) => n + (i.kb || 0), 0);
 const wtFind = (path) => ((ui.wt && ui.wt.data && ui.wt.data.items) || []).find((i) => i.path === path);
 const wtPicked = () => ((ui.wt && ui.wt.data && ui.wt.data.items) || []).filter((i) => ui.wt.sel.has(i.path) && (i.g === "ok" || i.g === "look"));
@@ -37,6 +37,12 @@ function wtWhy(y) {
     case "nested": return T("Another worktree is inside it", "里面还有另一个 worktree");
     case "loose": return T("Its commits are on no branch: they would be lost", "它的提交不在任何分支上，删了会丢");
     case "unmerged": return T(`${y.n} commit${y.n === 1 ? "" : "s"} not merged (the branch stays)`, `有 ${y.n} 个提交没有合并（分支会留着）`);
+    case "hidden": return T("Git was told not to look at these, so edits in them don't show: ", "git 被设成不看这些文件，里面的改动显示不出来：") + some;
+    case "midway": return T("A rebase, merge or bisect is half done in it", "里面有做到一半的 rebase、merge 或 bisect");
+    case "submodule": return T("It has submodules, which git won't remove", "它带有 submodule，git 不肯删");
+    case "link": return T("Its folder is a link to another place", "这个目录是指向别处的链接");
+    case "stuck": return T("Can't be deleted (in use, or not writable): ", "删不掉（被占用，或没有写权限）：") + some;
+    case "partly": return T("Only partly removed: delete what is left of the folder yourself", "只删掉了一部分，剩下的文件要你自己删");
     case "changed": return T("It changed since you looked", "和你看到时不一样了");
     case "unknown": return T("No PR and no task says what it was for", "没有 PR 或任务说明它是做什么的");
     default: return T("git can't read it", "git 读不出它的状态");
@@ -64,7 +70,9 @@ async function openWorktrees() {
   drawWorktrees();
   if (told || ui.wt.run || ui.wt.busy) return;
   await wtAsk(T("Reading…", "正在读取…"), { action: "list" });
-  if (ui.wt.data && !ui.wt.data.at) await wtLook();
+  // What is picked from is fresh: a day-old look says nothing of what was put in a folder since.
+  const d = ui.wt.data;
+  if (d && !(Date.now() - Date.parse(d.at || "") < 5 * 60 * 1000)) await wtLook();
 }
 const wtLook = () => wtAsk(T("Looking at every worktree… about ten seconds", "正在逐个检查 worktree……大约十秒"), { action: "scan" });
 // Asks hq, and shows what it says now. What was picked stays picked while it can still go.
@@ -84,14 +92,15 @@ async function wtAsk(busy, args) {
 function wtTake(w, data) {
   const was = w.data, g = (i) => i.g === "ok" || i.g === "look";
   const before = new Map(((was && was.items) || []).map((i) => [i.path, i]));
-  // Picked by itself: what can go and wasn't listed as that before. Never one to look at.
+  // Picked by itself: what can go and wasn't listed as that before. Never one to look at, nor one that
+  // was removed once and brought back.
   w.sel = new Set(data.items.filter((i) => g(i) && (w.sel && w.sel.has(i.path) ? i.g === "ok" || before.get(i.path).sig === i.sig
-    : i.g === "ok" && (before.get(i.path) || {}).g !== "ok")).map((i) => i.path));
+    : i.g === "ok" && !i.restored && (before.get(i.path) || {}).g !== "ok")).map((i) => i.path));
   w.data = data;
 }
 
-// `text`: the same reasons are one group, from three folders of a repository on.
-const wtKey = (i) => `${i.main}|${wtWhys({ why: (i.why || []).map((y) => ({ ...y, kb: 0 })) })}`;
+// The same reasons, to the last file, are one group, from three folders of a repository on.
+const wtKey = (i) => `${i.main}|${JSON.stringify((i.why || []).map((y) => ({ ...y, kb: 0 })))}`;
 function wtBox(paths, label) {
   const on = paths.filter((p) => ui.wt.sel.has(p)).length;
   return `<input type="checkbox" data-action="wt-sel" data-paths="${esc(JSON.stringify(paths))}" aria-label="${esc(label)}" ${on === paths.length ? "checked" : ""} ${on && on < paths.length ? "data-mid" : ""}>`;
@@ -104,8 +113,9 @@ function wtRow(i, { sub = false, why = true } = {}) {
     <div class="nm" title="${esc(i.path)}">${esc(i.name)}<div class="meta">${wtInfo(i)}</div>${why && wtWhys(i) ? `<div class="wt-why">${wtWhys(i)}</div>` : ""}${i.g === "keep" && !i.ours ? `<div class="meta">${T("Locked by git", "被 git 锁着")}${i.reason ? `: ${esc(i.reason)}` : ""}</div>` : ""}</div>
     <span class="sz">${wtSize(i.kb)}</span>${btns ? `<span class="wt-btns">${btns}</span>` : ""}</div>`;
 }
-const wtFineBtn = (i) => `<button class="btn small wt-fine" data-action="wt-fine" data-path="${esc(i.path)}" ${ui.wt.busy ? "disabled" : ""} title="${esc(T(`From now on these don't hold back a worktree of ${i.repo}: ${wtHeld(i).join(", ")}`, `以后 ${i.repo} 的 worktree 里有这些也算可删：${wtHeld(i).join("、")}`))}">${T("These can always go", "这类都算可删")}</button>`;
-const wtHeld = (i) => (i.why || []).filter((y) => y.k === "files").flatMap((y) => y.files);
+const wtFineBtn = (i) => `<button class="btn small wt-fine" data-action="wt-fine-ask" data-path="${esc(i.path)}" ${ui.wt.busy ? "disabled" : ""}>${T("These can always go…", "这类都算可删…")}</button>`;
+const wtHeld = (i, ks = ["files", "hidden"]) => (i.why || []).filter((y) => ks.includes(y.k)).flatMap((y) => y.files);
+const wtCodes = (xs) => `<div class="wt-files">${xs.map((x) => `<code>${esc(x)}</code>`).join(" ")}</div>`;
 function wtGroup(k, xs, title, why, btns = "") {
   const open = ui.wt.open.has(k), paths = xs.map((i) => i.path);
   return `<div class="wt-g">${wtBox(paths, title)}<div class="nm">${esc(title)} <span class="meta">${wtDirs(xs.length)}</span>${why ? `<div class="wt-why">${why}</div>` : ""}</div>
@@ -126,7 +136,7 @@ function wtListBody() {
     ${sec(T("Can go", "可以删"), T("Code merged, nothing uncommitted, the task is closed, no program is using it, and what else is in it can be made again", "代码已合并、没有未提交的改动、任务已结束、没有程序在用，剩下的都能重新生成"))}
     ${wtBy(ok, (i) => i.main).map(([m, xs]) => wtGroup("repo:" + m, xs, xs[0].repo, "")).join("") || `<div class="empty">${T("None", "没有")}</div>`}
     ${look.length ? sec(T("Look first", "先看一眼"), T("Holds files found nowhere else, or its use can't be told. Not picked by itself", "里面有别处没有的文件，或看不出用途。默认不选")) +
-      wtBy(look, wtKey).map(([k, xs]) => (xs.length < 3 ? xs.map((i) => wtRow(i)).join("") : wtGroup("why:" + k, xs, xs[0].repo, wtWhys({ why: xs[0].why.map((y) => ({ ...y, kb: 0 })) }), wtHeld(xs[0]).length ? wtFineBtn(xs[0]) : ""))).join("") : ""}
+      wtBy(look, wtKey).map(([k, xs]) => (xs.length < 3 ? xs.map((i) => wtRow(i)).join("") : wtGroup("why:" + k, xs, xs[0].repo, wtWhys({ why: xs[0].why.map((y) => ({ ...y, kb: 0 })) }), wtHeld(xs[0], ["files"]).length ? wtFineBtn(xs[0]) : ""))).join("") : ""}
     ${use.length ? sec(T("In use", "还在用"), T("Can't be picked", "不能选")) + `<div class="wt-use">${use.map((i) => wtRow(i)).join("")}</div>` : ""}
     ${fold("keep", T("Always kept", "一直保留"), keep.length, () => keep.map((i) => wtRow(i)).join(""))}
     ${fold("removed", T("Removed in the last 30 days", "最近 30 天删掉的"), back.length, () => back.map(wtBackRow).join(""))}`;
@@ -149,9 +159,15 @@ function drawWorktrees() {
     title = T("Remove these?", "确认删除");
     body = `<p>${T(`Remove <b>${p.length}</b> folder${p.length === 1 ? "" : "s"}, freeing <b>${wtSize(wtSum(p))}</b>.`, `删除 <b>${p.length}</b> 个目录，释放 <b>${wtSize(wtSum(p))}</b>。`)}</p>
       <p class="meta">${T("Each is looked at again first: one that changed or is in use is left. Branches and commits stay, so a folder can be brought back.", "删之前逐个重新检查，有新改动或被占用的会跳过。分支和提交都留着，之后可以重建目录。")}</p>
-      ${lost.length ? `<p class="wt-why">${T(`${lost.length} of them hold${lost.length === 1 ? "s" : ""} files found nowhere else. Those can't be brought back:`, `其中 ${lost.length} 个带有别处没有的文件，删了找不回来：`)}</p>${lost.map((i) => `<div class="wt-r"><div class="nm">${esc(i.name)}<div class="wt-files">${wtHeld(i).map((x) => `<code>${esc(x)}</code>`).join(" ")}</div></div><span class="sz">${wtSize((i.why.find((y) => y.k === "files") || {}).kb)}</span></div>`).join("")}` : ""}
+      ${lost.length ? `<p class="wt-why">${T(`${lost.length} of them hold${lost.length === 1 ? "s" : ""} files found nowhere else. Those can't be brought back:`, `其中 ${lost.length} 个带有别处没有的文件，删了找不回来：`)}</p>${lost.map((i) => `<div class="wt-r"><div class="nm">${esc(i.name)}${wtCodes(wtHeld(i))}</div><span class="sz">${wtSize((i.why.find((y) => y.k === "files") || {}).kb)}</span></div>`).join("")}` : ""}
+      ${wtBy(p.filter((i) => i.g === "ok"), (i) => i.main).map(([, xs]) => `<p class="meta"><b>${esc(xs[0].repo)}</b> ${wtDirs(xs.length)}${T(": ", "：")}${esc(xs.map((i) => i.name).join(T(", ", "、")))}</p>`).join("")}
       ${other.map((i) => `<div class="wt-r"><div class="nm">${esc(i.name)}<div class="wt-why">${wtWhys(i)}</div></div></div>`).join("")}`;
     foot = `<span class="meta"></span><button class="btn" data-action="wt-back">${T("Back", "返回")}</button><button class="btn wt-del" data-action="wt-go">${T(`Remove ${p.length}`, `删除 ${p.length} 个`)}</button>`;
+  } else if (w.step === "fine") {
+    const i = wtFind(w.fine) || { why: [] }, files = wtHeld(i, ["files"]);
+    title = T("Can these always go?", "这类都算可删？");
+    body = `<p>${T(`From now on these files don't hold back any worktree of <b>${esc(i.repo)}</b>. Folders with nothing else in the way are picked for removal, and the files are deleted with them:`, `以后 <b>${esc(i.repo)}</b> 的任何 worktree 里有下面这些文件，都不再算“要先看一眼”。没有别的问题的目录会被选上，文件会跟着目录一起删掉：`)}</p><ul class="wt-list">${files.map((x) => `<li><code>${esc(x)}</code></li>`).join("")}</ul>`;
+    foot = `<span class="meta"></span><button class="btn" data-action="wt-back">${T("Back", "返回")}</button><button class="btn primary" data-action="wt-fine">${T("They can go", "都算可删")}</button>`;
   } else if (w.step === "done") {
     const ok = w.done.filter((x) => x.ok), left = w.done.filter((x) => !x.ok);
     title = T("Cleaned up", "清理完成");
@@ -262,7 +278,9 @@ async function wtClick(d) {
   switch (d.action) {
     case "wt-look": return wtLook();
     case "wt-fold": w.open.has(d.k) ? w.open.delete(d.k) : w.open.add(d.k); return drawWorktrees();
-    case "wt-back": case "wt-list": w.step = "list"; return drawWorktrees();
+    case "wt-back": w.step = "list"; return drawWorktrees();
+    case "wt-list": w.step = "list"; return w.data ? drawWorktrees() : wtAsk(T("Reading…", "正在读取…"), { action: "list" });
+    case "wt-fine-ask": w.step = "fine"; w.fine = d.path; return drawWorktrees();
     case "wt-sure": w.step = "sure"; return drawWorktrees();
     case "wt-go": {
       const items = wtPicked();
@@ -282,8 +300,11 @@ async function wtClick(d) {
     }
     case "wt-unkeep": await wtAsk(T("Saving…", "正在保存…"), { action: "unkeep", path: d.path }); return refresh();
     case "wt-fine": {
-      await wtAsk(T("Looking again…", "正在重新检查…"), { action: "fine", path: d.path });
-      if (!w.error) toast(T("From now on these can go", "以后这类都算可删"), false, () => wtAsk(T("Looking again…", "正在重新检查…"), { action: "unfine", path: d.path }));
+      const path = w.fine, i = wtFind(path);
+      w.step = "list";
+      if (!i) return drawWorktrees();
+      await wtAsk(T("Looking again…", "正在重新检查…"), { action: "fine", path, files: wtHeld(i, ["files"]) });
+      if (!w.error) toast(T("From now on these can go", "以后这类都算可删"), false, () => wtAsk(T("Looking again…", "正在重新检查…"), { action: "unfine", path }));
       return refresh();
     }
     case "wt-restore": {

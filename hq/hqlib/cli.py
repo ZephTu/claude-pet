@@ -135,6 +135,7 @@ def main():
     p.add_argument("--older", type=float, metavar="HOURS", help="scan: only when the last look is older than this, or a task it found open was closed since")
     p.add_argument("--look", action="store_true", help="remove: also one with files found nowhere else, or commits not merged")
     p.add_argument("--sig", action="append", help="remove: what you were shown of each path (list --json); one that changed since is left")
+    p.add_argument("--file", action="append", help="fine: only these of the files it is held back for (all of them without it)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="worktrees.cmd_worktrees")
     # Retired (projects and duties group tasks now): kept for old cards and scripts, not advertised.
     p = sub.add_parser("category")

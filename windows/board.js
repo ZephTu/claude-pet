@@ -724,7 +724,9 @@ async function perform(body, win) {
       const act = str(body, "action"), where = str(body, "path"), task = str(body, "task");
       if (act === "scan") return hq(["worktrees", "--json"].concat(task ? [`--task=${task}`] : [], ["--", "scan"]), 300000);
       if (!["remove", "restore", "keep", "unkeep", "fine", "unfine"].includes(act) || !where) return { error: "unknown worktrees action" };
-      return hq(["worktrees", "--json"].concat(act === "remove" ? [`--sig=${str(body, "sig")}`] : [], ["--", act, where]), 660000);
+      const files = act === "fine" && Array.isArray(body.files) ? body.files : [];
+      if (act === "fine" && !files.length) return { error: "no files given" };
+      return hq(["worktrees", "--json"].concat(act === "remove" ? [`--sig=${str(body, "sig")}`] : files.map((f) => `--file=${f}`), ["--", act, where]), 660000);
     }
     case "watch": {
       switch (str(body, "action")) {
