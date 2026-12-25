@@ -769,7 +769,7 @@ async function perform(body, win) {
       const args = ["new"];
       if (str(body, "workdir")) args.push(`--workdir=${str(body, "workdir")}`);
       if (str(body, "project")) args.push(`--project=${str(body, "project")}`);
-      for (const k of ["goal", "template", "phase"]) if (str(body, k)) args.push(`--${k}=${str(body, k)}`);
+      for (const k of ["goal", "template", "phase", "from"]) if (str(body, k)) args.push(`--${k}=${str(body, k)}`);
       if (body.focus === false) args.push("--no-focus");
       return hq(args.concat(["--", str(body, "title")]));
     }

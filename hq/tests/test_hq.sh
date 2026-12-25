@@ -3140,6 +3140,57 @@ grep -q '^title: "盯着构建（后续）"' "$NCARD" && grep -q "\[ \] @me 对�
 grep -q "^status: done" "$WCARD" && grep -rqs "\[-\] @me 对照看一眼" "$(dirname "$WCARD")" && grep -q "\[-\] @claude 清理集群" "$WCARD" && grep -q "\[x\] @claude 看看" "$WCARD" \
   && grep -q "\[x\] @claude 同一句" "$WCARD" && grep -q "\[-\] @me 同一句" "$WCARD" \
   && grep -q "2 open todo(s) moved to $N" "$WCARD" && ok "hq finish: the old card is closed, each todo as you said" || fail "finish old card: $(cat "$WCARD")"
+grep -q "^from: $W1" "$NCARD" && ok "hq finish: the follow-up card says which task it came from" || fail "finish from"
+# ---- a task out of another: `task:` in an hq-update, `hq new --from`
+SP="$("$HQ" new "Weekly report" --workdir "$T" --no-focus | head -1)"; SPC="$(ls "$T"/root/tasks/"$SP"-*/TASK.md)"
+spun() { grep -lx "from: \"*$SP\"*" "$T"/root/tasks/*/TASK.md | wc -l | tr -d ' '; }
+"$HQ" bind "$SP" --session spin-1 >/dev/null
+hook '{"session_id":"spin-1","hook_event_name":"UserPromptSubmit","prompt":"open a task for it"}' >/dev/null
+out="$(stop spin-1 "$(printf 'ok\n```hq-update\ntask: Fix the chart colours => Two series look alike => Pick a palette\n```')")"
+K1="$(basename "$(dirname "$(grep -l "Fix the chart colours\"*$" "$T"/root/tasks/*/TASK.md | grep -v "$SP-" | head -1)")" | cut -d- -f1,2)"; K1C="$(ls "$T"/root/tasks/"$K1"-*/TASK.md)"
+[ "$(spun)" = 1 ] && grep -q "Two series look alike" "$K1C" && grep -q '^next: "*Pick a palette' "$K1C" && [ "$(grep '^workdirs:' "$K1C")" = "$(grep '^workdirs:' "$SPC")" ] \
+  && grep -q "new task from this one: $K1" "$SPC" && echo "$out" | grep -q "$K1 Fix the chart colours" && ! grep -q "\"$K1\"" "$T/root/focus.json" \
+  && ok "hq-update task: a card with its background and first step, linked, not in Focus, and the user is told" || fail "task line: $out $(cat "$K1C")"
+out="$(hook '{"session_id":"spin-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
+echo "$out" | grep -q "$K1.*Fix the chart colours" && echo "$out" | grep -q "stays on $SP" && ok "...and the session hears its id at the next prompt" || fail "task told: $out"
+hook '{"session_id":"spin-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "stays on $SP" && fail "task told twice" || ok "...once"
+stop spin-1 "$(printf 'ok\n```hq-update\ntask: fix the  chart colours\ntask: <title of a new task> => x\n```')" >/dev/null
+[ "$(spun)" = 1 ] && ok "hq-update task: the same one again, or the template's words, makes none" || fail "task twice: $(spun)"
+stop spin-1 "$(printf 'ok\n```hq-update\ntask: one\ntask: two\ntask: three\ntask: four\n```')" >/dev/null
+[ "$(spun)" = 4 ] && ! grep -q '^title: "*four' "$T"/root/tasks/*/TASK.md && ok "hq-update task: at most three a reply" || fail "task max: $(spun)"
+"$HQ" new "five" --from "$SP" --goal "why" --no-focus >/dev/null && [ "$(spun)" = 5 ] && ! "$HQ" new "Five" --from "$SP" >/dev/null 2>&1 && [ "$(spun)" = 5 ] \
+  && ok "hq new --from: linked, and not made twice" || fail "new --from: $(spun)"
+told() { hook '{"session_id":"spin-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}'; }
+told >/dev/null
+for i in 1 2; do stop spin-1 "$(printf 'ok\n```hq-update\ntask: Fix the "foo" bug. => ## Log\n```')" >/dev/null; done
+[ "$(spun)" = 6 ] && F="$(grep -l "Fix the 'foo' bug" "$T"/root/tasks/*/TASK.md | grep -v "/$SP-" | head -1)" && [ "$(grep -c '^## ' "$F")" = "$(grep -c '^## ' "$K1C")" ] \
+  && ok "hq-update task: a title with quotes isn't made twice; a background adds no section" || fail "task quotes: $(spun)"
+told >/dev/null
+stop spin-1 "$(printf 'ok\n```hq-update\nstatus: nope\ntask: "seven" => "why seven" => "do it"\ntask: eight\n```')" >/dev/null
+out="$(stop spin-1 "$(printf 'ok\n```hq-update\nstatus: active\ntask: seven\ntask: nine\ntask: ten\n```')")"
+S7="$(grep -l "^title: \"seven\"$" "$T"/root/tasks/*/TASK.md)"
+[ "$(spun)" = 9 ] && grep -q "^why seven$" "$S7" && grep -q '^next: "do it"$' "$S7" && ! echo "$out" | grep -q "none made\|没再建" \
+  && ok "hq-update task: three a turn, sent back or not; quotes round each part go" || fail "task sent back: $(spun) $out"
+out="$(told)"; echo "$out" | grep -q 'seven.*eight.*nine' && ! echo "$out" | grep -q "none made" && ok "...and the session is told of all of them" || fail "task told after a sent-back turn: $out"
+SP2="$("$HQ" continue "$SP" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"
+"$HQ" new "nine" --from "$SP2" >/dev/null 2>&1 && fail "a task continued makes its spin-off again" || ok "a task continued on a new card: what came out of the old one isn't made again"
+WM="$T/spin-repo"; mkdir -p "$WM/.git/worktrees/wt" "$T/spin-wt"; echo "gitdir: $WM/.git/worktrees/wt" > "$T/spin-wt/.git"
+SP3="$("$HQ" new "In a worktree" --workdir "$T/spin-wt" --no-focus | head -1)"
+grep -q 'workdirs:.*spin-repo"\]' "$("$HQ" new "bare" --from "$SP3" --slug bareslug --no-focus | tail -1 | tr -d '\r')" && ls "$T/root/tasks" | grep -q bareslug \
+  && ok "hq new --from: a worktree's task gives the repo's main folder; --slug is kept" || fail "spin-off workdir"
+[ "$(grep -c "came out of" "$T"/root/tasks/*bareslug/TASK.md)" = 0 ] && ok "a spin-off with only a title is still an empty card" || fail "bare spin-off has a log"
+BC="$(ls "$T"/root/tasks/"$SP3"-*/TASK.md)"; python3 - "$BC" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read(); s = re.sub(r"(?m)^project:.*\n", "", s).replace("---\n", "---\nproject: a, b\n", 1)
+open(p, "w", encoding="utf-8", newline="\n").write(s)
+PY
+"$HQ" bind "$SP3" --session spin-3 >/dev/null
+out="$(stop spin-3 "$(printf 'ok\n```hq-update\nlog: kept anyway\ntask: cannot be\n```')")"
+grep -q ": kept anyway$" "$BC" && [ -n "$out" ] && hook '{"session_id":"spin-3","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "cannot be.*not made" \
+  && ok "hq-update task: one that can't be made costs nothing else, and the session hears why" || fail "task failing: $out"
+"$HQ" set "$SP2" status=abandoned >/dev/null; "$HQ" set "$SP3" project= status=abandoned >/dev/null; "$HQ" set "$(basename "$(ls -d "$T"/root/tasks/*bareslug)" | cut -d- -f1,2)" status=abandoned >/dev/null
+for i in $(ls "$T/root/tasks"); do grep -qx "from: \"*$SP\"*" "$T/root/tasks/$i/TASK.md" && "$HQ" set "$(echo "$i" | cut -d- -f1,2)" status=abandoned >/dev/null; done
+"$HQ" set "$SP" status=done >/dev/null
 # A todo that opens with what it waits for: hq and the board (board.js, WAIT_RES) read it alike.
 python3 - "$SRC" <<'PY' && ok "a todo that waits for something: which ones, and the same rule as the board's" || fail "waits_for"
 import os, re, sys

@@ -22,7 +22,7 @@ from .asks import (
     snooze_ask, snooze_until,
 )
 from .protocol import card_snapshot, open_asks_text, protocol
-from .focus import focus_add, focus_state, load_focus, new_card, save_focus, set_card_goal
+from .focus import focus_add, focus_state, load_focus, new_card, save_focus, set_card_goal, spin_off
 from .peek import pet_session
 
 
@@ -116,8 +116,15 @@ def cmd_new(args):
         todos = [fill_template(t) for t in tpl["todos"]]
     if not (title or "").strip():
         die("a task needs a title")
-    tid, p = new_card(title, slug=args.slug, category=args.category or None, project=args.project,
-                      lead=args.lead, workdirs=args.workdir, focus=not args.no_focus)
+    if args.origin:
+        tid, p, made = spin_off(find_card(args.origin), title, focus=not args.no_focus, project=args.project,
+                                workdirs=args.workdir, lead=args.lead,
+                                slug=args.slug, category=args.category or None)
+        if not made:
+            die(f"{tid} is that task already, from {args.origin}")
+    else:
+        tid, p = new_card(title, slug=args.slug, category=args.category or None, project=args.project,
+                          lead=args.lead, workdirs=args.workdir, focus=not args.no_focus)
     if args.phase:
         set_fields(p, {"phase": args.phase})
     if (goal or "").strip():

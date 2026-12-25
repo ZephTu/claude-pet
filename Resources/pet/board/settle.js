@@ -121,6 +121,64 @@ async function watchAdd(task) {
   toast(T("Watching it — its session is told when there is a result", "开始盯了——有结果会告诉它的 session"));
   await refresh();
 }
+
+// ---- tasks that came out of one another: `from: T-…` on the newer card is the only record
+// A task continued on a new card is still that task: what came out of its earlier cards counts.
+function spunFrom(t) {
+  const line = [t.id];
+  for (let x = t, was; (was = x.from && taskById(x.from)) && !line.includes(was.id) && was.next === `continued in ${x.id}`; x = was) line.push(was.id);
+  return tasks().filter((x) => line.includes(x.from) && !line.includes(x.id)).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+}
+function relId(id) {
+  const t = taskById(id);
+  return t ? `<span class="tid link" data-action="goto" data-task="${esc(id)}" title="${esc(t.title)}">${esc(id)}</span>` : `<span class="tid">${esc(id)}</span>`;
+}
+// On a card: the task it came from, and the last two that came out of it.
+function relOnCard(t) {
+  const kids = spunFrom(t), ids = kids.slice(-2).map((x) => relId(x.id));
+  return (t.from ? `<div class="kc-rel">${T(`From ${relId(t.from)}`, `从 ${relId(t.from)} 衍生`)}</div>` : "")
+    + (kids.length ? `<div class="kc-rel">${kids.length > 2 ? T(`Led to ${kids.length} tasks, last ${ids.join(", ")}`, `衍生了 ${ids.join("、")} 等 ${kids.length} 个`) : T(`Led to ${ids.join(", ")}`, `衍生了 ${ids.join("、")}`)}</div>` : "");
+}
+function relSection(t) {
+  const on = ui.adding.has(`${t.id}:spin`), [k, bg, fo] = ["spin", "spinbg", "spinfocus"].map((x) => `${x}:${t.id}`);
+  const row = (word, id) => {
+    const x = taskById(id);
+    return `<div class="relrow"><span class="r-k">${word}</span>${relId(id)}<div class="r-t">${x ? esc(x.title) : `<span class="faint">${T("not on the board any more", "已经不在看板上")}</span>`}${x && isOpen(x) && x.next ? `<small>${esc(x.next)}</small>` : ""}</div>
+      ${x ? `<span class="r-s">${x.status === "abandoned" ? STATUS_SHORT.abandoned : lane(x) === "done" ? T("Done", "完成") : LANE_NAME[lane(x)]}</span>` : ""}</div>`;
+  };
+  return `<div class="sec-h"><h3>${T("Related tasks", "相关任务")}</h3>
+      <button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="spin" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ New task from this", "＋ 衍生任务")}</button></div>
+    ${on ? `<div class="addbox spinbox">
+      <input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="spin" placeholder="${T("What to do", "要做什么")}" value="${esc(draft(k))}">
+      <textarea class="note grow" rows="2" data-key="${esc(bg)}" placeholder="${T("Background (optional)", "背景（可不填）")}">${esc(draft(bg))}</textarea>
+      <div class="row nowrap"><label class="meta"><input type="checkbox" data-key="${esc(fo)}" ${ui.drafts[fo] === true ? "checked" : ""}> ${T("Add it to Focus too", "同时放进「今天」")}</label><span class="spacer"></span>
+        <button class="btn small primary" data-action="spin-off" data-task="${esc(t.id)}">${T("Create", "建卡")}</button></div></div>` : ""}
+    ${t.from ? row(T("From", "来自"), t.from) : ""}${spunFrom(t).map((x) => row(T("Led to", "衍生了"), x.id)).join("")}
+    ${t.from || spunFrom(t).length || on ? "" : `<div class="empty">${T("None. A session makes one when you ask it to open a task for something.", "还没有。跟 session 说「另开一个任务：…」，它也会建。")}</div>`}`;
+}
+const spinning = new Set();
+async function spinOff(task) {
+  const [k, bg, fo] = ["spin", "spinbg", "spinfocus"].map((x) => `${x}:${task}`);
+  const sent = [k, bg, fo].map((x) => [x, ui.drafts[x]]);
+  const title = (ui.drafts[k] || "").trim(), t = taskById(task);
+  if (!t || spinning.has(task)) return;
+  if (!title) return toast(T("Write what to do first", "先写一下要做什么。"), true);
+  const plain = (s) => String(s).replace(/"/g, "'").replace(/\s+/g, " ").trim().replace(/[。.!！]+$/, "").toLowerCase();
+  const same = spunFrom(t).find((x) => isOpen(x) && plain(x.title) === plain(title));
+  if (same) return toast(T(`${same.id} is that task already; none was made`, `${same.id} 已经是这件事了，没有再建。`), true);
+  spinning.add(task);
+  try {
+    const id = String(await api("new", { title, goal: (ui.drafts[bg] || "").trim(), from: task, focus: ui.drafts[fo] === true })).split("\n")[0].trim();
+    const more = sent.some(([x, v]) => x !== fo && ui.drafts[x] !== v);   // typed on meanwhile: kept, and the form with it
+    for (const [x, v] of sent) if (ui.drafts[x] === v) delete ui.drafts[x];
+    saveDrafts();
+    if (!more) ui.adding.delete(`${task}:spin`);
+    toast(T(`Created ${id}`, `已创建 ${id}`));
+  } catch (e) { return toast(String(e.message || e), true); }   // what you typed stays
+  finally { spinning.delete(task); }
+  await refresh();
+}
+
 // Resumes the task's last session with the result, as a message sent from its conversation does.
 function watchWake(task, key) {
   const t = taskById(task), w = t && list(t.watch).find((x) => x.key === key);

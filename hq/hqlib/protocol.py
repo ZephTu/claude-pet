@@ -40,13 +40,16 @@ def _protocol(meta, card_shown=False):
     read = ("The card as it stands now is shown below: no need to Read it before acting. Read it again "
             "only when you need its latest (the user may change it on the board)."
             if card_shown else "Read the card before acting.")
+    # The secretary's card is in no project and has no folder: its new tasks need theirs named.
+    elsewhere = ("" if meta.get("project") else
+                 ". This task is in no project, so for a task that belongs in one run `~/.claude/hq/bin/hq new \"title\" --project NAME` instead of writing the line")
     return f"""This Claude Code session is bound to HQ task {meta['id']}: {meta.get('title','')}.
 Task card: {meta['path']}
 The card, not this conversation, is the source of truth. Rules:
 1. {read} Keep it current by ending your reply with an hq-update block;
    the Stop hook writes it to the card. Don't run `hq log/set/ref/addtodo/todo` or edit the card
    for this: each tool call is one more round trip over the whole conversation. Write only the
-   lines that changed; todo / done / drop / log / chose / ref / workdir may repeat:
+   lines that changed; todo / done / drop / log / chose / ref / workdir / task may repeat (at most 3 `task:`):
 ```hq-update
 status: active | waiting-on-me | blocked | done | abandoned
 next: <the next concrete action>
@@ -61,6 +64,7 @@ ref: <short title> <full URL>
 watch: <PR, Jenkins build or Jira link> ~12h => <what to do once it has a result>
 workdir: <absolute path you started working in>
 project: <an existing project's name — only to move the task to it>
+task: <title of a new task> => <why it came up, what done looks like> => <its first step>
 ```
    owner: me = the user, claude (also when left out), or a person's name. Anything the user has to DO (send, review,
    decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
@@ -113,7 +117,12 @@ project: <an existing project's name — only to move the task to it>
    do = will do / how; drop = won't do; later = not now: the ask stays open, out of sight until
    tomorrow (`later until YYYY-MM-DD: …` for another day); archive = no context, parked. Never
    treat an unanswered ask as declined.
-4. If the work drifts into a different task, say so and suggest `/task` for a new card."""
+4. Work that belongs in a task of its own: when the user asks for one ("open a task for …", "另开一个
+   任务：…"), write a `task:` line and carry on here. HQ makes the card in this project, linked to
+   this one, with what you know from the conversation; no session starts on it. When you notice such
+   work yourself, offer it in a sentence and write the line once they agree. This session stays on
+   {meta['id']}{elsewhere}; `/task` is only for moving it to another task. To see how another task stands, run
+   `~/.claude/hq/bin/hq show T-n`."""
 
 
 def answer_text(state, note):
