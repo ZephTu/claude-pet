@@ -33,9 +33,9 @@ function focusProjBar(picked) {
   const names = [...count.keys()].sort((a, b) => (a === "") - (b === "") || ((known.indexOf(a) + 1 || 1e6) - (known.indexOf(b) + 1 || 1e6)) || a.localeCompare(b));
   const on = focusPicked(picked);
   const chip = (n) => `<button class="pf ${on.has(n) ? "on" : ""}" data-action="pi-focus" data-p="${esc(n)}"
-      title="${esc(n ? projTitle(n) : T("No project", "无项目"))} · ${T(`${count.get(n)} in Focus`, `Focus 里 ${count.get(n)} 个`)}">
+      title="${esc(n ? projTitle(n) : T("No project", "无项目"))} · ${T(`${count.get(n)} in Focus`, `「今天」里 ${count.get(n)} 个`)}">
       ${n ? projIcon(n, "md", false) : `<span class="picon none md">–</span>`}<span class="pf-n">${count.get(n)}</span></button>`;
-  return `<div class="pfbar" role="toolbar" aria-label="${T("Projects in Focus", "Focus 里的项目")}">
+  return `<div class="pfbar" role="toolbar" aria-label="${T("Projects in Focus", "「今天」里的项目")}">
     <button class="pf all ${on.size ? "" : "on"}" data-action="pi-focus-all" title="${T("Show every project's tasks", "显示所有项目的任务")}">${T("All", "全部")}</button>
     ${names.map(chip).join("")}
     ${on.size ? `<span class="meta pf-hint">${T("Others dimmed — click again to show all", "其他项目已调淡——再点一下恢复")}</span>` : ""}</div>`;

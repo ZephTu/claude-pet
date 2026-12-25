@@ -185,8 +185,8 @@ def resolve_ask(aid, resolution, note="", via="cli", settle=True, until=None):
 # Automatic status moves. A status is otherwise only what a session's hq-update, `hq set` or the
 # board wrote — and "waiting-on-me" stayed on after the user had answered everything, until the
 # session happened to write `status: active`. Only these moves are made: waiting-on-me ↔ active,
-# and blocked → waiting-on-me when a session opens a new ask on a blocked task (its open asks and
-# @me todos don't keep it out of the board's Blocked lane, but a new question is the user's turn).
+# and blocked → waiting-on-me when a session opens a new ask on a blocked task (a new question
+# is the user's turn; the board shows a blocked task with one, or with an @me todo to do now, in Needs you).
 # Done and abandoned are never changed by anything but an explicit status, or a session's own close
 # held until its questions were answered (hold_close).
 def on_user(meta):

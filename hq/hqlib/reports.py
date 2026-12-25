@@ -12,7 +12,7 @@ from .core import (
 from .sessions import load_state
 from .cards import (
     card_paths, card_state_lines, find_card, LOG_HEADING_RE, LOG_LINE_RE, parse_card, root_config_path,
-    put_off, secretary_task_id, todo_plain,
+    put_off, secretary_task_id, todo_plain, waits_for,
 )
 from .history import read_history, TICK_RE
 from .projects import load_projects, project_info
@@ -41,7 +41,7 @@ SECRETARY_AGENT_OLD = {
 }
 SECRETARY_TITLE = {"zh": "秘书", "en": "Secretary"}
 SECRETARY_GOAL = {
-    "zh": "秘书自己的卡片：秘书的 hq-update 写在这里（它在替你盯什么），它的建议作为这张卡的 ask 出现在 Needs you。"
+    "zh": "秘书自己的卡片：秘书的 hq-update 写在这里（它在替你盯什么），它的建议作为这张卡的 ask 出现在看板的「等你」页。"
           "秘书的定义在 `.claude/agents/secretary.md`，记忆在 `secretary/`。",
     "en": "The secretary's own card: its hq-update blocks land here (what it is keeping an eye on), and its "
           "proposals show up in Needs you as this card's asks. Its definition is `.claude/agents/secretary.md`, "
@@ -366,7 +366,7 @@ def gather_report(kind, since=None, gh=True, now=None):
         if is_open:
             for x in m["todos"]:
                 c = naive(x["created"])
-                if x["state"] == "open" and x["owner"] == "me" and not put_off(x) and c and (now - c).days >= OWED_AFTER_DAYS:
+                if x["state"] == "open" and x["owner"] == "me" and not put_off(x) and not waits_for(x) and c and (now - c).days >= OWED_AFTER_DAYS:
                     owed.append({"task": m.get("id"), "kind": "todo", "text": x["text"], "since": iso(c),
                                  "days": (now - c).days})
             for a in act["asks"]:

@@ -199,14 +199,16 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    done: rerun the suite
    change: merge #12 => merge #12 and #13
    log: picked plan v2 because it is cheaper
+   chose: wrote the report in Chinese, since its readers are the team; English was the other way
    ref: PR #9 https://github.com/org/repo/pull/9
    workdir: /abs/path/it/started/working/in
    watch: https://jenkins.example.com/job/perf/4821/ ~12h => collect the numbers
    ```
    ````
 
-   Only the lines that changed. `todo` / `done` / `drop` / `log` / `ref` / `workdir` /
-   `watch` / `unwatch` may repeat; `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
+   Only the lines that changed. `todo` / `done` / `drop` / `log` / `chose` / `ref` / `workdir` /
+   `watch` / `unwatch` may repeat; `chose` (what the session settled without asking) is a log line
+   written `[chose] …`, which the board lists for three days; `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
    open todo by its text (exactly — a todo already ticked is then a no-op — or else a substring
    that fits only one open todo). `change: <open todo's text> => <new text>` rewrites an open
    todo in place — same line, same owner unless the new text names one, same creation stamp — and
@@ -328,8 +330,8 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    weighed together, so one that ticks the last `@me` todo and asks again just stays waiting.
    A session's new ask (no `status:` written) also moves a `blocked` task to `waiting-on-me`; a
    new `@me` todo doesn't — the session rules ask for `status: blocked` when all that is left
-   waits on someone else, `@me` todos for afterwards included (the board's Blocked lane takes such
-   a task, asks and todos and all). `done` and `abandoned` are never changed automatically, and
+   waits on someone else, `@me` todos for afterwards included (each opening with what it waits for:
+   an open ask or an `@me` todo to do now keeps the task in the board's Needs you). `done` and `abandoned` are never changed automatically, and
    `blocked` only by a new ask. Each move is logged on the card with `(auto, <via>)`.
 
    **A reply can't close its task over an open question.** When a session's `hq-update` says
@@ -746,15 +748,20 @@ an older per-day `focus.json` carries its latest day's list over. **Projects & d
 project and duty: a card each naming the tasks waiting on you and the ones running, and a page
 each with its lanes, PROJECT.md sections, criteria, phases, templates and recurring jobs (the
 guide has the details); while the board's filter is on, it lists every matching task, closed
-ones too. **Needs you** is every unanswered ask and your `@me` todos (those
-put off to a later day aside), counted on its tab.
+ones too. **Needs you** is every unanswered ask and your `@me` todos, counted on its tab
+— not those put off to a later day, nor those that open with what they wait for ("once the PR
+merges, …", "PR 合并后，…") and have no date; `hq watch` dates such a todo today when the
+PR or build it names is done, which brings it back: `hq project list` and the owed list leave those out
+too. It also lists, for three days, what sessions decided without asking (`chose:` lines). The
+Chinese board calls Focus 今天, Needs you 等你 and Blocked 等别人.
 The cat shows each session's task in its list, counts open asks in its badge and announces new
 ones.
 
 ## Starting sessions from the board
 
-A task's **▶ New session** starts `claude` in the task's workdir, named after the task and bound to
-it from the first prompt (it reads the card, reports, and waits). It opens in a new Orca, iTerm2 or
+A task's **▶ Start** starts `claude` in the task's workdir, named after the task and bound to it from
+the first prompt: it reads the card and does the next step. **Look first, wait for me** in its ▾ menu
+has it report and wait, as **New session** does on a blocked task or one with no next step. It opens in a new Orca, iTerm2 or
 Terminal tab, or in the background (`claude --bg`); background sessions show on the board with
 Attach (`claude attach` in your terminal) and Stop.
 
