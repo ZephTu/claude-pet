@@ -37,7 +37,7 @@ public actor SharedReads {
     public static let readOnly: Set<String> = [
         "board", "sessions", "status", "agents", "pet", "peek", "seen", "card-seen", "commands", "peek-tool",
         "history", "prompt", "read-doc", "find-file", "files", "read-asset", "remote", "phrase-suggest", "jobs", "job-detail",
-        "job-preview", "secretary", "intake-job", "messages", "worktrees",
+        "job-preview", "secretary", "intake-job", "messages", "worktrees", "house",
     ]
     public static func changes(_ op: String) -> Bool { !readOnly.contains(op) }
 

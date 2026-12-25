@@ -100,7 +100,7 @@ const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.termina
 // How sessions start (skip permissions, where they open) and what finishing a task does to its
 // live sessions are one choice for the Mac's board and every phone's: the app keeps it
 // (BoardPrefs), and the "pet" read brings it with every refresh.
-const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-worktrees"];
+const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-wake", "hq-stale", "hq-tidy", "hq-worktrees"];
 let sharedPrefs = null;   // null until the first read
 // A choice just made, until a read started after its save brings it back (one sent before has the
 // old value): key → { value, after: the last read started when the save landed }.
@@ -507,7 +507,6 @@ if (LANG === "zh") {
   $(".capture").title = "记一句话、一个链接或粘贴一张截图；回车后自动分拣（新任务、某个任务的待办或记录、更新某个任务、你的待办），去向在「等你」里看";
   $("#search").title = "每个页面都筛选：任务按编号、标题、关联、项目；问题和待办也按自己的文字。在项目与职责页，匹配的任务（包括已结束的）列在最上面";
   $("#new-task").textContent = "＋ 新建";
-  $("#secretary-btn").title = "秘书：问它各个任务怎么样了、什么在等你；它的建议出现在「等你」";
   $('[data-action="open-settings"]').title = "设置：session 怎么开";
   $("#guide").title = "使用说明：HQ 怎么用";
   $("#needs .vhead h1").textContent = "等你处理";
@@ -1144,7 +1143,7 @@ async function readBoard(force) {
   const readNo = ++ui.readNo;
   try {
     const [boardText, sessionsText, agentsText, unreadText, jobsSig, msgsText] = await Promise.all([api("board"), api("sessions"), api("agents"),
-      api("pet").catch(() => "{}"), (ui.mode === "jobs" || ui.mode === "projects") && typeof loadJobs === "function" ? loadJobs() : "",
+      api("pet").catch(() => "{}"), (ui.mode === "jobs" || ui.mode === "projects") && typeof loadJobs === "function" ? Promise.all([loadJobs(), ui.mode === "jobs" ? loadHelpers() : ""]).then((x) => x.join("\u0001")) : "",
       api("messages").catch(() => null)]);   // not read: what it said last stands (Windows never answers: no page)
     // Reads overlap (a timer's, one after a save); an older one finishing last must not put back
     // what a newer one has already shown.
@@ -1610,10 +1609,13 @@ async function launchTask(id, look) {
 }
 function doTodo(taskId, text) {
   const t = taskById(taskId);
+  // Brought up on its day too: the session that gets it here isn't told of it a second time.
+  const due = t && list(t.watch).find((w) => w.kind === "day" && untold(w) && w.name === text);
+  const told = (got) => { if (got && due) watchTold(got.session || "", { watch: [due.event.id], task: taskId }); return got; };
   return handOff(t, `${taskId}|${text}`,
     `[HQ board] Please do this todo on ${taskId}'s card now: "${text}". Tick it on the card when it's done, or say what is blocking it.`,
     t && DO_PROMPT(t, text),
-    (place) => T(`Started a session on ${taskId} (${place}) to do it`, `已在 ${taskId} 上新开一个 session（${place}）去做`));
+    (place) => T(`Started a session on ${taskId} (${place}) to do it`, `已在 ${taskId} 上新开一个 session（${place}）去做`)).then(told);
 }
 
 // ---- "Tidy todos": have the task's session check its open @claude todos against how things
@@ -1711,18 +1713,17 @@ function render() {
   markDrawerSeen();   // before anything is drawn: the tags it clears don't show
   renderCounts();
   renderUnreadPop();
-  drawSecretaryButton();
   // Four pages: Focus (the tasks you keep in view), Projects & duties (projects.js: every project,
   // with what is running and waiting on you in each), Needs you (every unanswered ask and your
-  // todos) with its count on the tab, and Scheduled (jobs.js).
+  // todos) with its count on the tab, and Helpers (helpers.js, with the scheduled jobs of jobs.js).
   const withMsgs = typeof messagesTab === "function" && messagesTab();
   if (!["today", "projects", "needs", "jobs"].includes(ui.mode) && !(ui.mode === "messages" && (withMsgs || !ui.board))) ui.mode = "today";
   const need = needCount();
   // Each tab carries its count; only Needs you's is lit, because only it asks something of you.
-  // (Scheduled has none: its jobs are only read while that page is showing.)
+  // (Helpers': dated work whose day has come and that no running session has taken.)
   // Projects & duties counts the open tasks, as All did.
-  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0 };
-  $("#mode").innerHTML = [["today", T("Focus", "今天")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
+  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0, jobs: dueNow().length };
+  $("#mode").innerHTML = [["today", T("Focus", "今天")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", T("Helpers", "帮手")]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
   $("#needs").hidden = ui.mode !== "needs";
@@ -1730,7 +1731,7 @@ function render() {
   $("#msgs").hidden = ui.mode !== "messages";
   if (typeof renderMessages === "function") renderMessages(ui.mode === "messages");   // see messages.js
   $("#projects").hidden = ui.mode !== "projects";
-  if (ui.mode === "jobs" && typeof renderJobsView === "function") renderJobsView();   // see jobs.js
+  if (ui.mode === "jobs" && typeof renderJobsView === "function") { renderHelpers(); renderJobsView(); }   // see helpers.js, jobs.js
   // Only the page on show holds cards: a hidden page's leftovers would double ids like kc-<id>,
   // and a lookup would find the invisible copy.
   $("#today-focus").innerHTML = ui.mode === "today" ? renderToday() : "";
@@ -4381,8 +4382,6 @@ function renderSessionSettings() {
       `<input type="checkbox" data-action="stay-board" ${stayOnBoard() ? "checked" : ""}>`)}
     ${ui.clickTarget && !REMOTE ? row(T("Clicking a session on the pet opens", "在宠物上点击 session 时打开"), T("A finish bubble, a row in the pet's list, or the jump-to-waiting shortcut. Its task's drawer opens here, with the session picked out and its conversation open; a session bound to no task still goes to its terminal. Also in the pet's right-click menu → Settings", "完成气泡、宠物列表里的一行，或“跳到等待中的 session”快捷键。打开看板上它的任务时，打开这个任务的详情侧栏，并把这个 session 高亮、打开它的对话；没绑定任务的 session 照旧跳终端。宠物右键菜单 → 设置 里也能改"),
       `<select class="bind" data-action="click-target">${[["terminal", T("Its terminal", "它的终端")], ["board", T("Its task on the board", "看板上它的任务")]].map(([k, v]) => `<option value="${k}" ${ui.clickTarget === k ? "selected" : ""}>${v}</option>`).join("")}</select>`) : ""}
-    ${row(T("Watch builds and PRs", "自动盯构建和 PR"), T("Every few minutes, look at the PRs, Jenkins builds, Jira issues and other tasks your tasks wait for, and tell the task's session when one has a result, fails or runs far too long. Work another task hands over is passed on this way too. A session that has ended is not resumed by itself: its card gets a button", "每隔几分钟看一次任务在等的 PR、Jenkins 构建、Jira 单和别的任务，有结果、失败或跑得太久时告诉它的 session；别的任务交来的事也这样转告。已结束的 session 不会自动恢复，卡片上会出现按钮"),
-      `<input type="checkbox" data-action="watch-pref" ${pref("hq-watch", "1") !== "0" ? "checked" : ""}>`)}
     ${typeof messagesSetting === "function" ? messagesSetting(row) : ""}
     ${wtSetting(row)}
     ${row(T("Finishing a task", "结束任务时"), T("When you set a task to done or abandoned here and it still has live sessions", "在看板上把任务改成 done 或 abandoned、它还有 session 在跑时"),
@@ -4830,21 +4829,6 @@ const secAsleep = (iso) => Boolean(iso) && secsSince(iso) > 3600;
 // What the idle status line says about the time, so an open window redraws when that changes.
 const secIdleWord = (iso) => (iso ? (secAsleep(iso) ? "asleep:" : "") + ago(iso) : "");
 
-// The top bar's button: its face (asleep, or ringed while it replies) and how many of its
-// proposals wait on you. Redrawn only when that changes, so the ring's breathing doesn't restart.
-function drawSecretaryButton() {
-  const b = $("#secretary-btn");
-  if (!b) return;
-  const g = ui.secGlance || {};
-  const t = secId() && taskById(secId());
-  const n = t ? openAsks(t).length : 0;
-  const mood = g.busy ? "working" : secAsleep(g.lastAt) ? "sleeping" : "idle";
-  const html = `<span class="secface${g.busy ? " ring" : ""}">${face(mood, 20, mood === "sleeping" ? "dim" : "")}</span>${T("Secretary", "秘书")}${n ? `<span class="badge" title="${T(`${n} proposal${n === 1 ? "" : "s"} waiting on you`, `${n} 条建议在等你回应`)}">${n}</span>` : ""}`;
-  if (b.dataset.sig === html) return;
-  b.dataset.sig = html;
-  b.innerHTML = html;
-}
-
 async function openSecretary() {
   let st;
   try { st = ui.secretary = await apiObj("secretary"); } catch (e) { return toast(String(e.message || e), true); }
@@ -4867,7 +4851,7 @@ function drawSecretarySetup(busy) {
         ${file(st.agent || ".claude/agents/secretary.md", st.agentExists)}
         ${Object.keys(files).map((f) => file(`${st.memory || "secretary"}/${f}`, files[f])).join("")}
         <li>${st.task ? T(`its card, ${esc(st.task)} (there — kept)`, `它自己的任务卡 ${esc(st.task)}（已有——保留）`) : T("its own task card, “Secretary” (its notebook; its asks are its proposals)", "它自己的任务卡“秘书”（它的笔记本；它的提问就是它的建议）")}</li>
-        <li>${T("a job “Secretary” in Scheduled, with no schedule: it runs when you message it", "“定时任务”页里的一个任务“秘书”，不定时：你发消息它才运行")}</li>
+        <li>${T("a job “Secretary” among the scheduled jobs, with no schedule: it runs when you message it", "「帮手」页定时任务里的一个任务“秘书”，不定时：你发消息它才运行")}</li>
       </ul>
       <p class="meta">${T("The memory files (who you are, your colleagues, your recurring processes) are yours to edit; the secretary proposes changes to them as a diff.", "记忆文件（你是谁、同事、常做的流程）你可以直接改；秘书要改它们会先给你看 diff。")}</p>
       <div class="row"><span style="flex:1"></span><button class="btn primary" data-action="secretary-setup" ${busy ? "disabled" : ""}>${busy ? T("Setting up…", "设置中…") : T("Set up", "设置")}</button></div>
@@ -7314,6 +7298,7 @@ document.addEventListener("click", async (ev) => {
     // The Projects & duties page and the ＋ New window (projects.js).
     default:
       if (d.action.startsWith("mx-") && typeof messagesAction === "function") return messagesAction(d, el);
+      if (d.action.startsWith("hp-")) return helpersAction(d);
       if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
       // Project icons: the Focus filter and the icon window (icons.js).
       if (d.action.startsWith("pi-") && typeof iconAction === "function") return iconAction(d, el, ev);
@@ -7329,7 +7314,6 @@ document.addEventListener("change", (ev) => {
   if (d.action === "launch-place") { savePref("hq-launch", el.value); return render(); }
   if (d.action === "mx-pref") return messagesSwitch(el.checked);
   if (d.action === "mx-auto") return messagesAuto(d.task, el.checked);
-  if (d.action === "watch-pref") { savePref("hq-watch", el.checked ? "1" : "0"); return render(); }
   if (d.action === "wt-pref") { savePref("hq-worktrees", el.checked ? "1" : "0"); return render(); }
   if (d.action === "wt-sel") return wtPick(el);
   if (d.action === "skip-perms") { savePref("hq-skip-perms", el.checked ? "1" : "0"); return render(); }

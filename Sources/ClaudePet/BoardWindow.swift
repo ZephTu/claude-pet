@@ -386,7 +386,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // How sessions start (skip permissions, where they open) and what finishing a task
             // does to its sessions: one choice for the Mac's board and every phone's — see BoardPrefs.
             BoardPrefs.save(body["prefs"] as? [String: Any] ?? [:])
-            if (body["prefs"] as? [String: Any])?[WatchController.prefKey] as? String == "1" { WatchController.shared.checkSoon() }
+            if WatchController.parts.contains(where: { (body["prefs"] as? [String: Any])?[$0.1] as? String == "1" }) { WatchController.shared.checkSoon() }
             return (["ok": true], nil)
         case "card-seen":
             // Cards just read in their task's window (or new to the board): what they
@@ -463,6 +463,11 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             case "sent": return await hq(["watch", "--session=\(str("session"))", "--", "sent"] + ((body["ids"] as? [String]) ?? []))
             default: return (nil, "unknown watch action")
             }
+        // The housekeeper's page: what it brings up when, and its record; taking one of those back.
+        case "house": return await hq(["house", "--json"])
+        case "house-do":
+            guard ["undo", "dismiss"].contains(str("action")), !str("id").isEmpty else { return (nil, "unknown house action") }
+            return await hq(["house", "--", str("action"), str("id")])
         case "worktrees": return await hq(["worktrees", "--json", "--", "list"])
         case "worktrees-do":
             // Cleaning up after finished work: the user picked it on the board. hq looks at a folder

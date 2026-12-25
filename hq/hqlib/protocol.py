@@ -77,7 +77,7 @@ background: <what whoever takes up the `task:` or `to:` line above has to know; 
    soon as it is met. When it moves on (another PR joins, the wording is stale), rewrite it with `change:` instead of adding a near-copy: a new @me todo that repeats an open one
    is refused. Tick any todo, the user's too, with `done:` as soon as you see it done. An @claude
    todo is only for work this turn won't finish (waiting on CI, a merge, the user), never for what
-   you are doing now. A turn that did work but changed nothing worth recording: a block holding
+   you are doing now; one for a later day opens with it (`01-05 …`, `01-05 前 …`), and HQ brings it up then. A turn that did work but changed nothing worth recording: a block holding
    just `touch`. The board shows a ref's title, not its URL. A link to one build, run or comment
    goes to the task's HISTORY.md; write `ref!:` instead of `ref:` for one the card must keep.
    When nothing left can move until someone else acts (a review, a merge, another team) — @me

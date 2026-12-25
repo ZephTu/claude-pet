@@ -433,6 +433,7 @@ def _autoclose_run(dry, now=None):
     st = load_json(autoclose_path(), {})
     st = st if isinstance(st, dict) else {}
     closed = st.get("closed") if isinstance(st.get("closed"), dict) else {}
+    from .house import house_log
     final = st.get("final") if isinstance(st.get("final"), dict) else {}
     sites = {s: site_setting(s) for s in SITE_SERVICES}
     remotes, todos, reopened = {}, [], []
@@ -470,6 +471,7 @@ def _autoclose_run(dry, now=None):
             out["closed"].append(dict(row, todo=n, state=state))
             if not dry:
                 closed[f"{meta['id']} {text}"] = {"at": now.isoformat(timespec="seconds"), "state": state, "why": why}
+                house_log("tick", task=meta["id"], text=text, owner=t["owner"], state=state, why=why)
     if not dry:
         save_autoclose(closed, final={k: r for k, r in results.items() if r.get("final")},
                        last={"at": now.isoformat(timespec="seconds"), "todos": len(todos),

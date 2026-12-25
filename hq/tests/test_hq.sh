@@ -4678,6 +4678,132 @@ printf '#!/bin/sh\necho "not signed in" >&2; exit 1\n' > "$WR/bin/gh"; fake_exe 
 out="$(WQ scan)"
 echo "$out" | grep -q "PRs not looked up: o/app: not signed in" && wr_is "t16 look unmerged;t17 look unmerged" && ok "worktrees: without GitHub, a squashed branch is one to look at" || fail "worktrees without gh: $out"
 
+# ---- hq house, the housekeeper: dated todos, next steps that wait on nobody, tidying, its record — an HQ of its own.
+HK="$T/house"; mkdir -p "$HK/root/tasks" "$HK/home/.claude/hq/state" "$HK/home/.claude/pet/sessions" "$HK/home/.claude/projects"
+HE() { env HOME="$HK/home" USERPROFILE="$(pd "$HK/home" 2>/dev/null || echo "$HK/home")" HQ_ROOT="$HK/root" "$@"; }
+HH() { HE "$HQ" "$@"; }
+hk_card() { mkdir -p "$HK/root/tasks/$1-x"; printf -- '---\nid: %s\ntitle: "x"\nstatus: %s\nupdated: 2026-01-01\nnext: "%s"\nrefs: []\nsessions: []\n---\n## 待办\n%s\n' "$1" "$2" "$3" "${4:-}" > "$HK/root/tasks/$1-x/TASK.md"; }
+hk_day() { python3 -c 'import datetime as d, sys; print((d.date.today() + d.timedelta(days=int(sys.argv[1]))).strftime(sys.argv[2]))' "$1" "$2" | tr -d '\r'; }
+# What there is to tell, looked for at noon today (days from now: $1), so no hour of the clock matters.
+hk_look() { HE python3 - "$(dirname "$HQ")/.." "$@" <<'PY'
+import datetime as dt, json, sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import house, watch
+skip = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else set()
+house.house_run(skip, dt.datetime.combine(dt.date.today(), dt.time(12)) + dt.timedelta(days=int(sys.argv[2])))
+json.dump(watch.to_tell("en", skip), open("hk.json", "w"))
+PY
+}
+hk_is() { python3 -c 'import json, sys; t = {x["task"]: x for x in json.load(open("hk.json"))}; exec(sys.argv[1])' "$1"; }
+cd "$HK"
+HE python3 - "$(dirname "$HQ")/.." <<'PY' && ok "house: the day a todo sets for itself, and dates that are only spoken of" || fail "house: text_day"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.house import next_on_user, text_day
+W = "2026-12-20T10:00:00+08:00"
+for text, want in {"12-28 run it": "2026-12-28", "01-05 前清理机器": "2027-01-04", "2027-01-05 前 清理": "2027-01-04", "1/8 会议前一周刷新数字": "2027-01-01",
+                   "before 01-05 clean up": "2027-01-04", "a week before 01-08 refresh": "2027-01-01", "写结果（01-05 前）": "2027-01-04", "write it up (by 01-05)": "2027-01-04",
+                   "3/5 台机器装好": None, "12-19 的结果贴上去": None, "看 12-28 的日志": None, "4.4 版本重测": None, "13-40 x": None, "run it": None,
+                   "12-28 提前通知大家": "2026-12-28", "12-28 当前版本重测": "2026-12-28", "12-28 页面走查": "2026-12-28", "12-28 条件测试": "2026-12-28", "10-12 台机器": None}.items():
+    got = text_day(text, W)
+    assert str(got) == str(want), (text, got, want)
+for text, want in {"等用户确认颜色": True, "waiting for the user to pick": True, "你看一下": True, "写用户手册": False, "等 PR 合并": False, "你们组确认": False, "The user guide: write it": False, "用户中心改版": False}.items():
+    assert bool(next_on_user(text)) == want, text
+PY
+Y1="$(hk_day -1 %m-%d)"; OLD="$(hk_day -5 %Y-%m-%d)T09:00:00+08:00"
+hk_card T-1 active "go on" "- [ ] @claude $Y1 run the benchmark <!--t:$OLD-->
+- [ ] @claude $(hk_day 3 %m-%d) check the logs <!--t:$OLD-->
+- [ ] @me $Y1 mine <!--t:$OLD-->"
+hk_card T-2 active "go on" "- [ ] @claude ask again <!--t:$OLD due:$(hk_day 0 %Y-%m-%d)-->"
+hk_card T-3 "done" "" "- [ ] @claude $Y1 of a finished task <!--t:$OLD-->"
+hk_card T-4 active "等用户确认颜色"; hk_card T-5 active "等用户确认颜色" "- [ ] @me 确认颜色"; hk_card T-6 active "go on"
+hk_look 0
+hk_is 'assert set(t) == {"T-1", "T-2"} and "run the benchmark" in t["T-1"]["text"] and "check the logs" not in t["T-1"]["text"] and "mine" not in t["T-1"]["text"] and not t["T-1"]["live"], t' \
+  && ok "house: dated work comes up on its day, Claude's on open tasks only" || fail "house wake: $(cat hk.json)"
+hk_look 0 wake && hk_is 'assert not t, t' && ok "house: a part switched off tells nothing" || fail "house skip: $(cat hk.json)"
+HH board --json > b.json; python3 - <<'PY' && ok "board --json: the card carries what the housekeeper brought up" || fail "house on the card"
+import json
+w = {x["id"]: x["watch"] for x in json.load(open("b.json"))["tasks"]}
+assert [(x["kind"], x["event"]["status"]) for x in w["T-1"]] == [("day", "new")] and w["T-1"][0]["key"] == w["T-1"][0]["event"]["id"], w
+PY
+# Told once: rewording the todo keeps it told, a new day brings it up again.
+hk_look 0; python3 -c 'import json; [print(i) for x in json.load(open("hk.json")) for i in x["ids"]]' | tr -d '\r' > ids
+while IFS= read -r i; do HH watch sent "$i" --session hk-1 >/dev/null; done < ids
+hk_look 0; hk_is 'assert not t, t' || fail "house told twice: $(cat hk.json)"
+sed -i.bak "s/$Y1 run the benchmark/$Y1 run the benchmark on both/" "$HK/root/tasks/T-1-x/TASK.md"; hk_look 0; hk_is 'assert not t, t' || fail "house: reworded, told again: $(cat hk.json)"
+# A new day in the todo's words replaces the date it had; the session was told to do just that.
+hk_card T-7 active "go on" "- [ ] @claude measure <!--t:$OLD due:$(hk_day 0 %Y-%m-%d)-->"
+hk_look 0; HH watch sent "$(python3 -c 'import json; print(next(i for x in json.load(open("hk.json")) for i in x["ids"]))' | tr -d '\r')" --session hk-1 >/dev/null
+HE python3 - "$(dirname "$HQ")/.." "$(hk_day 2 %m-%d) measure" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import cards, update
+update.apply_update(cards.find_card("T-7"), "change: measure => " + sys.argv[2])
+PY
+hk_look 0; hk_is 'assert "T-7" not in t, t' && hk_look 2 && hk_is 'assert "measure" in t["T-7"]["text"], t' && ok "house: a todo put off with change: comes up on its new day" || fail "house put off: $(cat hk.json; cat "$HK/root/tasks/T-7-x/TASK.md")"
+# An impossible date is no date, and one typed onto the card by hand is on the board under the same name.
+hk_card T-8 active "go on" "- [ ] @claude never <!--t:$OLD due:2026-02-30-->
+- [ ] @claude $(hk_day 1 %m-%d) typed by hand"
+hk_look 1; HH board --json > b.json; python3 - <<'PY' && ok "house: a day that isn't one is left out; a todo typed by hand has the same id on the board" || fail "house odd dates: $(cat hk.json)"
+import json
+ids = [i for x in json.load(open("hk.json")) if x["task"] == "T-8" for i in x["ids"]]
+w = [y["key"] for x in json.load(open("b.json"))["tasks"] if x["id"] == "T-8" for y in x["watch"]]
+assert len(ids) == 1 and ids == w, (ids, w)
+PY
+# Put away before its day, and still so on the card the task goes on in, or reopened.
+HH house dismiss "$(python3 -c 'import json; print(next(i for x in json.load(open("hk.json")) if x["task"] == "T-8" for i in x["ids"]))' | tr -d '\r')" >/dev/null
+sed -i.bak 's/^status: active/status: done/' "$HK/root/tasks/T-8-x/TASK.md"; hk_look 1; sed -i.bak 's/^status: done/status: active/' "$HK/root/tasks/T-8-x/TASK.md"
+hk_look 1; hk_is 'assert "T-8" not in t, t' || fail "house: reopened, told again: $(cat hk.json)"
+cp -R "$HOME/.claude/hq/template" "$HK/home/.claude/hq/"; NC="$(HH continue T-8 --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"; hk_look 1
+[ -n "$NC" ] && grep -q "typed by hand" "$HK"/root/tasks/"$NC"-*/TASK.md && hk_is 'assert not [x for x in t.values() if "typed by hand" in x["text"]], t' \
+  && ok "house: what was dismissed stays so when the task is reopened or continued" || fail "house carried on ($NC): $(cat hk.json)"
+echo '{"wakes": {"a": {"status": "new"}, "b": 3}, "next": {"T-1": {}}, "log": [{"id": "h1"}, 4], "kept": 5, "n": "x"}' > "$HK/odd.json"
+cp "$HK/root/secretary/house.json" "$HK/house.bak"; cp "$HK/odd.json" "$HK/root/secretary/house.json"
+hk_look 0 && HH house >/dev/null && HH board --json >/dev/null && ok "house: a damaged state file breaks nothing" || fail "house odd state"
+cp "$HK/house.bak" "$HK/root/secretary/house.json"
+# Two pets looking at once: only the first is given what a live session is to be told.
+HE python3 - "$(dirname "$HQ")/.." <<'PY' && ok "watch: two pets on one HQ don't both tell a session" || fail "watch: claims"
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import watch
+tells = [{"live": True, "ids": ["a", "b"]}, {"live": False, "ids": ["c"]}]
+def look(me):
+    os.environ["HQ_WATCH_HOST"] = me
+    return [t["ids"][0] for t in watch.claim(tells)]
+assert (look("11"), look("22"), look("11")) == (["a", "c"], ["c"], ["a", "c"])
+with watch.watch_state() as st:
+    for c in st["claims"].values():
+        c["until"] -= watch.CLAIM_SECONDS          # it had its time and told nobody
+assert look("22") == ["a", "c"] and look("11") == ["c"]
+PY
+hk_look 3; hk_is 'assert "check the logs" in t["T-1"]["text"], t' && ok "house: told once, whatever its wording; the next one on its own day" || fail "house next day: $(cat hk.json)"
+hk_is 'assert "确认颜色" in t["T-4"]["text"] and "T-5" not in t, t' && ok "house: a next step that has waited on you for a day, with nothing open on you, is asked about" || fail "house stale: $(cat hk.json)"
+HH house dismiss "$(python3 -c 'import json; print(next(i for x in json.load(open("hk.json")) if x["task"] == "T-4" for i in x["ids"]))' | tr -d '\r')" | grep -q "^1 dismissed" && hk_look 4 \
+  && hk_is 'assert "T-4" not in t, t' && ok "hq house dismiss: it isn't brought up again" || fail "house dismiss: $(cat hk.json)"
+# Tidying: a finished task's quiet session goes, an open one's stays, and an undo is kept to.
+python3 - "$HK/home/.claude/hq/state/sessions.json" <<'PY'
+import json, sys
+json.dump({s: {"task": t, "bound_at": "2026-01-01T00:00:00"} for s, t in (("hk-done", "T-3"), ("hk-open", "T-6"))}, open(sys.argv[1], "w"))
+PY
+echo "{\"root\": \"$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]).replace(os.sep, "/"))' "$HK/root" | tr -d '\r')\"}" > "$HK/home/.claude/hq/config.json"
+hk_bound() { python3 -c 'import json, sys; print(" ".join(sorted(json.load(open(sys.argv[1])))))' "$HK/home/.claude/hq/state/sessions.json" | tr -d '\r'; }
+hk_look 5; [ "$(hk_bound)" = "hk-open" ] && ok "house: tidying unbinds a finished task's session, not an open one's" || fail "house tidy: $(hk_bound)"
+hk_id() { HH house --json | python3 -c 'import json, sys; print(next(x["id"] for x in json.load(sys.stdin)["log"] if x["kind"] == sys.argv[1] and x["undo"]))' "$1" | tr -d '\r'; }
+HH house undo "$(hk_id tidy)" >/dev/null; [ "$(hk_bound)" = "hk-done hk-open" ] && hk_look 6 && [ "$(hk_bound)" = "hk-done hk-open" ] \
+  && ok "hq house undo: the sessions are bound again, and the next tidying leaves them" || fail "house tidy undo: $(hk_bound)"
+# A todo HQ ticked can be opened again.
+HE python3 - "$(dirname "$HQ")/.." <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import autoclose, cards, house
+autoclose.autoclose_apply(cards.parse_card(cards.find_card("T-5")), "确认颜色", "done", "why")
+house.house_log("tick", task="T-5", text="确认颜色", owner="me", state="done")
+PY
+grep -q "\[x\] @me 确认颜色" "$HK/root/tasks/T-5-x/TASK.md" && HH house undo "$(hk_id tick)" >/dev/null && grep -q "\[ \] @me 确认颜色" "$HK/root/tasks/T-5-x/TASK.md" \
+  && ok "hq house undo: a ticked todo is open again" || fail "house tick undo: $(cat "$HK/root/tasks/T-5-x/TASK.md")"
+HH house undo h9999 >/dev/null 2>&1 && fail "house undid nothing" || true
+cd "$T"
+
 "$SRC/uninstall.sh" >/dev/null
 grep -q 'hq/bin/hq hook' "$HOME/.claude/settings.json" && fail "uninstall left hooks" || ok "uninstall removes hooks, keeps others"
 grep -q other-tool "$HOME/.claude/settings.json" && [ -d "$T/root/tasks/T-001-benchmark-vs-neo4j" ] && ok "uninstall keeps other hooks and data"

@@ -136,7 +136,12 @@ def main():
     p.add_argument("action", nargs="?", choices=["list", "add", "drop", "run", "pending", "sent", "dismiss"], default="list")
     p.add_argument("rest", nargs="*"); p.add_argument("--lang", choices=["zh", "en"], default="en")
     p.add_argument("--session", help="sent: the session that was told")
+    p.add_argument("--skip", help="run | pending: leave these out (watch,wake,stale,tidy)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="watch.cmd_watch")
+    p = sub.add_parser("house", help="the housekeeper: dated @claude todos and when they come up, next steps that look out of date, "
+                                       "and what HQ did by itself: hq house [list] | undo h12 | dismiss ID")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "undo", "dismiss"]); p.add_argument("rest", nargs="*")
+    p.add_argument("--json", action="store_true"); p.set_defaults(fn="house.cmd_house")
     p = sub.add_parser("worktrees", help="git worktrees finished work left behind: hq worktrees [list] | scan [--task T-1] | "
                                            "remove PATH … [--look] | restore|keep|unkeep|fine|unfine PATH (--json)")
     p.add_argument("action", nargs="?", choices=["list", "scan", "remove", "restore", "keep", "unkeep", "fine", "unfine"], default="list")

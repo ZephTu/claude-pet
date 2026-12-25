@@ -50,9 +50,9 @@ The board opens on **Focus**: the tasks you keep in view (it doesn't reset each 
 
 - **Projects & duties** — every line of work, each with a page (below).
 - **Needs you** — every unanswered question, your todos, and quick notes still to sort, with a count on its tab.
-- **Scheduled** — jobs on a timetable (below).
+- **Helpers** — a housekeeper that follows rules (passes on results, brings up dated work, tidies; no model), the Secretary, and the jobs on a timetable (below).
 
-Along the top: **Quick note** (jot a line, a link or a screenshot; a small model files it into the right task as a todo, a log line or a new card — also from anywhere with ⌃⌥⌘N, once you turn it on in the pet's right-click menu → Settings), a task filter, the **Secretary**, **+ New**, Settings, and the built-in **Guide**. The status bar shows sessions, open questions, todos and your quota.
+Along the top: **Quick note** (jot a line, a link or a screenshot; a small model files it into the right task as a todo, a log line or a new card — also from anywhere with ⌃⌥⌘N, once you turn it on in the pet's right-click menu → Settings), a task filter, **+ New**, Settings, and the built-in **Guide**. The status bar shows sessions, open questions, todos and your quota.
 
 ### Questions, answered in one go
 
@@ -105,9 +105,9 @@ The **Secretary** is one Claude session for the whole board. Ask it "what is wai
 
 ### Scheduled jobs
 
-<img src="docs/images/board-jobs.png" width="900" alt="The Scheduled tab: three jobs with their timetable, next run, recent runs and Run now">
+<img src="docs/images/board-jobs.png" width="900" alt="Scheduled jobs: three jobs with their timetable, next run, recent runs and Run now">
 
-The **Scheduled** tab runs a Claude prompt (`claude -p`, skills and MCP tools included) or a shell command on a timetable — every N minutes, daily, weekdays, some days, or cron. It shows every job with its recent runs and the next run; each run's reply, steps and log open with a click. Jobs run under launchd, so they run with the pet closed, and a failure gets a notice from the cat. A job either starts a new session every run (keeping only the newest few) or keeps continuing one session.
+The lower half of the **Helpers** tab runs a Claude prompt (`claude -p`, skills and MCP tools included) or a shell command on a timetable — every N minutes, daily, weekdays, some days, or cron. It shows every job with its recent runs and the next run; each run's reply, steps and log open with a click. Jobs run under launchd, so they run with the pet closed, and a failure gets a notice from the cat. A job either starts a new session every run (keeping only the newest few) or keeps continuing one session.
 
 **And the small things:** drafts you were typing survive a restart; removing or unbinding anything takes two clicks; the whole board, its guide included, is in English and Chinese.
 

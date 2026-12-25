@@ -1,4 +1,4 @@
-// The board's Scheduled view: scheduled jobs — a shell command or a Claude prompt on a
+// The scheduled jobs on the board's Helpers page (helpers.js draws what is above them) — a shell command or a Claude prompt on a
 // timetable — with their runs. Loaded after board.js and uses its helpers (api, esc, toast,
 // markdown, openPeek…). Jobs themselves are kept and run by the app: see JobsController.swift.
 //
@@ -161,7 +161,7 @@ async function loadJobs() {
   }
   return JSON.stringify(jui.data);
 }
-window.hqShowJobs = () => { ui.mode = "jobs"; savePref("hq-mode", "jobs"); refresh(true); };
+window.hqShowJobs = () => { ui.mode = "jobs"; savePref("hq-mode", "jobs"); refresh(true).then(() => $("#jobs-top").scrollIntoView({ block: "start" })); };
 
 const isFail = (r) => r && (r.status === "fail" || r.status === "timeout" || r.status === "lost");
 const lastReal = (j) => (j.runs || []).find((r) => r.status !== "skipped" && r.status !== "running") || null;
@@ -263,14 +263,14 @@ function renderJobsView() {
   const top = $("#jobs-top");
   const box = $("#jobs-list");
   // The form is a page of its own: while it is open, the list steps aside.
-  top.hidden = box.hidden = Boolean(jui.form);
+  top.hidden = box.hidden = $("#helpers").hidden = Boolean(jui.form);
   if (!d) { top.innerHTML = ""; box.innerHTML = `<div class="empty">${jt("loading")}</div>`; return; }
   const jobs = d.jobs || [];
   const nOn = jobs.filter((j) => j.enabled).length;
   const nRun = jobs.filter((j) => j.running).length;
   const nFail = jobs.filter((j) => isFail(lastReal(j))).length;
   top.innerHTML = `<div class="jhead">
-      <h1>${jt("tab")}</h1>
+      <h1 class="jobs-h2">${jt("tab")}</h1>
       <span class="jsub">${jobs.length ? `${jt("count", { n: jobs.length })} · ${jt("on", { n: nOn })}${nRun ? ` · <span class="jrun">${jt("runningN", { n: nRun })}</span>` : ""}${nFail ? ` · <span class="jfail">${jt("failingN", { n: nFail })}</span>` : ""}` : ""}</span>
       <span class="spacer"></span>
       <button class="btn primary" data-jaction="new">${jt("newJob")}</button>
