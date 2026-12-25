@@ -305,7 +305,7 @@ def _watch_run(now):
                                "status": "quiet" if stale else "new"}
                 if not stale:
                     fresh.append(it)
-            elif _late(it, now) and not it.get("late") and not it.get("gone"):
+            elif _late(it, now) and not it.get("late") and not gone.get(k):
                 it["late"] = True
                 it["event"] = {"state": "late", "why": it.get("why") or "", "at": stamp, "status": "new", "todos": ready}
         old_day = now - WATCH_KEEP_DAYS * 86400

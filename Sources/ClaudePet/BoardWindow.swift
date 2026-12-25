@@ -918,7 +918,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let handle = IdleTab.orca(terminals: terms, title: title, occupied: occupied) else { return .none }
             let sent = await Self.run(cli, ["terminal", "send", "--terminal", handle, "--text", line, "--enter", "--json"])
             guard sent.status == 0, TerminalTarget.orcaSwitchSucceeded(sent.out) else {
-                return BoardSend.orcaMayHaveTyped(sent.out) ? .unsure(Self.unsureTyping("Orca")) : .none
+                return BoardSend.orcaMayHaveTyped(out: sent.out, err: sent.err) ? .unsure(Self.unsureTyping("Orca")) : .none
             }
             if focus {
                 _ = await Self.run(cli, ["terminal", "switch", "--terminal", handle, "--json"])
@@ -932,7 +932,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard r.status == 0, let tty = IdleTab.terminalApp(listing: r.out, title: title, occupied: occupied),
                   TerminalTarget.isSafeTTYPath(tty) else { return .none }
             let typed = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalRunScript(tty: tty, line: line, focus: focus)])
-            if typed.status == 0, typed.out.contains("ok") { return .typed(tty) }
+            if BoardSend.scriptTyped(status: typed.status, out: typed.out) { return .typed(tty) }
             return BoardSend.scriptMayHaveTyped(out: typed.out, err: typed.err) ? .unsure(Self.unsureTyping("Terminal")) : .none
         default:
             return .none
@@ -1558,7 +1558,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return (nil, L("empty message", "消息是空的")) }
             let before = Self.lastPromptAt(session)
             let r = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalTypeScript(tty: t.handle, text: typed)])
-            guard r.status == 0, r.out.contains("ok") else {
+            guard BoardSend.scriptTyped(status: r.status, out: r.out) else {
                 if r.out.contains("notfound") { return (nil, L("its Terminal tab is gone", "它的 Terminal 标签页已经没了")) }
                 let msg = "Terminal: " + (r.err.isEmpty ? r.out : r.err).prefix(200)
                 return BoardSend.scriptMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)
@@ -1585,9 +1585,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                 return (["ok": true, "queued": queue, "detail": r.out], nil)
             }
             let msg = "orca: \(r.err.isEmpty ? r.out : r.err)".prefix(300).description
-            // An ambiguous transport failure (Orca offers a --retry-request for it): it may have
-            // gone in, so not "not sent".
-            return (r.err + r.out).contains("retry-request") ? unsure(msg) : (nil, msg)
+            return BoardSend.orcaMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)
         case "iterm2":
             let uuid = TerminalTarget.iTermUUID(from: t.handle)
             guard TerminalTarget.isSafeITermUUID(uuid) else { return (nil, L("unexpected iTerm2 session id", "iTerm2 session id 不对劲")) }
@@ -1598,7 +1596,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return (nil, L("empty message", "消息是空的")) }
             let before = Self.lastPromptAt(session)
             let r = await Self.run("/usr/bin/osascript", ["-e", TerminalTarget.iTermTypeScript(uuid: uuid, text: typed)])
-            guard r.status == 0, r.out.contains("ok") else {
+            guard BoardSend.scriptTyped(status: r.status, out: r.out) else {
                 if r.out.contains("notfound") { return (nil, L("iTerm2 session not found", "找不到 iTerm2 session")) }
                 let msg = "iTerm2: " + (r.err.isEmpty ? r.out : r.err).prefix(200)
                 return BoardSend.scriptMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)

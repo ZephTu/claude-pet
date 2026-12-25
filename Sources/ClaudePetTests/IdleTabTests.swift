@@ -118,18 +118,29 @@ enum IdleTabTests {
                 BoardSend.shellLine(dir: "/d", command: ["c"], promptFile: "/p/it's.txt") == "cd '/d' && 'c' \"$(cat '/p/it'\\''s.txt')\"; exit 0")
         t.check("shellLine: HQ_ROOT is passed on, cleaned the same way",
                 BoardSend.shellLine(dir: "/d", command: ["c"], hqRoot: "/r\u{15}") == "cd '/d' && HQ_ROOT='/r ' 'c'; exit 0")
-        t.check("a typing script that failed: not in for certain when no tab, no permission or no app",
+        t.check("a typing script says it types just before it does",
+                typed.range(of: BoardSend.scriptTypes)!.lowerBound < typed.range(of: "do script")!.lowerBound
+                    && it.range(of: BoardSend.scriptTypes)!.lowerBound < it.range(of: "write text")!.lowerBound)
+        t.check("a typing script that failed before typing, found no tab or never compiled: not in",
                 !BoardSend.scriptMayHaveTyped(out: "notfound\n", err: "")
-                    && !BoardSend.scriptMayHaveTyped(out: "", err: "42:90: execution error: Not authorized to send Apple events to Terminal. (-1743)")
-                    && !BoardSend.scriptMayHaveTyped(out: "", err: "execution error: iTerm2 got an error: Application isn’t running. (-600)")
+                    && !BoardSend.scriptMayHaveTyped(out: "failed (-1743) Not authorized to send Apple events to Terminal.\n", err: "")
                     && !BoardSend.scriptMayHaveTyped(out: "", err: "12:13: syntax error: Expected end of line (-2741)"))
-        t.check("a typing script that failed: maybe in after a time-out or an error of the tab's",
-                BoardSend.scriptMayHaveTyped(out: "", err: "execution error: Terminal got an error: AppleEvent timed out. (-1712)")
+        t.check("a typing script that failed after it began to type, or was cut off: maybe in",
+                BoardSend.scriptMayHaveTyped(out: "maybe (-1712) Terminal got an error: AppleEvent timed out.\n", err: "")
                     && BoardSend.scriptMayHaveTyped(out: "", err: ""))
-        t.check("orca send that failed: not in only when Orca says so, and offers no retry of it",
-                !BoardSend.orcaMayHaveTyped(#"{"ok":false,"error":{"code":"terminal_handle_stale"}}"#)
-                    && BoardSend.orcaMayHaveTyped(#"{"ok":false,"error":{"hint":"--retry-request r1"}}"#)
-                    && BoardSend.orcaMayHaveTyped("") && BoardSend.orcaMayHaveTyped("killed"))
+        t.check("a typing script's error that has an ok in it is no ok",
+                BoardSend.scriptTyped(status: 0, out: "ok\n") && !BoardSend.scriptTyped(status: 0, out: "failed (-1728) looking for window 1"))
+        // As Orca 1.4 words them: a refusal offers a --retry-request too.
+        let retry = "Terminal prompt request ID: r1. Re-issue the exact command with --retry-request r1 --wait-submit <seconds>; do not retry it without that ID."
+        t.check("orca send that failed: not in when Orca refused it",
+                ["agent_prompt_blocked", "terminal_handle_stale", "terminal_not_writable"].allSatisfy {
+                    !BoardSend.orcaMayHaveTyped(out: "{\"ok\":false,\"error\":{\"code\":\"\($0)\",\"message\":\"\($0) \(retry)\"}}") }
+                    && !BoardSend.orcaMayHaveTyped(out: #"{"ok":true,"result":{"send":{"accepted":false}}}"#)
+                    && !BoardSend.orcaMayHaveTyped(out: "", err: #"{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca could not verify prompt-delivery support, so no input was sent."}}"#))
+        t.check("orca send that failed: maybe in when Orca can't say",
+                BoardSend.orcaMayHaveTyped(out: "{\"ok\":false,\"error\":{\"code\":\"runtime_unavailable\",\"message\":\"\(retry)\"}}")
+                    && BoardSend.orcaMayHaveTyped(out: #"{"ok":false,"error":{"code":"terminal_handle_stale","data":{"deliveryOutcome":"unknown"}}}"#)
+                    && BoardSend.orcaMayHaveTyped(out: "") && BoardSend.orcaMayHaveTyped(out: "killed"))
         t.check("orca receipt: input accepted only is unproven",
                 BoardSend.orcaTurnUnproven(#"{"ok":true,"result":{"send":{"prompt":{"requestId":"r1","stages":["input_accepted"],"provider":"claude"}}}}"#))
         t.check("orca receipt: a started turn is proven",

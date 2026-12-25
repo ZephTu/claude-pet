@@ -1025,8 +1025,10 @@ issues and pages it names as Markdown links: Zulip renders them, and in a commen
 with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one
-before, unless you edited or sent that, it reads as another message (few words in common, or other PRs
-and issues named; an email goes by its subject), or it isn't clear which one it is a version of.
+before, unless you edited or sent that, it reads as another message (few words in common, other PRs
+and issues named, or the same sentence with only a word or a number swapped), or it isn't clear which
+one it is a version of. An email goes by its subject, and a draft written after the session was handed
+newer messages takes the old one's place whatever its words, unless they name different things.
 
 **Which task.** `view.json` has, for each waiting conversation, what it is `about` (`pr`: one a task has,
 `newpr`, `doc` or `talk`), the `pr` or `doc` it names, and the task it fits (`match`, with `why`), by rules

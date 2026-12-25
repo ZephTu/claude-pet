@@ -287,7 +287,7 @@ async function wtClick(d) {
       const items = wtPicked();
       if (w.run || w.step !== "sure" || !items.length) return;
       await wtRemove(items);
-      if (ui.modal && ui.modal.type === "worktrees") { w.seen = true; return drawWorktrees(); }
+      if (ui.modal && ui.modal.type === "worktrees") { w.seen = true; renderCounts(); return drawWorktrees(); }
       renderCounts();
       const ok = w.done.filter((x) => x.ok);
       return toast(T(`Removed ${ok.length} of ${w.done.length} worktrees`, `删了 ${ok.length} 个 worktree，共选了 ${w.done.length} 个`));

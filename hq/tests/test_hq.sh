@@ -3400,20 +3400,33 @@ for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if "PR 40" in d
 draft "Alice Wu" "Could you review PR 41 today?"; draft "Alice Wu" "The restore test needs your sign-off"; draft "Alice Wu" "Could you review PR 42 today?"; B1="$(bodies)"
 for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if d["body"]!="my words"])'); do msg drop "$d" >/dev/null; done
 [ "$B1" = "Could you review PR 41 today?|Could you review PR 42 today?|The restore test needs your sign-off|my words" ] && ok "another message to the same person takes no unsent draft's place" || fail "messages second draft: $B1"
+stop_two "Could you review PR 41 today?" "The restore test needs your sign-off"; draft "Alice Wu" "Could you review PR 41 today? It blocks the release"
+stop_two "The restore test needs your sign-off by Friday" "Could you review PR 41 before noon? It blocks the release"; B1="$(bodies)"
+for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if d["body"]!="my words"])'); do msg drop "$d" >/dev/null; done
+[ "$B1" = "Could you review PR 41 before noon? It blocks the release|The restore test needs your sign-off by Friday|my words" ] && ok "of two drafts to one person, each new version replaces its own, in any order" || fail "messages versions side by side: $B1"
 python3 - "$SRC" <<'PY' && ok "messages: what reads as a new version, and what as another message" || fail "messages draft_version"
 import sys
 sys.path.insert(0, sys.argv[1])
-from hqlib.messages import draft_version as v
+from hqlib.messages import draft_alike as v
 U = "https://github.com/o/r/pull/"
 for a, b, want in [
     ("Hi Alice, PR 12 is ready", f"Hi Alice, [PR 12]({U}12) is ready", True),       # the same, linked
+    ("PRs 12 and 13 are ready, please merge", "PRs 12 and 13 are ready, please merge them before the freeze", True),
+    ("the file is UTF-8 now, rerun it", "the file is plain UTF-8 now, so please rerun it today", True),
     ("Hi Ping, can you review PR 12?", "Hi Ping, can you review PR 15?", False),
+    ("Can you review PRs 12 and 13 soon?", "Can you review PRs 14 and 15 soon, thanks, today?", False),
+    ("Can you review pull request 12 today?", "Can you review pull request 15 today, before noon?", False),
+    ("review https://github.com/o/gle/pull/12 today", "review https://github.com/o/cqrs/pull/12 today, before noon", False),
     ("Hi Ping, can you review it?", "Hi Ping, can you rerun the build?", False),     # only the greeting is shared
-    ("PR 40 \u5df2\u7ecf\u5408\u5e76\uff0c\u9ebb\u70e6\u4f60\u91cd\u65b0\u8dd1\u4e00\u4e0b\u6784\u5efa", "PR 40 \u5df2\u7ecf\u5408\u5e76\u4e86\uff0c\u91cd\u65b0\u8dd1\u4e00\u4e0b nightly \u6784\u5efa", True),
-    ("\u5e2e\u6211\u770b\u4e00\u4e0b\u6784\u5efa", "\u5e2e\u6211\u770b\u4e00\u4e0b\u65e5\u5fd7", False),
+    ("The nightly run on cluster A failed, please rerun it", "The nightly run on cluster B failed, please rerun it", False),
+    ("Could you review the backup design doc today?", "Could you review the restore design doc today?", False),
+    ("PR 40 已经合并，麻烦你重新跑一下构建", "PR 40 已经合并了，重新跑一下 nightly 构建", True),
+    ("帮我看一下构建", "帮我看一下日志", False),
+    ("麻烦看一下PR 12", "麻烦今天看一下PR 15", False),
+    ("帮忙看下GLE-123这个问题", "帮忙看下GLE-456这个问题，谢谢", False),
     ("the backup path was missing on 4.2.3, fixed the script and reran it, all passed", "backup path missing on 4.2.3; script fixed, rerun passed", True),
 ]:
-    assert v(a, b) is want, (a, b)
+    assert bool(v(a, b)) is want, (a, b, v(a, b))
 PY
 printf '````draft\nto: Alice Wu\nvia: Zulip\n\nRun:\n```bash\nmake\n```\nthen tell me\n````\n' | say sess-m1 >/dev/null; bodies | grep -q "then tell me" || fail "messages draft with code"
 msg drop "$(msg --json | mj 'print(v["drafts"][0]["id"])')" >/dev/null; msg restore "$V3" >/dev/null; ok "a draft with a code block in it, in four backticks"

@@ -56,23 +56,55 @@ public enum BoardSend {
         return "'" + clean.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// Whether an AppleScript that types into a tab and then failed may have typed all the same. Not
-    /// when it found no such tab, or was refused before its first line: automation not allowed (-1743),
-    /// the app not running (-600, -609) or not openable (-10810), a script that doesn't compile. Anything
-    /// else (a time-out above all, -1712) can come after the text went in.
-    public static func scriptMayHaveTyped(out: String, err: String) -> Bool {
-        if out.contains("notfound") || err.contains("syntax error") { return false }
-        return !["(-1743)", "(-600)", "(-609)", "(-10810)"].contains { err.contains($0) }
+    /// An AppleScript that types into a tab, made to say how far it got when it fails: `body` runs
+    /// `scriptTypes` just before it types. It answers "ok", "notfound", "failed …" (nothing was typed)
+    /// or "maybe …" (the text may be in).
+    public static func typingScript(_ body: String) -> String {
+        """
+        set hqTyping to false
+        try
+        \(body)
+        on error m number n
+          if hqTyping then return "maybe (" & n & ") " & m
+          return "failed (" & n & ") " & m
+        end try
+        return "notfound"
+        """
+    }
+    public static let scriptTypes = "set hqTyping to true"
+
+    public static func scriptTyped(status: Int32, out: String) -> Bool {
+        status == 0 && out.trimmingCharacters(in: .whitespacesAndNewlines) == "ok"
     }
 
-    /// Whether a failed `orca terminal send --json` may have typed all the same: not when Orca answered
-    /// that it didn't.
-    public static func orcaMayHaveTyped(_ output: String) -> Bool {
-        guard let data = output.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any], root["ok"] as? Bool == false
-        else { return true }
-        return output.contains("retry-request")
+    /// Whether a `typingScript` that didn't answer "ok" may have typed all the same. One that said
+    /// nothing was cut off, unless osascript complained: then it never compiled.
+    public static func scriptMayHaveTyped(out: String, err: String) -> Bool {
+        let out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return out.isEmpty ? err.isEmpty : out.hasPrefix("maybe")
     }
+
+    /// Whether an `orca terminal send --json` that failed may have typed all the same: not when Orca
+    /// says it refused. (Orca offers a --retry-request with every failure, a refusal too, so that says
+    /// nothing.) Anything it doesn't say outright may be in.
+    public static func orcaMayHaveTyped(out: String, err: String = "") -> Bool {
+        let root = [out, err].lazy.compactMap { s in
+            s.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }.first
+        guard let root else { return true }
+        if root["ok"] as? Bool == true {
+            let sent = (root["result"] as? [String: Any])?["send"] as? [String: Any]
+            return sent?["accepted"] as? Bool != false
+        }
+        guard let error = root["error"] as? [String: Any] else { return true }
+        if (error["data"] as? [String: Any])?["deliveryOutcome"] as? String == "unknown" { return true }
+        if (error["message"] as? String)?.lowercased().contains("no input was sent") == true { return false }
+        return !orcaRefusals.contains(error["code"] as? String ?? "")
+    }
+    private static let orcaRefusals: Set<String> = [
+        "agent_prompt_blocked", "terminal_handle_stale", "terminal_not_writable", "terminal_exited", "terminal_gone",
+        "no_active_terminal", "selector_not_found", "selector_ambiguous", "invalid_argument", "denied_by_plugin",
+    ]
 
     /// Orca's `terminal send --json` receipt for an agent prompt lists the stages it has seen:
     /// `input_accepted`, then `turn_started`. True when there is such a receipt and it stops short
