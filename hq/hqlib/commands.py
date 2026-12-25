@@ -118,7 +118,8 @@ def cmd_new(args):
         die("a task needs a title")
     if args.origin:
         tid, p, made = spin_off(find_card(args.origin), title, focus=not args.no_focus, project=args.project,
-                                workdirs=args.workdir, lead=args.lead)
+                                workdirs=args.workdir, lead=args.lead,
+                                slug=args.slug, category=args.category or None)
         if not made:
             die(f"{tid} is that task already, from {args.origin}")
     else:

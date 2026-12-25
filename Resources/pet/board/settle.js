@@ -123,7 +123,12 @@ async function watchAdd(task) {
 }
 
 // ---- tasks that came out of one another: `from: T-…` on the newer card is the only record
-const spunFrom = (t) => tasks().filter((x) => x.from === t.id).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+// A task continued on a new card is still that task: what came out of its earlier cards counts.
+function spunFrom(t) {
+  const line = [t.id];
+  for (let x = t, was; (was = x.from && taskById(x.from)) && !line.includes(was.id) && was.next === `continued in ${x.id}`; x = was) line.push(was.id);
+  return tasks().filter((x) => line.includes(x.from) && !line.includes(x.id)).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+}
 function relId(id) {
   const t = taskById(id);
   return t ? `<span class="tid link" data-action="goto" data-task="${esc(id)}" title="${esc(t.title)}">${esc(id)}</span>` : `<span class="tid">${esc(id)}</span>`;
@@ -154,18 +159,20 @@ function relSection(t) {
 const spinning = new Set();
 async function spinOff(task) {
   const [k, bg, fo] = ["spin", "spinbg", "spinfocus"].map((x) => `${x}:${task}`);
+  const sent = [k, bg, fo].map((x) => [x, ui.drafts[x]]);
   const title = (ui.drafts[k] || "").trim(), t = taskById(task);
   if (!t || spinning.has(task)) return;
   if (!title) return toast(T("Write what to do first", "先写一下要做什么。"), true);
-  const plain = (s) => String(s).replace(/\s+/g, " ").trim().toLowerCase();
+  const plain = (s) => String(s).replace(/"/g, "'").replace(/\s+/g, " ").trim().replace(/[。.!！]+$/, "").toLowerCase();
   const same = spunFrom(t).find((x) => isOpen(x) && plain(x.title) === plain(title));
   if (same) return toast(T(`${same.id} is that task already; none was made`, `${same.id} 已经是这件事了，没有再建。`), true);
   spinning.add(task);
   try {
     const id = String(await api("new", { title, goal: (ui.drafts[bg] || "").trim(), from: task, focus: ui.drafts[fo] === true })).split("\n")[0].trim();
-    for (const x of [k, bg, fo]) delete ui.drafts[x];
+    const more = sent.some(([x, v]) => x !== fo && ui.drafts[x] !== v);   // typed on meanwhile: kept, and the form with it
+    for (const [x, v] of sent) if (ui.drafts[x] === v) delete ui.drafts[x];
     saveDrafts();
-    ui.adding.delete(`${task}:spin`);
+    if (!more) ui.adding.delete(`${task}:spin`);
     toast(T(`Created ${id}`, `已创建 ${id}`));
   } catch (e) { return toast(String(e.message || e), true); }   // what you typed stays
   finally { spinning.delete(task); }

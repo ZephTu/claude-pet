@@ -459,10 +459,11 @@ the other, and removes it with neither. `hq board --json` gives them as `due` / 
 ### A task out of a task: `task:` and `hq new --from`
 
 A `task:` line in an hq-update, `hq new TITLE --from T-012`, and **+ New task from this** in the
-task window make a card in the same project and first workdir (unless others are given), with
-`from: T-012` in its frontmatter. That line is the only record of the two belonging together; the
+task window make a card in the same project and first workdir (unless others are given; the main
+checkout for a git worktree), with `from: T-012` in its frontmatter. That line is the only record of the two belonging together; the
 board finds a task's own spin-offs by looking for it. `hq continue` and `hq finish --move` write it
-too. An open card from the same task with the same title is not made again; one reply makes at most
+too. An open card from the same task (or from the cards it was continued from) with the same title is
+not made again; one reply makes at most
 three. A card from a `task:` line isn't put in Focus and no session starts on it; both cards get a
 log line, the user sees the new id in the echo line, and the session is told it at its next prompt.
 

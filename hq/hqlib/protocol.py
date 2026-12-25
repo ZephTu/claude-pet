@@ -40,13 +40,16 @@ def _protocol(meta, card_shown=False):
     read = ("The card as it stands now is shown below: no need to Read it before acting. Read it again "
             "only when you need its latest (the user may change it on the board)."
             if card_shown else "Read the card before acting.")
+    # The secretary's card is in no project and has no folder: its new tasks need theirs named.
+    elsewhere = ("" if meta.get("project") else
+                 ". This task is in no project, so for a task that belongs in one run `~/.claude/hq/bin/hq new \"title\" --project NAME` instead of writing the line")
     return f"""This Claude Code session is bound to HQ task {meta['id']}: {meta.get('title','')}.
 Task card: {meta['path']}
 The card, not this conversation, is the source of truth. Rules:
 1. {read} Keep it current by ending your reply with an hq-update block;
    the Stop hook writes it to the card. Don't run `hq log/set/ref/addtodo/todo` or edit the card
    for this: each tool call is one more round trip over the whole conversation. Write only the
-   lines that changed; todo / done / drop / log / chose / ref / workdir may repeat:
+   lines that changed; todo / done / drop / log / chose / ref / workdir / task may repeat (at most 3 `task:`):
 ```hq-update
 status: active | waiting-on-me | blocked | done | abandoned
 next: <the next concrete action>
@@ -118,7 +121,7 @@ task: <title of a new task> => <why it came up, what done looks like> => <its fi
    任务：…"), write a `task:` line and carry on here. HQ makes the card in this project, linked to
    this one, with what you know from the conversation; no session starts on it. When you notice such
    work yourself, offer it in a sentence and write the line once they agree. This session stays on
-   {meta['id']}; `/task` is only for moving it to another task. To see how another task stands, run
+   {meta['id']}{elsewhere}; `/task` is only for moving it to another task. To see how another task stands, run
    `~/.claude/hq/bin/hq show T-n`."""
 
 

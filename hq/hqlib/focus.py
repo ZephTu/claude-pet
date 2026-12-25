@@ -121,27 +121,51 @@ def _new_card(title, slug=None, category=None, project=None, lead=None, workdirs
     return tid, p
 
 
-def _same_title(a, b):
-    return " ".join(str(a).split()).rstrip("。.!！").casefold() == " ".join(str(b).split()).rstrip("。.!！").casefold()
+def _title_key(s):
+    # (A card keeps a title's " as '.)
+    return " ".join(str(s).replace('"', "'").split()).rstrip("。.!！").casefold()
 
 
-def spin_off(card, title, goal="", next_="", focus=False, project=None, workdirs=None, lead=None):
+def spun_from(old):
+    """The open tasks that came out of the task `old` (parsed), by title key: (id, path). A task
+    continued on a new card is still that task: what came out of its earlier cards counts."""
+    metas = [parse_card(p) for p in card_paths()]
+    byid, line, m = {x.get("id"): x for x in metas}, [old["id"]], old
+    while m and m.get("from") in byid and m["from"] not in line and str(byid[m["from"]].get("next") or "") == f"continued in {m['id']}":
+        m = byid[m["from"]]
+        line.append(m["id"])
+    return {_title_key(x.get("title") or ""): (x["id"], x["path"]) for x in metas
+            if x.get("from") in line and x.get("id") not in line and x.get("status") in OPEN_STATUSES}
+
+
+def main_checkout(d):
+    """The repo's main folder for one of its git worktrees: a new task starts there, not on the
+    branch of the task it came from. Any other folder as it is."""
+    try:
+        m = re.match(r"gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+\s*$", open(os.path.join(d, ".git"), encoding="utf-8").read())
+    except (OSError, UnicodeDecodeError):    # (a folder: no worktree)
+        return d
+    return os.path.normpath(m.group(1)) if m and os.path.isdir(m.group(1)) else d
+
+
+def spin_off(card, title, goal="", next_="", focus=False, project=None, workdirs=None, **new):
     """A new task that came out of the one on `card`: its project and first folder unless others are
-    given, and `from: T-…` in its frontmatter, the only record of the two belonging together (the
-    board looks the other way up from it). Returns (id, path, made): an open one from the same task
-    with the same title is that one again, so a block that arrives twice makes one card."""
+    given (`new`: new_card's other options), and `from: T-…` in its frontmatter, the only record of
+    the two belonging together (the board looks the other way up from it). Returns (id, path, made):
+    an open one from the same task with the same title is that one again, so a block that arrives
+    twice makes one card."""
     title = " ".join(title.split())
     with card_lock(card):
         old = parse_card(card)
-        for p in card_paths():
-            m = parse_card(p)
-            if m.get("from") == old["id"] and m.get("status") in OPEN_STATUSES and _same_title(m.get("title") or "", title):
-                return m["id"], p, False
-        dirs = workdirs or (old.get("workdirs") if isinstance(old.get("workdirs"), list) else [])[:1]
-        tid, path = new_card(title, project=project or old.get("project") or None, workdirs=dirs, focus=focus, lead=lead)
+        was = spun_from(old).get(_title_key(title))
+        if was:
+            return was[0], was[1], False
+        dirs = workdirs or [main_checkout(d) for d in (old.get("workdirs") if isinstance(old.get("workdirs"), list) else [])[:1]]
+        tid, path = new_card(title, project=project or old.get("project") or None, workdirs=dirs, focus=focus, **new)
         set_fields(path, dict({"from": old["id"]}, **({"next": next_} if next_ else {})))
         if goal.strip():
             set_card_goal(path, goal)
-        append_log(path, f"came out of {old['id']} ({old.get('title') or ''})")
+        if goal.strip() or next_:     # a card with a title only stays empty: its first session asks what to do
+            append_log(path, f"came out of {old['id']} ({old.get('title') or ''})")
         append_log(card, f"new task from this one: {tid} ({title})", touch=False)
     return tid, path, True

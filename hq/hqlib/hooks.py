@@ -244,7 +244,7 @@ def _hook_main():
         answer_text, ask_key, card_changes_text, card_snapshot, open_asks_text, owned_elsewhere, seen_after_write,
         start_context,
     )
-    from .update import apply_update
+    from .update import apply_update, NEW_TASKS_MAX
     try:
         card = find_card(s["task"])
     except SystemExit:
@@ -384,7 +384,10 @@ def _hook_main():
         refused = set()      # the keys of hq-update lines not applied
         asked_before = {a["id"] for a in read_asks(meta["dir"])}
         asked, resolved = False, set()   # resolved: the cards whose asks this reply answered
-        new_asks, answered, wrote, held_now, new_tasks = [], [], {}, None, []   # for the echo
+        new_asks, answered, wrote, held_now, new_tasks = [], [], {}, None, []
+        # Made earlier in this turn, before it was sent back.
+        made_before = [tuple(t) for t in s.get("new_tasks") or ()]
+          # for the echo
         status_before = meta.get("status")
 
         writes = []          # (card before, after, fields the block set) of each write to this card
@@ -413,13 +416,18 @@ def _hook_main():
                 # Only at the end of the reply: one quoted or shown mid-reply is an example.
                 if b["trailing"]:
                     change = {}
-                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True),
+                    room = NEW_TASKS_MAX - sum(made is True for _, _, made in made_before + new_tasks)
+                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True, room=room),
                               lambda: {k for k, _ in update_lines(b["body"])} & {"status", "next", "state"} - set(change.get("refused") or ()))
                     problems += bad
                     refused.update(change.get("refused") or ())
                     for k, n in (change.get("wrote") or {}).items():
                         wrote[k] = wrote.get(k, 0) + n
-                    new_tasks += change.get("tasks") or ()
+                    for t in change.get("tasks") or ():
+                        if not t[0]:
+                            problems.append(f"`task: {t[1]}` — not made: {t[2]}")
+                        elif t[0] not in {x[0] for x in made_before + new_tasks}:   # (else the same line again: told once)
+                            new_tasks.append(t)
                     status_said |= bool(change.get("status"))
                     me_ticked |= bool(change.get("me_ticked"))
                     after, held = change.get("to"), change.get("held")
@@ -559,7 +567,7 @@ def _hook_main():
         if unresolved:
             later["resolved_problems"] = unresolved
         if new_tasks:
-            later["new_tasks"] = new_tasks
+            later["new_tasks"] = made_before + new_tasks
         if stale:
             later["stale_card"] = True
 
