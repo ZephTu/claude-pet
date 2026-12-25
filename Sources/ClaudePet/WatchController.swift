@@ -4,10 +4,13 @@ import ClaudePetCore
 /// Tells sessions about the builds and PRs their tasks watch (`hq watch`): every few minutes hq
 /// looks them up and names whom to tell what; this sends it, as the user typing it would. A session
 /// that has ended is left alone — its card on the board shows the result, and a button to resume it.
+/// The housekeeper goes along (hqlib/house.py): dated todos brought up on their day, next steps that
+/// look out of date, tidying once a day; each has its own switch on the board's Helpers page.
 @MainActor
 final class WatchController {
     static let shared = WatchController()
-    static let prefKey = "hq-watch"
+    /// What `hq watch` can leave out (house.HOUSE_PARTS), and the switch of each.
+    static let parts = [("watch", "hq-watch"), ("wake", "hq-wake"), ("stale", "hq-stale"), ("tidy", "hq-tidy")]
     /// Between looks. A message put off (the session waits on a prompt, or you are typing in its
     /// terminal) is tried again sooner, from what hq already knows: nothing is looked up for it.
     private static let every: TimeInterval = 300
@@ -22,9 +25,14 @@ final class WatchController {
     private var unmarked: [String: [String]] = [:]
     private let bridge = BoardBridge()
 
-    static var isOn: Bool { BoardPrefs.current[prefKey] != "0" }
+    private static var off: [String] {
+        let prefs = BoardPrefs.current
+        return parts.filter { prefs[$0.1] == "0" }.map(\.0)
+    }
 
     func start() {
+        // Two pets on one HQ: `hq watch` gives a result to one of them at a time.
+        setenv("HQ_WATCH_HOST", "\(ProcessInfo.processInfo.processIdentifier)", 1)
         schedule(20)
     }
 
@@ -48,9 +56,12 @@ final class WatchController {
         let look = Date() >= lookAt
         if look { lookAt = Date().addingTimeInterval(Self.every) }
         var retry = false
-        if Self.isOn, BoardBridge.hqInstalled {
+        let off = Self.off
+        if off.count < Self.parts.count, BoardBridge.hqInstalled {
             for (sid, ids) in unmarked { await mark(sid, ids) }
-            let r = await BoardBridge.hq(["watch", "--json", "--lang=\(UILanguage.isChinese ? "zh" : "en")", "--", look ? "run" : "pending"], timeout: 120)
+            let r = await BoardBridge.hq(["watch", "--json", "--lang=\(UILanguage.isChinese ? "zh" : "en")"]
+                + (off.isEmpty ? [] : ["--skip=\(off.joined(separator: ","))"])     // (an hq older than this app has no --skip)
+                + ["--", look ? "run" : "pending"], timeout: 120)
             if let text = r.0 as? String, let data = text.data(using: .utf8),
                let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                doc["busy"] as? Bool != true {

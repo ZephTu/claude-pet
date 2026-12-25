@@ -476,6 +476,8 @@ public enum RemoteAccess {
         "workdir", "continue", "addtodo", "bind", "unbind", "new",
         // Worktrees finished work left behind: what there is, and removing the ones picked.
         "worktrees", "worktrees-do",
+        // The housekeeper: its record, and taking one of those back.
+        "house", "house-do",
         // Quick notes.
         "note-add", "note-sort", "note-move", "note-drop", "note-restore",
         // The Messages page: reading it, and replying from it.

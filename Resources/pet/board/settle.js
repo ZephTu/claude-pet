@@ -75,6 +75,8 @@ const watchLen = (sec) => {
 };
 // [class, words] of one watched link.
 function watchWords(w) {
+  if (w.kind === "day") return ["late", daysTo(w.day) ? T(`Was for ${dayWord(w.day)}`, `定在${dayWord(w.day)}，已经过了`) : T("For today", "定在今天")];
+  if (w.kind === "next") return ["late", T("“Next” waits on you, but nothing here is yours to do", "“下一步”说等你，但没有要你做的事")];
   const ran = w.started ? ((w.finished ? Date.parse(w.finished) : Date.now()) - Date.parse(w.started)) / 1000 : 0;
   const took = ran > 0 ? T(` after ${watchLen(ran)}`, `，跑了 ${watchLen(ran)}`) : "";
   if (w.kind === "task" && w.state === "drop") return ["late", T("Abandoned", "放弃了，不做了")];
@@ -99,23 +101,30 @@ function watchWords(w) {
   const ci = { failed: T(", CI failed", "，CI 没通过"), running: T(", CI running", "，CI 在跑"), passed: T(", CI passed", "，CI 已通过") }[w.checks] || "";
   return [w.late || w.checks === "failed" ? "late" : "run", T("Waiting to merge", "等合并") + ci + over];
 }
+// Its links, and what the housekeeper brought up (helpers.js) while that is switched on.
+const watched = (t) => list(t.watch).filter((w) => w.kind === "day" ? pref("hq-wake", "1") !== "0" : w.kind === "next" ? pref("hq-stale", "1") !== "0" : true);
 const untold = (w) => Boolean(w.event && w.event.status === "new");
 // The ended session a result is for: the task's last one. The message waits in that session's outbox.
 const watchSession = (t) => (liveFor(t.id).length ? null : earlierSessions(t)[0] || null);
 const wakeItem = (sid, w) => obList(sid).find((x) => list(x.watch).includes(w.event.id));
-function watchRow(t, w, full) {
-  const [cls, words] = watchWords(w);
+// Resume the task's last session with it; for dated work with no session to resume, start one.
+function wakeButton(t, w) {
   const r = untold(w) ? watchSession(t) : null;
-  const going = r && wakeItem(r.sessionId, w);
+  if (!r) return untold(w) && w.kind === "day" && !liveFor(t.id).length ? `<button class="btn small" data-action="do-todo" data-task="${esc(t.id)}" data-text="${esc(w.name)}">▶ ${T("Do it", "去做")}</button>` : "";
+  const going = wakeItem(r.sessionId, w);
   // (Behind a message that failed it waits on you, not on the session: the button says so when clicked.)
   const busy = going && (going.state === "sending" || (going.state === "wait" && !obTrouble(r.sessionId)));
-  const wake = r ? `<button class="btn small" data-action="watch-wake" data-task="${esc(t.id)}" data-key="${esc(w.key)}" ${busy ? "disabled" : ""}
-      title="${esc(T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background with this result`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这个结果告诉它`))}">${busy ? T("Resuming…", "正在恢复…") : T("Resume and tell it", "恢复并告诉它")}</button>` : "";
+  return `<button class="btn small" data-action="watch-wake" data-task="${esc(t.id)}" data-key="${esc(w.key)}" ${busy ? "disabled" : ""}
+      title="${esc(T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background and tell it this`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这件事告诉它`))}">${busy ? T("Resuming…", "正在恢复…") : T("Resume and tell it", "恢复并告诉它")}</button>`;
+}
+function watchRow(t, w, full) {
+  const [cls, words] = watchWords(w), own = w.kind === "day" || w.kind === "next";
+  const wake = wakeButton(t, w), r = untold(w) ? watchSession(t) : null;
   const told = !full || !w.event ? "" : w.event.status === "sent" ? T("Its session was told", "已告诉 session")
     : liveFor(t.id).length ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
-  return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t">${w.kind === "task" ? `${relId(w.key)} ${esc((taskById(w.key) || {}).title || "")}`
+  return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t">${w.kind === "task" ? `${relId(w.key)} ${esc((taskById(w.key) || {}).title || "")}` : own ? esc(w.name)
       : `<a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name)}</a>`}<small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${told ? ` · ${told}` : ""}${full && w.then && !(w.event && w.event.status === "sent") ? `<br>${T("Then: ", "有结果后：")}${esc(w.then)}` : ""}</small></div>
-    ${wake}${full ? `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(w.url)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;
+    ${wake}${full ? own ? dismissBtn(w.key) : `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(w.url)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;
 }
 // "Running for 3h" moves on between rebuilds (paintLive).
 function paintWatches() {
@@ -129,12 +138,12 @@ function paintWatches() {
 function watchOnCard(t, max) {
   if (!isOpen(t)) return "";
   const rank = { bad: 0, ok: 1, late: 2, run: 3 };
-  const xs = list(t.watch).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || (w.state === "none" && w.event)))
+  const xs = watched(t).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || (w.state === "none" && w.event)))
     .sort((a, b) => untold(b) - untold(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
   return xs.slice(0, max).map((w) => watchRow(t, w)).join("") + (xs.length > max ? `<div class="w-more">${T(`${xs.length - max} more watched`, `还盯着 ${xs.length - max} 个`)}</div>` : "");
 }
 function watchSection(t) {
-  const xs = list(t.watch), on = ui.adding.has(`${t.id}:watch`), k = `addwatch:${t.id}`;
+  const xs = watched(t), on = ui.adding.has(`${t.id}:watch`), k = `addwatch:${t.id}`;
   if (!isOpen(t) && !xs.length) return "";
   return `<div class="sec-h"><h3>${T("Watching", "盯着")} ${xs.length ? `<span class="meta">${xs.length}</span>` : ""}</h3>
       ${isOpen(t) ? `<button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="watch" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ Add one", "＋ 加一个")}</button>` : ""}</div>

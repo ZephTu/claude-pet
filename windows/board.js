@@ -25,6 +25,7 @@ const HQ_DIR = path.join(HOME, ".claude", "hq");
 const HQ_ENV = Object.fromEntries(Object.entries(process.env)
   .filter(([k]) => k !== "CLAUDECODE" && k !== "CLAUDE_PID" && !k.startsWith("CLAUDE_CODE_")));
 if (process.env.PET_HQ_HOME) HQ_ENV.USERPROFILE = HOME;
+HQ_ENV.HQ_WATCH_HOST = String(process.pid);     // two pets on one HQ: a result is told by one (WatchController.start)
 // What claude and the terminals it starts in get: without the variables that say "inside the
 // session (or the Orca tab) that started the pet" - a new session would think it is nested in it
 // (CLAUDE_CODE_CHILD_SESSION turns its transcript off), or be recorded as that Orca tab - but with
@@ -45,7 +46,7 @@ const SORT_TIMEOUT = 180000;
 const TTL = { board: 2000, sessions: 2000, status: 2000 };
 const READ_ONLY = new Set(["board", "sessions", "status", "agents", "pet", "peek", "seen", "card-seen", "commands",
   "peek-tool", "history", "prompt", "read-doc", "find-file", "files", "read-asset", "remote", "phrase-suggest", "jobs", "job-detail", "job-preview",
-  "secretary", "intake-job", "worktrees"]);
+  "secretary", "intake-job", "worktrees", "house"]);
 // Not starting with "-": an id is passed as an argument, and must not read as an option.
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -721,6 +722,10 @@ async function perform(body, win) {
       return hq(args.concat(["--", str(body, "task")]));
     }
     case "worktrees": return hq(["worktrees", "--json", "--", "list"]);
+    case "house": return hq(["house", "--json"]);
+    case "house-do":
+      if (!["undo", "dismiss"].includes(str(body, "action")) || !str(body, "id")) return { error: "unknown house action" };
+      return hq(["house", "--", str(body, "action"), str(body, "id")]);
     case "worktrees-do": {
       // Cleaning up after finished work (as BoardWindow.swift): hq looks at a folder again first.
       const act = str(body, "action"), where = str(body, "path"), task = str(body, "task");
@@ -894,6 +899,8 @@ function hqRootDir() {
 // tell what; a live session is told as a typed message would be (WatchController.swift). An ended one
 // is left alone: its card shows the result and a button to resume it.
 const WATCH_EVERY = 300000, WATCH_SOON = 60000;
+// What `hq watch` can leave out, and the switch of each (WatchController.parts).
+const WATCH_PARTS = [["watch", "hq-watch"], ["wake", "hq-wake"], ["stale", "hq-stale"], ["tidy", "hq-tidy"]];
 let watchTimer = null, watchRunning = false, watchAgain = false;
 // When links are looked up next (until then only what is still to tell is asked for), and what was
 // told but not written down (hq failed): only that is tried again, never the telling.
@@ -917,9 +924,11 @@ async function watchOnce() {
   let retry = false;
   try {
     const store = await board({ op: "store" });
-    if (((store.result || {}).prefs || {})["hq-watch"] !== "0") {
+    const prefs = (store.result || {}).prefs || {};
+    const off = WATCH_PARTS.filter(([, k]) => prefs[k] === "0").map(([part]) => part);
+    if (off.length < WATCH_PARTS.length) {
       for (const [sid, ids] of [...unmarked]) await markTold(sid, ids);
-      const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, "--", look ? "run" : "pending"], 120000);
+      const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, ...(off.length ? [`--skip=${off.join(",")}`] : []), "--", look ? "run" : "pending"], 120000);
       const doc = r.error ? {} : JSON.parse(r.result);
       let news = Boolean(doc.asked);
       for (const t of doc.busy ? [] : doc.tell || []) {

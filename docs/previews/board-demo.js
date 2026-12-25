@@ -165,6 +165,7 @@
     if (op === "jobs") return JSON.stringify(jobs);
     if (op === "job-detail") return JSON.stringify(jobDetail);
     if (op === "secretary") return JSON.stringify(sec);
+    if (op === "house") return JSON.stringify({ soon: [], next: [], log: [{ id: "h1", at: ago(30), kind: "told", task: "T-014", text: "PR acme/shop#212", state: "done", what: "pr" }] });
     return "{}";
   };
   window.apiJSON = async (op, a) => op === "history" ? (history[a.task] || [])
