@@ -479,7 +479,8 @@ session wrote it, and that this is no go-ahead from the user. Only `@claude` tod
 
 `watch: T-034 [~2d] [=> what to do then]` (or `hq watch add T-012 "T-034 => …"`) waits for a task: its
 card is read at each look, `done` and `abandoned` are results, and a task continued on a new card is
-followed there. Refused when T-034 waits, directly or through others, for this task.
+followed there. One reopened before the result was told isn't told, and the wait goes on. Refused when
+T-034 waits, directly or through others, for this task.
 
 ### Closing a task with todos open: `hq finish`
 
@@ -1332,6 +1333,7 @@ and reaches a later one with an import inside the function that needs it.
 | `focus` | the Focus list, new cards |
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
+| `together` | tasks waiting for each other, handing a todo to another task |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |

@@ -426,6 +426,7 @@ def _hook_main():
                     refused.update(change.get("refused") or ())
                     for k, n in (change.get("wrote") or {}).items():
                         wrote[k] = wrote.get(k, 0) + n
+                    problems += change.get("failed") or []
                     for tid, what in change.get("hands") or ():
                         from .cards import append_log
                         from .together import hand_over

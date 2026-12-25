@@ -1,7 +1,7 @@
 """One task and another: waiting for a task (`watch: T-034 => …`) and handing it work (`to: T-034 => …`)."""
 import re
 
-from .core import card_lock, now_iso, OPEN_STATUSES
+from .core import card_lock, is_placeholder, now_iso, OPEN_STATUSES
 from .cards import add_todo, card_paths, parse_card
 
 TASK_ID_RE = re.compile(r"\s*(T-\d+)(?![\w-])", re.I)
@@ -32,7 +32,7 @@ def task_result(tid, cards):
         return {"outcome": "none", "why": "no such task"}
     st = m.get("status")
     went = "" if m["id"] == tid else f" (it goes on as {m['id']})"
-    return {"outcome": "drop" if st == "abandoned" else "open" if st in OPEN_STATUSES else "done", "why": f"{st}{went}"}
+    return {"outcome": "drop" if st == "abandoned" else "open" if st in OPEN_STATUSES else "done", "why": f"{st}{went}", "on": m["id"]}
 
 
 def wait_problem(own, tid, cards=None):
@@ -47,7 +47,8 @@ def wait_problem(own, tid, cards=None):
     seen, todo = set(), [(m["id"], [m["id"]])]
     while todo:
         at, way = todo.pop()
-        if at in seen or cards[at].get("status") not in OPEN_STATUSES:
+        # A closed one waits for nothing any more; but one reopened would, so the task itself counts.
+        if at in seen or cards[at].get("status") not in OPEN_STATUSES and at != m["id"]:
             continue
         seen.add(at)
         for line in card_watches(cards[at]):
@@ -73,7 +74,11 @@ def parse_hand(text, own):
         return "that is this task: write a todo: line"
     if to.get("status") not in OPEN_STATUSES:
         return f"{to['id']} is {to['status']}: ask the user whether to reopen it or open a new task"
-    return to["id"], m.group(2).strip()
+    # Cleaned up as a `todo:` line is.
+    what = re.sub(r"^＠", "@", re.sub(r"^\[[ xX\-]\]\s+", "", m.group(2).strip()))
+    if is_placeholder(what):
+        return "the template's placeholder, not something to do"
+    return to["id"], what
 
 
 def hand_over(tid, text, src, session=None):
@@ -90,7 +95,7 @@ def hand_over(tid, text, src, session=None):
         meta = parse_card(card)
         if meta.get("status") not in OPEN_STATUSES:
             raise ValueError(f"{tid} is {meta.get('status')}")
-        if any(t["state"] == "open" and " ".join(t["text"].split()) == " ".join(full.split()) for t in meta["todos"]):
+        if any(t["state"] == "open" and (t["owner"] or "").casefold() == owner.casefold() and " ".join(t["text"].split()) == " ".join(full.split()) for t in meta["todos"]):
             return False
         add_todo(card, f"@{owner} {full}")
     sid, live = task_session(tid)
