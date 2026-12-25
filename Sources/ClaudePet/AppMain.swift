@@ -301,6 +301,13 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         bridge.onMarkAllRead = { [weak self] in self?.markAllRead() }
         // The board's window and phones are told when its files change, rather than polling.
         BoardEvents.shared.start()
+        WatchController.shared.room = { [weak self] in
+            guard let self, !self.paused, self.panel?.isListOpen != true, self.bridge?.isReady == true else { return 0 }
+            return self.noticeCount
+        }
+        WatchController.shared.say = { [weak self] text, task in
+            self?.bridge?.notify(text, hold: 25, emphasis: task, sessionId: "task:" + task, jumpable: true)
+        }
         WatchController.shared.start()
         StartsController.shared.say = { [weak self] text, task in self?.bridge?.notify(text, hold: 25, emphasis: task) }
         StartsController.shared.start()
@@ -1529,6 +1536,8 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         bridge?.dismissNotice(sessionID)
         // A scheduled job's notice: its runs are on the board.
         if sessionID.hasPrefix("job:") { return showBoard(reveal: "jobs") }
+        // News on what a task waits for: the task, with its buttons.
+        if sessionID.hasPrefix("task:") { return showBoard(reveal: String(sessionID.dropFirst(5))) }
         let terminal = latest.first(where: { $0.sessionId == sessionID })?.terminal
         guard openSession(sessionID, kind: terminal?.kind ?? "", handle: terminal?.handle ?? "",
                           source: "pet-notice") != .nowhere else {

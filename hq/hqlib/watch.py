@@ -13,6 +13,7 @@ from .sessions import load_state, session_alive, PET_SESSIONS
 from .feeds import site_setting
 from .protocol import todo_key
 from .house import carry_house, house_events, house_log, house_run, house_text, house_told
+from .waits import LOOK_SECONDS, add_wait, carry_waits, drop_wait, reads_as_wait, said_now, waits_events, waits_run, waits_say, waits_text, waits_told, waits_unsaid, waits_view
 from .together import all_cards, goes_on_as, hand_text, task_result, TASK_ID_RE, todo_waits_on, wait_problem
 from .autoclose import (
     AUTOCLOSE_GH_PR_RE, autoclose_apply, autoclose_has_after, autoclose_links, autoclose_lookup, autoclose_closed,
@@ -519,14 +520,34 @@ def to_tell(lang="en", skip=()):
             out.append(t)
         t["ids"].append(_hand_id(h))
         t["text"] += ("\n\n" if t["text"] else "") + hand_text(dict(h, task=card["id"]), lang)
-    for e in house_events(cards or all_cards(), skip):
-        sid, live = task_session(e["task"], state)
-        t = next((t for t in out if t["task"] == e["task"] and t["session"] == sid), None)
+    cards = cards or all_cards()
+    more = [] if "waits" in skip else [(it["task"], it["event"]["id"], waits_text(it, lang)) for it in waits_events(cards)]
+    for tid, i, text in more + [(e["task"], e["id"], house_text(e, lang)) for e in house_events(cards, skip)]:
+        sid, live = task_session(tid, state)
+        t = next((t for t in out if t["task"] == tid and t["session"] == sid), None)
         if not t:
-            t = {"task": e["task"], "session": sid, "live": live, "ids": [], "text": ""}
+            t = {"task": tid, "session": sid, "live": live, "ids": [], "text": ""}
             out.append(t)
-        t["ids"].append(e["id"])
-        t["text"] += ("\n\n" if t["text"] else "") + house_text(e, lang)
+        t["ids"].append(i)
+        t["text"] += ("\n\n" if t["text"] else "") + text
+    return out
+
+
+def to_say(lang="en", skip=()):
+    """What the pet shows the user, once each: news on what a task waits for. [{task, text}]. $HQ_WATCH_SAY is
+    how many lines it has room for (0: it can't speak now); with more news than that, the last line counts
+    the rest. Marked as said here: the program that asks shows it."""
+    room = os.environ.get("HQ_WATCH_SAY") or "0"
+    room = min(int(room), 3) if room.isdigit() else 0
+    new = waits_unsaid(all_cards()) if room and "waits" not in skip else []
+    if not new:
+        return []
+    said_now([it["event"]["id"] for it in new])
+    out = [{"task": it["task"], "text": waits_say(it, lang)} for it in (new if len(new) <= room else new[:room - 1])]
+    rest = len(new) - len(out)
+    if rest:
+        more = " more" if out else ""
+        out.append({"task": "", "text": f"{'还' if out else ''}有 {rest} 件等的事有进展，在看板上" if lang == "zh" else f"{rest}{more} things you wait for have moved: see the board"})
     return out
 
 
@@ -558,7 +579,7 @@ def claim(tells):
 
 def mark_told(ids, session=None):
     """The session was told these: a written watch with a final result leaves the card, logged."""
-    told, handed = [], house_told(ids, session)
+    told, handed = [], house_told(ids, session) + waits_told(ids, session)
     cards = _cards_for(load_watch())
     with watch_state() as st:
         for h in st.get("handed") or []:
@@ -594,6 +615,7 @@ def carry_watch(old_id, new_id):
             if it["task"] == old_id:
                 st["items"].setdefault(f"{new_id} {it['key']}", dict(it, task=new_id))
                 del st["items"][k]
+    carry_waits(old_id, new_id)
     carry_house(old_id, new_id)
 
 
@@ -633,6 +655,8 @@ def watch_view(metas):
             w = parse_watch(line, sites)
             if isinstance(w, dict) and w["key"] not in have:
                 out.setdefault(m["id"], []).append({k: v for k, v in dict(w, explicit=True, state="new").items() if v is not None})
+    for tid, xs in waits_view(metas).items():
+        out[tid] = xs + out.get(tid, [])
     return out
 
 
@@ -643,12 +667,21 @@ def cmd_watch(args):
             die(f"hq watch {a} TASK URL" + (" [~12h] [=> what to do then]" if a == "add" else ""))
         card = find_card(rest[0])
         if a == "add":
-            problem, added = add_watch(card, " ".join(rest[1:]))
+            text = " ".join(rest[1:])
+            problem, added = (add_wait if reads_as_wait(text) else add_watch)(card, text)
             if problem:
                 die(problem)
             print("watching" if added else "already watched")
         else:
-            print("not watched any more" if drop_watch(card, rest[1]) else "was not watched")
+            # Both: a PR can be waited for until it is merged, and for its author's next step. The board has a
+            # button for each: `wait:<key>`, `watch:<link>`.
+            text = " ".join(rest[1:])
+            only, _, x = text.partition(":")
+            text = x if only in ("wait", "watch") else text
+            print("not watched any more" if any([only != "wait" and drop_watch(card, text), only != "watch" and drop_wait(card, text)]) else "was not watched")
+        return
+    if a == "seen":
+        print(f"{waits_told(rest, status='dismissed')} seen")
         return
     if a in ("sent", "dismiss"):
         if a == "sent":
@@ -662,6 +695,7 @@ def cmd_watch(args):
         print(f"{n} dismissed")
         return
     if a in ("run", "pending"):         # pending: what is still to tell, asking nobody
+        until = time.monotonic() + LOOK_SECONDS     # (the pet gives this two minutes)
         skip = set((args.skip or "").split(","))
         r = watch_run() if a == "run" and "watch" not in skip else ([], 0)
         if a == "run":
@@ -669,7 +703,14 @@ def cmd_watch(args):
                 house_run(skip)
             except Exception as e:      # a card or state file it can't read: results are told all the same
                 (r or ([], 0))[0].append(f"housekeeper: {type(e).__name__}: {e}")
-        out = {"busy": r is None, "errors": r[0] if r else [], "asked": r[1] if r else 0, "tell": claim(to_tell(args.lang, skip))}
+            if "waits" not in skip:
+                try:
+                    w = waits_run(until=until)
+                    r = r and w and (r[0] + w[0], r[1] + w[1]) or r
+                except Exception as e:
+                    (r or ([], 0))[0].append(f"waits: {type(e).__name__}: {e}")
+        out = {"busy": r is None, "errors": r[0] if r else [], "asked": r[1] if r else 0, "tell": claim(to_tell(args.lang, skip)),
+               "say": [] if r is None else to_say(args.lang, skip)}      # (busy: the program ignores the rest)
         if args.json:
             print(json.dumps(out, ensure_ascii=False))
             return

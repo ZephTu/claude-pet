@@ -55,7 +55,7 @@ def finish_task(card, status=None, move=(), drop=(), done=(), title=None, via="c
         picks = _pick(lines, wanted, tid)
         out = {"task": tid, "to": None, "path": None, "title": None, "moved": len(move), "dropped": len(drop),
                "done": len(done), "status": status or old.get("status")}
-        watch = old.get("watch") if isinstance(old.get("watch"), list) else []
+        watch = {k: old[k] for k in ("watch", "waits") if isinstance(old.get(k), list) and old[k]}
         new, fields = None, {}
         if move:
             # The new card first, with its todos: stopped halfway, they are on both rather than on neither.
@@ -76,7 +76,7 @@ def finish_task(card, status=None, move=(), drop=(), done=(), title=None, via="c
         if new:
             append_log(card, f"{len(move)} open todo(s) moved to {out['to']} ({title})", touch=False)
             if watch:
-                fields["watch"] = None
+                fields.update({k: None for k in watch})
         if status:
             fields.update(status=status, closing=None)
             if old.get("intake"):
@@ -117,7 +117,7 @@ def _fill(path, old, todos, watch):
         if isinstance(old.get("refs"), list) and old["refs"]:
             fields["refs"] = list(old["refs"])
         if watch:
-            fields["watch"] = list(watch)
+            fields.update({k: list(v) for k, v in watch.items()})
         set_fields(path, fields)
     append_log(path, f"follow-up of {old['id']} ({old.get('title') or ''})")
 

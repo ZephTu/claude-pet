@@ -212,7 +212,7 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    ````
 
    Only the lines that changed. `todo` / `done` / `drop` / `log` / `chose` / `ref` / `workdir` /
-   `watch` / `unwatch` / `task` / `to` / `background` may repeat; `chose` (what the session settled without asking) is a log line
+   `watch` / `unwatch` / `wait` / `unwait` / `task` / `to` / `background` may repeat; `chose` (what the session settled without asking) is a log line
    written `[chose] …`, which the board lists for three days; `task: <title> => <background> => <first step>` makes a
    new card out of this one (below); `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
    open todo by its text (exactly — a todo already ticked is then a no-op — or else a substring
@@ -1279,10 +1279,30 @@ types each text into the task's live session; one put off (a prompt is up in it,
 a terminal) is tried again a minute later, from `pending`. A session that has ended is left alone: the card gets
 a **Resume and tell it** button.
 
+### Waiting for people: `waits`
+
+What a task waits for from somebody: the card's `waits:` list, `"@Name what they are to do <PR link> [=> what
+to do then]"`, from a session's `wait:` line, the board or `hq watch add` (words around a PR link, or words and
+no link; a bare link is watched). `unwait:` ends a written one; `hq watch drop T-012 <link | its words>` also
+stops the PR being waited for as below, until the user reviews it again (`wait:<link>` / `watch:<link>` drops only that of the two). An open card with
+someone else's open PR in its `refs`, reviewed by the user and not approved, waits for its author without a line; a
+PR on several cards is waited for on one (the card that says so, else the one made for it, else the newest).
+
+`hq watch run` looks at them too (`--skip waits` leaves them out): one GraphQL request through `gh` for up to 20
+PRs, and, with the Jenkins credentials of autoclose, one request that lists every job's last build and one more for each job
+that has a new one; nothing is asked for later than 80 seconds into the run. News is new commits that are not merges (30 minutes after the last push; a draft's are held), replies (the
+author's; for a written wait anybody's; no bots), the user's review asked for again, and builds that checked out the
+PR's head commit, once none is running, not started by the user. Each kind counts from the later of what was last told of it (so what is held back isn't lost), the user's own
+last review or comment, and the commits and builds the card names. It goes out in the same `tell` list (ids `wait:…`) with
+counts and links, none of what others wrote; `say` holds one line each for the pet to show, given once;
+`$HQ_WATCH_SAY` is how many it has room for (none without it). `hq watch seen ID…` marks news the user has read. A wait ends when the user approves or merges the PR; a written one
+is told a last time when somebody else merges it, or it has been closed for an hour. One without a PR link is only listed. State is
+`<root>/secretary/waits.json`.
+
 ### The housekeeper: `hq house`
 
 What HQ does by rule, with no model. `hq watch run` also looks for the following, and gives what is to be told
-in the same `tell` list (ids `day:…`, `next:…`); `--skip watch,wake,stale,tidy` leaves parts out, and
+in the same `tell` list (ids `day:…`, `next:…`); `--skip watch,waits,wake,stale,tidy` leaves parts out, and
 the pet passes the ones switched off on the board's Helpers page.
 
 - **wake**: an open Claude todo on an open task whose day has come, from 08:00. The day is the todo's `due:` /

@@ -100,7 +100,7 @@ const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.termina
 // How sessions start (skip permissions, where they open) and what finishing a task does to its
 // live sessions are one choice for the Mac's board and every phone's: the app keeps it
 // (BoardPrefs), and the "pet" read brings it with every refresh.
-const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-wake", "hq-stale", "hq-tidy", "hq-worktrees"];
+const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-waits", "hq-wake", "hq-stale", "hq-tidy", "hq-worktrees"];
 let sharedPrefs = null;   // null until the first read
 // A choice just made, until a read started after its save brings it back (one sent before has the
 // old value): key → { value, after: the last read started when the save landed }.
@@ -1795,7 +1795,7 @@ function paintTaskIds() {
 function needCount() {
   const open = tasks().filter(isOpen);
   return unsortedNotes().length + tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length +
-    open.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
+    open.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0) + freshWaits().length;
 }
 // The status bar at the bottom: where things stand, at a glance — sessions by state, tasks by
 // status, what is waiting on you (click → Needs you), and the quota on the right.
@@ -2541,9 +2541,12 @@ function renderMyTodos() {
   const undated = items.filter(([, x]) => !putOff(x) && !x.due && !waitsFor(x));
   const off = items.filter(([, x]) => putOff(x)).sort((a, b) => a[1].later.localeCompare(b[1].later));
   const src = (t) => `<div class="meta src"><span class="tid link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span> ${esc(t.title)}</div>`;
-  const note = filterNote(items.length + legacy.length, total);
-  if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
   const grp = (name, n) => `<div class="tgrp">${name} <span>${n}</span></div>`;
+  // What you wait for that has moved, when no session is there to take it: first, with its buttons.
+  const fresh = freshWaits().filter(([t, w]) => taskMatches(t, `${w.who} ${w.what || ""} ${w.name}`));
+  const news = fresh.length ? `<div class="inbox-list">${grp(T("What you wait for has moved", "等的事有新进展"), fresh.length)}${fresh.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
+  const note = filterNote(items.length + legacy.length, total) + news;
+  if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
   const row = ([t, x]) => `
     <div class="todo it">
       <span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span>
@@ -2603,7 +2606,7 @@ function renderNeeds() {
   const rec = recAll(), recN = rec.asks.length + rec.prompts.reduce((n, x) => n + x.n, 0);
   $("#asks-h").innerHTML = h("you", T("Answer", "回答"), asks, T("Claude is asking", "Claude 在问")) + (recN ? `<button class="btn small all-rec" data-action="all-rec"
     title="${T("Send every choice as it stands — untouched ones as Claude recommended — and every question menu waiting in a terminal that has an answer for each question. Yes/No questions are left for you", "把每道选择题按现在的样子发出——没动过的按 Claude 的推荐；终端在等的提问，每题都有答案的也一起交回。只回答可以/不要的问题不动，留给你")}">${T(`All as recommended (${recN})`, `全部按推荐（${recN}）`)}</button>` : "");
-  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos, T("what is due comes first", "有日期的在前"));
+  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos + freshWaits().length, T("what is due comes first", "有日期的在前"));
   $("#notes-h").innerHTML = h("run", T("Jotted", "记下的"), unsorted, T("unsorted, and the last two days", "未分拣的，和最近两天的"));
   $("#asks").innerHTML = asks ? renderAsks() : "";
   $("#asks-lane").hidden = !asks;
@@ -3082,6 +3085,8 @@ function lane(t) {
   // Whatever you can do now, as Needs you counts it: a session at work beside it (the card says so)
   // or a status of blocked doesn't hide it.
   if (openAsks(t).length || myTodos(t).length || t.waiting_on_me) return "you";
+  // News on what it waits for, and no session to take it: yours to pass on.
+  if (!live.length && waitNews(t).length) return "you";
   if (isRunning(t)) return "run";
   if (t.status === "blocked" || (t.status === "waiting-on-me" && waitTodos(t).length)) return "blocked";
   // Waiting on you only for what you put off: not yet.
@@ -3175,7 +3180,7 @@ function kcard(t, opt = {}) {
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>
-    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 2)}${wait}${next}${opt.compact ? "" : relOnCard(t)}
+    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 3)}${wait}${next}${opt.compact ? "" : relOnCard(t)}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
@@ -6720,6 +6725,7 @@ document.addEventListener("click", async (ev) => {
     case "watch-add": return watchAdd(d.task);
     case "spin-off": return spinOff(d.task);
     case "watch-drop": return act("watch", { action: "drop", task: d.task, url: d.url }, T("Not watched any more", "不盯了"));
+    case "watch-seen": return act("watch", { action: "seen", ids: [d.id] }, T("Still waiting: HQ goes on looking", "接着等，有新的再告诉你"));
     case "watch-wake": return watchWake(d.task, d.key);
     case "close-left": return askClose(d.task, "");
     case "close-pick": return pickClose(d.k, d.key);

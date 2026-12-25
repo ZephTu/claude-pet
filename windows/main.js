@@ -538,6 +538,7 @@ function routeOf(sessionId, termKind) {
 
 /** Whether a click on the session goes anywhere (the Mac's route(for:) != .nowhere). */
 function opensSomewhere(sessionId) {
+  if (sessionId.startsWith("task:")) return true;
   const r = routeOf(sessionId, jumpKind(sessionId));
   return !!(r.task || r.jump);
 }
@@ -545,6 +546,8 @@ function opensSomewhere(sessionId) {
 /** Opens a session where a click on it goes. False when there is nowhere to go (or that jump is
  * already under way). */
 function openSession(sessionId, termKind) {
+  // News on what a task waits for: the task, with its buttons.
+  if (sessionId.startsWith("task:")) { openBoard(sessionId.slice(5)); return true; }
   const r = routeOf(sessionId, termKind);
   if (r.task) { openBoard(r.task, sessionId); return true; }
   return r.jump ? jump(sessionId) : false;
@@ -1103,6 +1106,7 @@ function act(a) {
     // finishes count as seen; with nowhere to go, the list opens, where the session's row is.
     if (!a.sessionId) return;
     run(`window.dismissNotice(${js(a.sessionId)});`);
+    if (a.sessionId.startsWith("task:")) { openSession(a.sessionId); return; }
     const r = routeOf(a.sessionId, jumpKind(a.sessionId));
     if (r.task || r.jump) {
       openSession(a.sessionId, jumpKind(a.sessionId));
@@ -1397,7 +1401,7 @@ if (!app.requestSingleInstanceLock()) {
     startWatcher();
     boardEvents.start();
     phoneAccess.startIfEnabled();
-    hqBoard.startWatch();
+    hqBoard.startWatch((text, task) => notify({ kind: "ask", text, emphasis: task, sessionId: "task:" + task }), () => (!paused && win && ready && !shellState.list ? noticeCount() : 0));
     startAsked();
     setInterval(() => checkProblem(), PROBLEM_EVERY);
   });

@@ -3128,6 +3128,76 @@ grep -q "perf/40/ => 看结果" "$T"/root/tasks/"$C2"-*/TASK.md && ! grep -q "^w
   && ok "hq continue: watched links go along; a result told already isn't told again" || fail "continue watch ($C2)"
 "$HQ" set "$C2" status=done >/dev/null; "$HQ" bind "$W1" --session "$WS" >/dev/null
 
+# ---- hq waits: what a task waits for from other people. The rules in test_waits.py, on an HQ of its own; here the lines and commands.
+WT="$T/waits"; mkdir -p "$WT/home/.claude/hq" "$WT/root/tasks" "$WT/bin"; cp -R "$HOME/.claude/hq/template" "$WT/home/.claude/hq/"
+env HOME="$WT/home" USERPROFILE="$(wp "$WT/home")" HQ_ROOT="$WT/root" python3 "$SRC/tests/test_waits.py" "$(dirname "$HQ")/.." > "$WT/out" 2>&1 || { cat "$WT/out"; fail "test_waits.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$WT/out"
+WA="$("$HQ" new "等人改 PR" --no-focus | head -1)"; WAC="$(ls "$T"/root/tasks/"$WA"-*/TASK.md)"
+hook '{"hook_event_name":"SessionStart","session_id":"sess-wait"}' >/dev/null; "$HQ" bind "$WA" --session sess-wait >/dev/null
+wstop() { python3 -c 'import json,sys; print(json.dumps({"session_id":"sess-wait","hook_event_name":"Stop","last_assistant_message":sys.argv[1]}))' "$1" | "$HQ" hook; }
+wstop "$(printf 'ok\n```hq-update\nwait: @Ann rerun the tests https://github.com/o/r/pull/51 => check the numbers\nwait: @Bob sends the numbers\nwait: https://github.com/o/r/pull/52\n```')" > "$WT/said"
+grep -qF 'waits: ["@Ann rerun the tests https://github.com/o/r/pull/51 => check the numbers", "@Bob sends the numbers"]' "$WAC" && grep -q "say who you wait for" "$WT/said" \
+  && ok "hq-update: wait: lines go on the card; one that names nobody and nothing to do is refused, with the form" || fail "wait lines: $(head -20 "$WAC"; cat "$WT/said")"
+wstop "$(printf 'ok\n```hq-update\nunwait: Bob sends the numbers\n```')" >/dev/null
+! grep -q "Bob sends" <(grep "^waits:" "$WAC") && grep -q "pull/51" "$WAC" && ok "hq-update: unwait: by its words" || fail "unwait: $(head -20 "$WAC")"
+cat > "$WT/bin/gh" <<'SH'
+#!/bin/sh
+# gh api graphql --input -: the one PR asked for, as $WT_PR has it (GitHub's shape).
+cat > "$WT_PR.asked"; cat "$WT_PR"
+SH
+fake_exe "$WT/bin/gh"
+wpr() { python3 - "$WT/pr.json" "$1" <<'PY'
+import datetime as dt, json, sys
+at = lambda h: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+n = lambda *x: {"nodes": list(x)}
+replies = [{"author": {"login": "ann-dev", "__typename": "User"}, "createdAt": at(0), "url": "https://github.com/o/r/pull/51#c1"}] if sys.argv[2] == "reply" else []
+json.dump({"data": {"viewer": {"login": "me-dev"}, "p0": {"pullRequest": {
+    "state": "OPEN", "isDraft": False, "headRefName": "fix", "headRefOid": "a" * 40, "closedAt": None, "mergedBy": None, "author": {"login": "ann-dev"},
+    "viewerLatestReview": None, "latestOpinionatedReviews": n(), "commits": n({"commit": {"oid": "a" * 40, "committedDate": at(-50), "parents": {"totalCount": 1}}}),
+    "comments": n(*replies), "reviews": n(), "reviewThreads": n(),
+    "timelineItems": n(*([{"createdAt": at(0.01), "requestedReviewer": {"login": "me-dev"}}] if replies else []))}}}}, open(sys.argv[1], "w"))
+PY
+}
+wq() { env PATH="$(pd "$WT/bin"):$PATH" WT_PR="$WT/pr.json" HQ_JENKINS_SITE= HQ_WATCH_SAY=1 "$HQ" "$@"; }
+wpr quiet; wq watch --json --skip watch,wake,stale,tidy run | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["tell"]==[] and r["say"]==[] and r["asked"]==1, r' \
+  && grep -q 'number:51' "$WT/pr.json.asked" && ok "watch run looks at what is waited for, and says nothing when nothing happened" || fail "waits quiet"
+wpr reply; wq watch --json --skip watch,wake,stale,tidy run > "$WT/w.json"
+python3 - "$WT/w.json" "$WA" <<'PY' && ok "watch run: news on what is waited for, for the session and one line for the pet" || fail "waits news: $(cat "$WT/w.json")"
+import json, sys
+r = json.load(open(sys.argv[1])); t, = r["tell"]
+assert t["task"] == sys.argv[2] and t["session"] == "sess-wait" and "What you were to do: check the numbers" in t["text"] and "the user's review was asked for again" in t["text"], t
+assert [x["task"] for x in r["say"]] == [sys.argv[2]] and r["say"][0]["text"].startswith(sys.argv[2] + ": PR r#51: "), r
+open(sys.argv[1] + ".id", "w").write(t["ids"][0])
+PY
+"$HQ" board --json | python3 -c '
+import json, sys
+w, = next(x for x in json.load(sys.stdin)["tasks"] if x["id"] == sys.argv[1])["watch"]
+assert w["kind"] == "wait" and w["who"] == "Ann" and w["what"] == "rerun the tests" and w["event"]["status"] == "new" and "你要做的：check the numbers" in w["msg"]["zh"], w' "$WA" && ok "board --json: what a task waits for, with its news" || fail "waits board"
+[ "$("$HQ" watch seen "$(tr -d '\r' < "$WT/w.json.id")" | tr -d '\r')" = "1 seen" ] && wq watch --json --skip watch,wake,stale,tidy pending | python3 -c 'import json,sys; assert json.load(sys.stdin)["tell"]==[]' \
+  && ok "hq watch seen: news the user has read is told to nobody" || fail "waits seen"
+"$HQ" watch add "$WA" "@Bob look at it https://github.com/o/r/pull/53" >/dev/null && "$HQ" watch add "$WA" "https://github.com/o/r/pull/54 ~2d => install" >/dev/null \
+  && grep "^waits:" "$WAC" | grep -q "pull/53" && ! grep "^waits:" "$WAC" | grep -q "pull/54" && grep "^watch:" "$WAC" | grep -q "pull/54" \
+  && "$HQ" watch drop "$WA" "https://github.com/o/r/pull/53" >/dev/null && ! grep "^waits:" "$WAC" | grep -q "pull/53" && ok "hq watch add: words around a PR are something to wait for, a bare link something to watch" || fail "waits add: $(head -20 "$WAC")"
+# An hq-asks block written as JSON is read as the list it means; brackets on a line of their own are no question.
+wstop "$(printf 'ok\n```hq-asks\n[\n  {"question": "Ship it?", "options": [{"label": "Now", "description": "today", "recommended": true}, {"label": "Later"}]},\n  "And the docs?"\n]\n```')" >/dev/null
+"$HQ" asks "$WA" --json | python3 -c '
+import json, sys
+a = [x["text"] for x in json.load(sys.stdin)]
+assert a == ["Ship it?\n  a) Now: today (recommended)\n  b) Later", "And the docs?"], a' && ok "hq-asks written as JSON: a question each, its options and the one recommended" || fail "asks as JSON: $("$HQ" asks "$WA")"
+wstop "$(printf 'ok\n```hq-asks\n[\n- Which one?\n  a) this (recommended)\n  b) that\n]\n```')" >/dev/null
+"$HQ" asks "$WA" --json | python3 -c '
+import json, sys
+a = [x["text"] for x in json.load(sys.stdin)]
+assert len(a) == 3 and "Which one?\n  a) this (recommended)\n  b) that" in a, a' && ok "hq-asks: lines of brackets make no question" || fail "asks brackets: $("$HQ" asks "$WA")"
+python3 - "$SRC" <<'PY' && ok "hq-asks as JSON: under a key, options by letter; one with no question in it is kept as text" || fail "asks JSON forms"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.core import block_items as b
+assert b('{"asks": [{"q": "Ship?", "options": {"a": "Now", "b": {"label": "Later", "recommended": true}}}]}') == ["Ship?\n  a) Now\n  b) Later (recommended)"], b('{"asks": [{"q": "Ship?", "options": {"a": "Now", "b": {"label": "Later", "recommended": true}}}]}')
+assert b('[{"what": "Ship it?"}]') == ['[{"what": "Ship it?"}]'] and b("[]") == [] and b("[x] is it done?") == ["[x] is it done?"]
+PY
+"$HQ" set "$WA" status=abandoned >/dev/null
+
 # ---- hq finish: a task closed with its open todos settled
 "$HQ" set "$W1" project= >/dev/null 2>&1 || true
 "$HQ" ref add "$W1" "Design https://example.com/design" >/dev/null

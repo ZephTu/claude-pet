@@ -461,6 +461,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                 return r
             case "drop": return await hq(["watch", "--", "drop", str("task"), str("url")])
             case "sent": return await hq(["watch", "--session=\(str("session"))", "--", "sent"] + ((body["ids"] as? [String]) ?? []))
+            // The user has seen news on what the task waits for: HQ goes on looking from here.
+            case "seen": return await hq(["watch", "--", "seen"] + ((body["ids"] as? [String]) ?? []))
             default: return (nil, "unknown watch action")
             }
         // The housekeeper's page: what it brings up when, and its record; taking one of those back.

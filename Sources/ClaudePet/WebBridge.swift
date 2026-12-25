@@ -41,7 +41,7 @@ final class WebBridge {
     var onRowMenu: ((String, CGPoint) -> Void)?
 
     private weak var webView: WKWebView?
-    private var isReady = false
+    private(set) var isReady = false
     private var last: GlobalState?
     private var lastSessionsPayload: String?
     private var lastHoverPoint: CGPoint?
