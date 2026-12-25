@@ -5,11 +5,11 @@ import os
 import re
 
 from .core import (
-    atomic_write, card_lock, is_placeholder, ok_workdir, STATUSES, TODO_RE, TODO_TIME_RE, UPDATE_KEYS,
+    atomic_write, card_lock, is_placeholder, now_iso, ok_workdir, STATUSES, TODO_RE, TODO_TIME_RE, UPDATE_KEYS,
     update_lines,
 )
 from .cards import (
-    add_todo, append_log, card_todos, parse_card, set_fields, STATUS_HEADING_RE, todo_owner, todo_plain,
+    add_todo, append_log, card_todos, parse_card, set_fields, STATUS_HEADING_RE, todo_owner, todo_plain, todo_stamp,
 )
 from .refs import KEY_MARK, merge_refs, ref_key, unmarked
 from .history import history_drop_links, log_tick, process_ref, read_history
@@ -432,10 +432,18 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     # Ticks first, against the line numbers checked above; adding todos would shift them.
     for k, (i, num, t, _) in marks:
         lines[i] = f"{t.group(1)}- [{'x' if k == 'done' else '-'}] {t.group(3)}"
+    from .house import text_day
     for (i, num, t, _), new in changes:
         # In place: same spot, same creation time — the user sees it updated, not a new one.
         stamp = TODO_TIME_RE.search(t.group(3))
-        lines[i] = f"{t.group(1)}- [{t.group(2)}] {new}" + (f" {stamp.group(0).strip()}" if stamp else "")
+        stamp = stamp.group(0).strip() if stamp else ""
+        if stamp and todo_owner(new) in (None, "claude"):
+            # A day in the new words is the todo's day now (house.dated_todos), not the date it had.
+            words, was = todo_plain(new), todo_stamp(t.group(3))
+            day = text_day(words, now_iso())
+            if day:
+                stamp = f"<!--t:{was['created'] if text_day(words, was['created']) == day else now_iso()}-->"
+        lines[i] = f"{t.group(1)}- [{t.group(2)}] {new}" + (f" {stamp}" if stamp else "")
     for k, _ in marks:
         count(k)
     count("change", len(changes))

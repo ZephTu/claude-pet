@@ -727,7 +727,7 @@ goal: Go through today's failures
 ```
 
 `hq new --project NAME --template triage` makes a task from one: its title (unless one is
-given), goal and todos. A recurring job on the Scheduled page runs that command on a timetable
+given), goal and todos. A recurring job on the Helpers page runs that command on a timetable
 (the board's "Recurring" box on a duty's page writes it). `hq new` also takes `--goal` (the
 card's Goal), `--phase` (the card's `phase:`; `hq set ID phase=…` changes it) and `--no-focus`.
 
@@ -1269,14 +1269,35 @@ waits for the link and whose it is (the user's or another person's: not the sess
 wrong; one that only waited is ticked as autoclose does, even with that job off. What had finished
 before its todo was written is no news. `hq watch sent ID…` marks results told (a written watch with
 a final one then leaves the card, logged), `dismiss ID…` drops them; `hq watch pending` prints what is
-still to tell without looking anything up. `hq continue` and `hq finish` carry what is watched to the
+still to tell without looking anything up. Two pets on one HQ (each names itself in `$HQ_WATCH_HOST`)
+are not given the same result within 150 seconds, so a session is told once. `hq continue` and `hq finish` carry what is watched to the
 new card. State is
 `<root>/secretary/watch.json`; told results stay on the board for a few days.
 
-Claude Pet runs it every 5 minutes (Settings → Sessions → Watch builds and PRs, on by default) and
+Claude Pet runs it every 5 minutes (Helpers → Housekeeper → Pass on results, on by default) and
 types each text into the task's live session; one put off (a prompt is up in it, or you are typing in
 a terminal) is tried again a minute later, from `pending`. A session that has ended is left alone: the card gets
 a **Resume and tell it** button.
+
+### The housekeeper: `hq house`
+
+What HQ does by rule, with no model. `hq watch run` also looks for the following, and gives what is to be told
+in the same `tell` list (ids `day:…`, `next:…`); `--skip watch,wake,stale,tidy` leaves parts out, and
+the pet passes the ones switched off on the board's Helpers page.
+
+- **wake**: an open Claude todo on an open task whose day has come, from 08:00. The day is the todo's `due:` /
+  `later:`, else a date it opens with (`01-05 …`, `01-05 前 …`, `before 01-05 …`, `1/8 会议前一周 …`) or
+  ends with as a limit (`…（01-05 前）`, `… (by 01-05)`); "before" is the day before. A date elsewhere in the
+  text, or not after the day the todo was written, doesn't count. Told once; more than 7 days past, only listed.
+- **stale**: `next:` waits on the user, and for a day the card has had no ask, `@me` todo or watched link.
+- **tidy**: once a day, `hq doctor --fix` with two limits: only sessions whose card is there and finished, quiet for 7
+  days, are unbound, and no ask is touched. No folder is ever deleted.
+
+`hq house [--json]` lists what is coming up, next steps that look out of date and the record (the last
+100 things done: todos ticked by autoclose or watch, @me todos brought back, sessions told, tidying).
+`hq house undo ID` reopens a ticked todo or binds the sessions again, and they are left alone from then
+on; `hq house dismiss ID…` stops one from coming up, before its day too, also on the card the task
+continues in. State is `<root>/secretary/house.json`.
 
 `hq site [jira|jenkins [URL | -]]` shows or sets this machine's sites, kept in
 `~/.claude/hq/config.json` as `"sites": {"jira": URL, "jenkins": URL}` — not in the task root's
@@ -1315,6 +1336,7 @@ bindings, todo-seen.json and lock files — shared by every root — are neither
 │   ├── reports/              its reports; .drafts/, .reports.json and .pending.json track edits and windows
 │   ├── feed/                 state.json (scan cursors and last results); zulip/ and jira/<date>.jsonl raw (30 days)
 │   ├── messages/             the Messages page: state.json, view.json (what the board reads), img/
+│   ├── house.json            the housekeeper: what was brought up, and the record of what it did
 │   ├── watch.json            what `hq watch` saw last, and which results were told
 │   └── intake/               state.json: what `hq intake` has made a task for, and its last scan
 ├── inbox.json                quick notes: {"last": n, "items": [{id, text, images, state, dest, alts, …}]};
@@ -1368,7 +1390,7 @@ and reaches a later one with an import inside the function that needs it.
 | `continuation` | `hq continue` |
 | `together` | tasks waiting for each other, handing a todo to another task, `hq split` |
 | `starts` | sessions asked for with `task!:` or `to!:` |
-| `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
+| `inbox`, `feeds`, `intake`, `autoclose`, `watch`, `house` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links, the housekeeper |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |
 | `finish` | `hq finish` |

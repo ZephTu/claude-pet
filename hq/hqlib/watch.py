@@ -12,6 +12,7 @@ from .refs import canonical_url, JENKINS_BUILD_RE, JIRA_BROWSE_RE, REF_URL_RE, U
 from .sessions import load_state, session_alive, PET_SESSIONS
 from .feeds import site_setting
 from .protocol import todo_key
+from .house import carry_house, house_events, house_log, house_run, house_text, house_told
 from .together import all_cards, goes_on_as, hand_text, task_result, TASK_ID_RE, todo_waits_on, wait_problem
 from .autoclose import (
     AUTOCLOSE_GH_PR_RE, autoclose_apply, autoclose_has_after, autoclose_links, autoclose_lookup, autoclose_closed,
@@ -35,6 +36,7 @@ WATCH_LATE = 1.5            # × the time the watch gave ("~12h")
 WATCH_LATE_EST = 2          # × Jenkins' own estimate, when it gave none
 WATCH_LATE_MIN = 1800       # an estimate of a minute says nothing at two
 EXPECT_RE = re.compile(r"(?:^|\s)[~～]\s*(\d+(?:\.\d+)?)\s*(?:(m|mins?|minutes?|分钟)|(h|hrs?|hours?|小时)|(d|days?|天))(?=\s|$)", re.I)
+CLAIM_SECONDS = 150        # how long one program has to tell what it was given, before another may
 FINAL = ("done", "failed", "drop", "none")     # none: the link leads nowhere (404)
 # A 404 is believed only when it stays: a build just queued, a server restarting or a login that
 # lapsed says it too.
@@ -250,6 +252,7 @@ def _close_todos(items, results, closed):
         state, why = autoclose_verdict(autoclose_links(text, meta, sites, remotes), results)
         if state and autoclose_apply(meta, text, state, why) is not None:
             closed[f"{tid} {text}"] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "state": state, "why": why}
+            house_log("tick", task=tid, text=text, owner=ts[0]["owner"], state=state, why=why)
             for t in ts:
                 t["ticked"] = True
 
@@ -262,7 +265,11 @@ def _bring_back(tid, text):
         for pick in card_todos(lines):
             t = todo_fields(pick[2])
             if t["state"] == "open" and t["owner"] == "me" and " ".join(t["text"].split()) == text and waits_for(t):
-                return date_todo(card, lines, pick, "later", dt.date.today().isoformat())
+                date_todo(card, lines, pick, "later", dt.date.today().isoformat())
+                break
+        else:
+            return
+    house_log("back", task=tid, text=text)
 
 
 def watch_run(now=None):
@@ -478,9 +485,11 @@ def _cards_for(st):
         it.get("kind") == "task" and (it.get("event") or {}).get("status") == "new" for it in st["items"].values()) else {}
 
 
-def to_tell(lang="en"):
-    """The results not told yet, one entry a task: {task, session, live, keys, text}."""
+def to_tell(lang="en", skip=()):
+    """What is not told yet, one entry a task: {task, session, live, ids, text}. `skip`: house.HOUSE_PARTS."""
     by, state, st = {}, load_state(), load_watch()
+    if "watch" in skip:
+        st = {"items": {}}
     cards = _cards_for(st)
     for k, it in st["items"].items():
         if (it.get("event") or {}).get("status") == "new" and not it.get("muted") and not _outdated(it, cards):
@@ -510,6 +519,14 @@ def to_tell(lang="en"):
             out.append(t)
         t["ids"].append(_hand_id(h))
         t["text"] += ("\n\n" if t["text"] else "") + hand_text(dict(h, task=card["id"]), lang)
+    for e in house_events(cards or all_cards(), skip):
+        sid, live = task_session(e["task"], state)
+        t = next((t for t in out if t["task"] == e["task"] and t["session"] == sid), None)
+        if not t:
+            t = {"task": e["task"], "session": sid, "live": live, "ids": [], "text": ""}
+            out.append(t)
+        t["ids"].append(e["id"])
+        t["text"] += ("\n\n" if t["text"] else "") + house_text(e, lang)
     return out
 
 
@@ -517,9 +534,31 @@ def _hand_id(h):
     return f"hand:{h['task']}:{h['n']}:{h['at']}"
 
 
+def claim(tells):
+    """What this program may tell now. Two of them on one HQ (the pet and a build of it being tried)
+    look at the same moments: the one that asks first tells, the other gets a turn only if it hasn't.
+    The program names itself in $HQ_WATCH_HOST; without it nothing is claimed."""
+    me = os.environ.get("HQ_WATCH_HOST")
+    if not me or not any(t["live"] for t in tells):
+        return tells
+    now, out = time.time(), []
+    with watch_state() as st:
+        had = st.get("claims") if isinstance(st.get("claims"), dict) else {}
+        had = {i: c for i, c in had.items() if isinstance(c, dict) and isinstance(c.get("until"), (int, float)) and now < c["until"] <= now + CLAIM_SECONDS}
+        for t in tells:
+            if t["live"]:
+                if any(had[i].get("by") != me for i in t["ids"] if i in had):
+                    continue
+                for i in t["ids"]:
+                    had.setdefault(i, {"by": me, "until": now + CLAIM_SECONDS})
+            out.append(t)
+        st["claims"] = had
+    return out
+
+
 def mark_told(ids, session=None):
     """The session was told these: a written watch with a final result leaves the card, logged."""
-    told, handed = [], 0
+    told, handed = [], house_told(ids, session)
     cards = _cards_for(load_watch())
     with watch_state() as st:
         for h in st.get("handed") or []:
@@ -538,6 +577,7 @@ def mark_told(ids, session=None):
                 e.update(status="sent", sent=now_iso(), session=session)
                 told.append(it)
     for it in told:
+        house_log("told", task=it["task"], text=it["name"], state=it["event"]["state"], what=it["kind"])
         if it.get("explicit") and it["event"]["state"] in FINAL:
             try:
                 _drop_line(find_card(it["task"]), it["key"], f"watched {it['name']}: {it['event']['why']} — session told")
@@ -554,6 +594,7 @@ def carry_watch(old_id, new_id):
             if it["task"] == old_id:
                 st["items"].setdefault(f"{new_id} {it['key']}", dict(it, task=new_id))
                 del st["items"][k]
+    carry_house(old_id, new_id)
 
 
 WATCH_SHOW = ("key", "kind", "url", "name", "then", "explicit", "state", "why", "started", "finished", "added",
@@ -578,6 +619,10 @@ def watch_view(metas):
             x["event"]["id"] = f"{it['task']} {it['key']} {e['at']}"
             x["msg"] = {l: watch_text([it], l) for l in ("zh", "en")}
         out.setdefault(it["task"], []).append(x)
+    for e in house_events({m["id"]: m for m in metas if m.get("id")}):
+        out.setdefault(e["task"], []).append({
+            "key": e["id"], "kind": e["kind"], "name": e["text"], "day": e.get("day"), "state": "done",
+            "event": {"state": "done", "at": e["at"], "status": "new", "id": e["id"]}, "msg": {l: house_text(e, l) for l in ("zh", "en")}})
     for m in metas:
         lines = card_watches(m)
         if not lines or m.get("status") not in OPEN_STATUSES:
@@ -617,8 +662,14 @@ def cmd_watch(args):
         print(f"{n} dismissed")
         return
     if a in ("run", "pending"):         # pending: what is still to tell, asking nobody
-        r = watch_run() if a == "run" else ([], 0)
-        out = {"busy": r is None, "errors": r[0] if r else [], "asked": r[1] if r else 0, "tell": to_tell(args.lang)}
+        skip = set((args.skip or "").split(","))
+        r = watch_run() if a == "run" and "watch" not in skip else ([], 0)
+        if a == "run":
+            try:
+                house_run(skip)
+            except Exception as e:      # a card or state file it can't read: results are told all the same
+                (r or ([], 0))[0].append(f"housekeeper: {type(e).__name__}: {e}")
+        out = {"busy": r is None, "errors": r[0] if r else [], "asked": r[1] if r else 0, "tell": claim(to_tell(args.lang, skip))}
         if args.json:
             print(json.dumps(out, ensure_ascii=False))
             return

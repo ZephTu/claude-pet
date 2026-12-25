@@ -36,7 +36,7 @@ DOCTOR_DAYS = 30            # a binding whose session has been quiet this long i
 DOCTOR_LIVE_SECONDS = 86400  # without the pet to say, a transcript written this recently may be running
 # Lock files HQ takes besides one per card (its folder's name) and one per project (its name).
 FIXED_LOCKS = {"new-card", "inbox", "feed-state", "intake", "autoclose", "autoclose-state", "watch", "watch-state", "worktrees",
-               "messages", "messages-fetch", "messages-hand", "starts"}
+               "messages", "messages-fetch", "messages-hand", "starts", "house-state"}
 
 
 def counted(n, one, many=None):
@@ -146,9 +146,9 @@ def doctor_card(tid, metas):
     return None
 
 
-def binding_verdict(sid, e, metas, now, days):
+def binding_verdict(sid, e, metas, now, days, finished=False):
     """Why the binding of session `sid` is over, or None to keep it. A session still running is
-    never over, whatever its task."""
+    never over, whatever its task. `finished`: only a finished task's, quiet for `days`."""
     if not isinstance(e, dict) or not isinstance(e.get("task"), str):
         return "not a binding"
     path, live = find_transcript(sid)
@@ -161,6 +161,8 @@ def binding_verdict(sid, e, metas, now, days):
     if live or (not os.path.isdir(PET_SESSIONS) and quiet is not None and quiet < DOCTOR_LIVE_SECONDS):
         return None
     meta = doctor_card(e["task"], metas)
+    if finished and (quiet is None or quiet < days * 86400 or not meta or meta.get("status") in OPEN_STATUSES):
+        return None
     if meta is None:
         return f"{e['task']} no longer exists"
     if isinstance(e.get("held"), dict) and meta.get("closing"):
@@ -172,11 +174,11 @@ def binding_verdict(sid, e, metas, now, days):
     return None
 
 
-def stale_bindings(state, metas, days):
+def stale_bindings(state, metas, days, finished=False):
     now = time.time()
     out = []
     for sid, e in state.items():
-        why = binding_verdict(sid, e, metas, now, days)
+        why = binding_verdict(sid, e, metas, now, days, finished)
         if why:
             out.append({"session": sid, "task": (e or {}).get("task") if isinstance(e, dict) else None, "why": why})
     return out
@@ -302,8 +304,10 @@ def gather_doctor(days=DOCTOR_DAYS):
     return checks
 
 
-def doctor_fix(days=DOCTOR_DAYS):
-    """Clear HQ's own stale state; returns what was done, one line each."""
+def doctor_fix(days=DOCTOR_DAYS, gone=None, keep=()):
+    """Clear HQ's own stale state; returns what was done, one line each. With `gone`, as the housekeeper
+    does by itself: only finished tasks' sessions are unbound, kept there ({session: binding}) for its
+    undo, and no ask is touched. `keep`: sessions to leave bound (the user undid it once)."""
     done = []
     root = hq_root(required=False)
     if not root or not os.path.isdir(os.path.join(root, "tasks")):
@@ -315,13 +319,16 @@ def doctor_fix(days=DOCTOR_DAYS):
         # Judged outside the lock (it searches transcripts, and every session's hooks wait on that
         # lock); only an entry unchanged since is removed.
         judged = load_json(STATE, None)
-        stale = stale_bindings(judged, metas, days) if isinstance(judged, dict) else []
+        stale = stale_bindings(judged, metas, days, gone is not None) if isinstance(judged, dict) else []
+        stale = [x for x in stale if x["session"] not in keep]
         with state_lock():
             state = load_state() if stale else None
             if isinstance(state, dict):
                 stale = [x for x in stale if x["session"] in state and state[x["session"]] == judged[x["session"]]]
                 for x in stale:
                     e = state.pop(x["session"])
+                    if gone is not None and isinstance(e, dict):
+                        gone[x["session"]] = e
                     # `delivered` in sessions.json is the older record of answers already told to a
                     # session, still honoured by the hook. A re-bound or continued session carries
                     # it over, so it can name asks of any task: each goes onto its own ask.
@@ -343,8 +350,10 @@ def doctor_fix(days=DOCTOR_DAYS):
         atomic_write(seen_path, "{}")
         done.append("reset todo-seen.json")
     else:
-        keep = open_todo_keys(doctor_metas())
-        kept = {k: v for k, v in seen.items() if k in keep}
+        metas = doctor_metas()
+        keep, here = open_todo_keys(metas), {str(m.get("id")) for m in metas}
+        # By itself HQ forgets only the todos of cards it can see (another branch may have the rest).
+        kept = {k: v for k, v in seen.items() if k in keep or gone is not None and k.split("|", 1)[0] not in here}
         if len(kept) < len(seen):
             atomic_write(seen_path, json.dumps(kept, ensure_ascii=False))
             done.append(f"dropped {counted(len(seen) - len(kept), 'todo-seen.json entry', 'todo-seen.json entries')}")
@@ -375,7 +384,7 @@ def doctor_fix(days=DOCTOR_DAYS):
         done.append(f"removed {counted(removed, 'lock file')}")
 
     reopened = []
-    for a in legacy_later_asks(metas):
+    for a in legacy_later_asks(metas) if gone is None else []:
         with card_lock(a["card"]):
             # Still closed by that `later`: an answer given since is not undone.
             now = next((x for x in read_asks(os.path.dirname(a["card"])) if x["id"] == a["id"]), None)

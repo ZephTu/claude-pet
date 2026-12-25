@@ -354,7 +354,7 @@ function removeSec(pr) {
   const what = pr.kind === "duty" ? T("duty", "职责") : T("project", "项目");
   const jobs = recurJobs(name).length;
   const kept = (pr.defined ? T(" Its PROJECT.md is kept in projects/.removed.", "它的 PROJECT.md 会挪到 projects/.removed 里留着。") : "")
-    + (jobs ? T(` Its ${jobs} recurring job${jobs === 1 ? "" : "s"} stay on the Scheduled page and fail until deleted.`, `它的 ${jobs} 个定期任务会留在定时任务页上，删掉之前每次都会失败。`) : "");
+    + (jobs ? T(` Its ${jobs} recurring job${jobs === 1 ? "" : "s"} stay among the scheduled jobs (Helpers page) and fail until deleted.`, `它的 ${jobs} 个定期任务会留在「帮手」页的定时任务里，删掉之前每次都会失败。`) : "");
   if (pui.removing === name && n) {
     const key = "pto:" + name;
     const others = projects().filter((x) => x.name !== name && (!projectClosed(x) || x.name === draft(key)));
@@ -437,7 +437,7 @@ function intake(pr) {
     ${jobs.map((j) => `<div class="irow"><span class="t">${esc(j.recur.template)}<small>${esc(scheduleText(j.schedule))}${j.enabled && (j.next || [])[0] ? ` · ${T("next", "下次")} ${esc(jwhen(j.next[0]))}` : ""}</small>${tpls.some((x) => x.name === j.recur.template) ? "" : `<small class="warn">${T("This common work is gone: the job will fail until it is back (or delete the job)", "这个常见的活已经不在了：在它回来之前这个定期任务会失败（或者删掉这个任务）")}</small>`}</span>
       <button class="switch ${j.enabled ? "on" : ""}" data-action="p-job-toggle" data-id="${esc(j.id)}" data-on="${j.enabled ? "" : "1"}" title="${j.enabled ? T("On — click to pause", "开着——点击暂停") : T("Paused — click to switch on", "暂停中——点击打开")}"><span></span></button>
       <button class="icon x" data-confirm="${T("Delete?", "删除？")}" data-action="p-job-del" data-id="${esc(j.id)}" title="${T("Delete this recurring job", "删掉这个定期任务")}">✕</button></div>`).join("")}
-    ${form || (jobs.length ? "" : `<div class="empty">${tpls.length ? T("None. ＋ picks a common work and a time — say Mondays at 09:00 — and its card is made then (a card only, no session; a job on the Scheduled page).", "没有。点 ＋ 选一个常见的活和时间，比如每周一 09:00，到点自动建出这张卡（只建卡，不起 session；在定时任务页里是一个 job）。") : T("Makes a task from a common work on a timetable — say \"Weekly meeting {week}\" every Monday at 09:00. Write a common work first.", "到点自动用一个常见的活建任务，比如每周一 09:00 建「周会 {week}」。先写一个常见的活。")}</div>`)}</div>`;
+    ${form || (jobs.length ? "" : `<div class="empty">${tpls.length ? T("None. ＋ picks a common work and a time — say Mondays at 09:00 — and its card is made then (a card only, no session; one of the scheduled jobs on the Helpers page).", "没有。点 ＋ 选一个常见的活和时间，比如每周一 09:00，到点自动建出这张卡（只建卡，不起 session；在「帮手」页的定时任务里是一个 job）。") : T("Makes a task from a common work on a timetable — say \"Weekly meeting {week}\" every Monday at 09:00. Write a common work first.", "到点自动用一个常见的活建任务，比如每周一 09:00 建「周会 {week}」。先写一个常见的活。")}</div>`)}</div>`;
   const auto = new Set(pr.auto || []);
   const autoBox = `<div class="ibox"><h4>${T("Comes in by itself", "自动来活")}${editBtn(name, "intake")}</h4>
     ${shownSources(auto).map(([k, label, what]) => `<div class="irow"><span class="t">${esc(label)}${auto.has(k) && INTAKE_READY.includes(k) ? intakeSummary(pr, k) : `<small class="full">${esc(what)}</small>`}</span>
@@ -858,7 +858,7 @@ async function projAction(d) {
         await api("recur-save", { project: name, template, schedule, enabled: true });
         if (pui.recur === name) pui.recur = null;
         clearDrafts(`pr:${name}:`);
-      }, T("Recurring job saved — it is also on the Scheduled page", "已保存——在定时任务页里也能看到"));
+      }, T("Recurring job saved — it is also among the scheduled jobs on the Helpers page", "已保存——在「帮手」页的定时任务里也能看到"));
     }
     case "p-job-toggle": return run(() => api("job-enable", { id: d.id, on: Boolean(d.on) }));
     case "p-job-del": return run(() => api("job-delete", { id: d.id }), T("Deleted", "已删除"));

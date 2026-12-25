@@ -121,7 +121,7 @@ const TEXT = {
   // Scheduled-job rows: the tag on the left, and where a click goes.
   jobFailed: T("failed", "失败"),
   jobRunning: T("running", "运行中"),
-  jobTip: T("Open the Scheduled view of the task board", "打开看板的定时任务页"),
+  jobTip: T("Open the scheduled jobs on the task board", "打开看板「帮手」页的定时任务"),
   askTip: (task) => task
     ? T("Open the task board at " + task, "打开看板，定位到 " + task)
     : T("Open the task board at this task", "打开看板，定位到这个任务"),
