@@ -128,7 +128,7 @@ enum PetControl {
                 return (["ok": true, "queued": queue, "detail": r.out], nil)
             }
             let msg = "orca: \(r.err.isEmpty ? r.out : r.err)".prefix(300).description
-            return (r.err + r.out).contains("retry-request") ? unsure(msg) : (nil, msg)
+            return BoardSend.orcaMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)
         case "wt", "console":
             guard let pid else { return (nil, L("that session is not running any more — Resume it first", "这个 session 已经不在运行了 — 先 Resume 它")) }
             // Its lines kept, with no other control characters (BoardSend.pasteable): inside the

@@ -3020,7 +3020,7 @@ import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 for a in sys.argv[2:]:
     k, v = a.split("=", 1); d["/" + k] = json.loads(v) if v[:1] == "{" else v
-json.dump(d, open(p, "w"))
+json.dump({k: v for k, v in d.items() if v != "GONE"}, open(p, "w"))
 PY
 }
 echo "https://github.com/o/r/pull/9 OPEN" >> "$AC/prs"
@@ -3084,7 +3084,18 @@ grep -q "\[x\] @claude 盯 $AS/job/perf/37/" "$WCARD" || fail "autoclose didn't 
 wtell 'assert "perf #37 跑完了，通过" in t[0]["text"] and "HQ 已经勾掉" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
 wtell 'assert t == [], t'; ok "watch: a todo hq autoclose ticked first is told all the same, once"
 # A link that leads nowhere.
-acq watch add "$W1" "$AS/job/perf/404/ ~1h" >/dev/null; wtell 'assert "perf #404 查不到了" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
+acq watch add "$W1" "$AS/job/perf/404/ ~1h" >/dev/null; wtell 'assert t == [], t'
+wgone() { python3 - "$T/root/secretary/watch.json" "$W1" "$1" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); it = next(x for k, x in st["items"].items() if x["task"] == sys.argv[2] and x["name"] == "perf #404"); exec(sys.argv[3])
+json.dump(st, open(sys.argv[1], "w"))
+PY
+}
+wgone 'assert it["gone"]["n"] == 1 and it["state"] == "new" and not it.get("event"), it; it["gone"]["since"] = "2026-01-01T00:00:00+08:00"'
+wtell 'assert t == [], t'; acst "job/perf/404=RUNNING"; wtell 'assert t == [], t'; wgone 'assert "gone" not in it and it["state"] == "running", it' \
+  && grep -q "^watch:" "$WCARD" && ok "watch: a 404 or two in passing end nothing, and are forgotten once the build is found" || fail "watch passing 404"
+acst "job/perf/404=GONE"; wtell 'assert t == [], t'; wtell 'assert t == [], t'; wtell 'assert t == [], t'; wgone 'assert it["gone"]["n"] == 3 and it["state"] == "running", it; it["gone"]["since"] = "2026-01-01T00:00:00+08:00"'
+wtell 'assert "perf #404 查不到了" in t[0]["text"], t; open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'; wsent
 grep -q "^watch:" "$WCARD" && fail "a 404 stays watched" || ok "watch: a build that isn't there is said to be missing, not late"
 # From a session's hq-update.
 acst "job/perf/35=RUNNING"
@@ -3386,6 +3397,37 @@ V3="$(msg --json | mj 'print([d["id"] for d in v["drafts"] if d["body"]=="merged
 stop_two "PR 40 is fine" "perf run is done"; stop_two "PR 40 is fine, merged" "perf run is done"; B1="$(bodies)"; draft "Alice Wu" "PR 40: reverted"; B2="$(bodies)"
 [ "$B1" = "PR 40 is fine, merged|my words|perf run is done" ] && [ "$B2" = "PR 40 is fine, merged|PR 40: reverted|my words|perf run is done" ] && ok "a new version replaces the draft it is a version of, and none when that can't be told" || fail "messages versions of two: $B1 / $B2"
 for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if "PR 40" in d["body"] or "perf" in d["body"]])'); do msg drop "$d" >/dev/null; done
+draft "Alice Wu" "Could you review PR 41 today?"; draft "Alice Wu" "The restore test needs your sign-off"; draft "Alice Wu" "Could you review PR 42 today?"; B1="$(bodies)"
+for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if d["body"]!="my words"])'); do msg drop "$d" >/dev/null; done
+[ "$B1" = "Could you review PR 41 today?|Could you review PR 42 today?|The restore test needs your sign-off|my words" ] && ok "another message to the same person takes no unsent draft's place" || fail "messages second draft: $B1"
+stop_two "Could you review PR 41 today?" "The restore test needs your sign-off"; draft "Alice Wu" "Could you review PR 41 today? It blocks the release"
+stop_two "The restore test needs your sign-off by Friday" "Could you review PR 41 before noon? It blocks the release"; B1="$(bodies)"
+for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if d["body"]!="my words"])'); do msg drop "$d" >/dev/null; done
+[ "$B1" = "Could you review PR 41 before noon? It blocks the release|The restore test needs your sign-off by Friday|my words" ] && ok "of two drafts to one person, each new version replaces its own, in any order" || fail "messages versions side by side: $B1"
+python3 - "$SRC" <<'PY' && ok "messages: what reads as a new version, and what as another message" || fail "messages draft_version"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.messages import draft_alike as v
+U = "https://github.com/o/r/pull/"
+for a, b, want in [
+    ("Hi Alice, PR 12 is ready", f"Hi Alice, [PR 12]({U}12) is ready", True),       # the same, linked
+    ("PRs 12 and 13 are ready, please merge", "PRs 12 and 13 are ready, please merge them before the freeze", True),
+    ("the file is UTF-8 now, rerun it", "the file is plain UTF-8 now, so please rerun it today", True),
+    ("Hi Ping, can you review PR 12?", "Hi Ping, can you review PR 15?", False),
+    ("Can you review PRs 12 and 13 soon?", "Can you review PRs 14 and 15 soon, thanks, today?", False),
+    ("Can you review pull request 12 today?", "Can you review pull request 15 today, before noon?", False),
+    ("review https://github.com/o/gle/pull/12 today", "review https://github.com/o/cqrs/pull/12 today, before noon", False),
+    ("Hi Ping, can you review it?", "Hi Ping, can you rerun the build?", False),     # only the greeting is shared
+    ("The nightly run on cluster A failed, please rerun it", "The nightly run on cluster B failed, please rerun it", False),
+    ("Could you review the backup design doc today?", "Could you review the restore design doc today?", False),
+    ("PR 40 已经合并，麻烦你重新跑一下构建", "PR 40 已经合并了，重新跑一下 nightly 构建", True),
+    ("帮我看一下构建", "帮我看一下日志", False),
+    ("麻烦看一下PR 12", "麻烦今天看一下PR 15", False),
+    ("帮忙看下GLE-123这个问题", "帮忙看下GLE-456这个问题，谢谢", False),
+    ("the backup path was missing on 4.2.3, fixed the script and reran it, all passed", "backup path missing on 4.2.3; script fixed, rerun passed", True),
+]:
+    assert bool(v(a, b)) is want, (a, b, v(a, b))
+PY
 printf '````draft\nto: Alice Wu\nvia: Zulip\n\nRun:\n```bash\nmake\n```\nthen tell me\n````\n' | say sess-m1 >/dev/null; bodies | grep -q "then tell me" || fail "messages draft with code"
 msg drop "$(msg --json | mj 'print(v["drafts"][0]["id"])')" >/dev/null; msg restore "$V3" >/dev/null; ok "a draft with a code block in it, in four backticks"
 msg drop "$D2" >/dev/null; msg --json | mj 'assert len(v["drafts"])==1' && msg restore "$D2" >/dev/null && msg --json | mj 'assert len(v["drafts"])==2' && ok "messages drop / restore" || fail "messages drop"
@@ -4105,6 +4147,13 @@ out="$(HQ_ROOT="$T/root" DQ doctor)"
 echo "$out" | grep -q "HQ_ROOT (.*) is not the configured root" && ! echo "$out" | grep -q "session bindings are over\|of no card or project" \
   && ok "doctor under another HQ_ROOT leaves the shared bindings and lock files alone" || fail "doctor HQ_ROOT: $out"
 HQ_ROOT="$T/root" DQ doctor --fix | grep -q "unbound\|removed" && fail "doctor --fix under another HQ_ROOT touched shared state" || true
+python3 - "$SRC" <<'PY' && ok "doctor knows every HQ-wide lock file" || fail "doctor lock names"
+import glob, re, sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.doctor import FIXED_LOCKS
+used = {n for p in glob.glob(sys.argv[1] + "/hqlib/*.py") for n in re.findall(r'LOCK_DIR, "([a-z-]+)\.lock"', open(p, encoding="utf-8").read())}
+assert len(used) > 9 and used == FIXED_LOCKS, used ^ FIXED_LOCKS
+PY
 DQ doctor --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["fixed"] is None and {c["area"] for c in d["checks"]} == {"hooks","bindings","state","asks"} and all(c["level"] in ("ok","warn","error") for c in d["checks"]), d' \
   && ok "doctor --json" || fail "doctor json"
 

@@ -832,8 +832,11 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
         // A tab this session ran in before — kept by Orca or Terminal across a restart, or left
         // behind by Stop — is reused rather than opening a second one beside it.
-        if let reused = await resumeInIdleTab(place: into, title: title, dir: dir, command: cmd, focus: focus, promptFile: promptFile) {
-            return answer(["reused": reused])
+        switch await resumeInIdleTab(place: into, title: title, dir: dir, command: cmd, focus: focus, promptFile: promptFile) {
+        case .typed(let handle): return answer(["reused": handle])
+        // The command may be in that tab: opening another would run the conversation twice.
+        case .unsure(let err): return promptFile == nil ? (nil, err) : (["ok": false, "session": session, "unsure": true, "message": err], nil)
+        case .none: break
         }
         let opened = await openInTerminal(place: into, dir: dir, command: cmd, title: title, focus: focus, promptFile: promptFile)
         // Orca couldn't make a tab: nothing was typed anywhere, so the board offers the other
@@ -892,42 +895,53 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         BoardSend.shellLine(dir: dir, command: command, hqRoot: ProcessInfo.processInfo.environment["HQ_ROOT"], promptFile: promptFile)
     }
 
+    private enum IdleTyping { case typed(String), unsure(String), none }
+
     /// Types `command` into a tab titled `title` that sits at a shell prompt with no Claude Code
-    /// session in it, and brings it forward. Returns the tab's handle, or nil when there is no
-    /// such tab (then the caller opens a new one). Only Orca and Terminal.app can tell whether a
-    /// tab is idle; anything uncertain counts as busy, so a running program is never typed into.
+    /// session in it, and brings it forward. `none` when there is no such tab, or nothing was typed
+    /// into it (then the caller opens a new one); `unsure` when the command may be in it. Only Orca
+    /// and Terminal.app can tell whether a tab is idle; anything uncertain counts as busy, so a
+    /// running program is never typed into.
     private func resumeInIdleTab(place: String, title: String, dir: String, command: [String],
-                                 focus: Bool, promptFile: String? = nil) async -> String? {
+                                 focus: Bool, promptFile: String? = nil) async -> IdleTyping {
         let line = Self.shellLine(dir: dir, command: command, promptFile: promptFile)
         let occupied = Self.liveTerminalHandles()
         switch place {
         case "orca":
-            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID) else { return nil }
+            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID) else { return .none }
             let cli = app.appending(path: "Contents/Resources/bin/orca").path
             let list = await Self.run(cli, ["terminal", "list", "--json"])
             guard let data = list.out.data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let terms = (root["result"] as? [String: Any])?["terminals"] as? [[String: Any]]
-            else { return nil }
-            guard let handle = IdleTab.orca(terminals: terms, title: title, occupied: occupied) else { return nil }
+            else { return .none }
+            guard let handle = IdleTab.orca(terminals: terms, title: title, occupied: occupied) else { return .none }
             let sent = await Self.run(cli, ["terminal", "send", "--terminal", handle, "--text", line, "--enter", "--json"])
-            guard sent.status == 0, TerminalTarget.orcaSwitchSucceeded(sent.out) else { return nil }
+            guard sent.status == 0, TerminalTarget.orcaSwitchSucceeded(sent.out) else {
+                return BoardSend.orcaMayHaveTyped(out: sent.out, err: sent.err) ? .unsure(Self.unsureTyping("Orca")) : .none
+            }
             if focus {
                 _ = await Self.run(cli, ["terminal", "switch", "--terminal", handle, "--json"])
                 NSRunningApplication.runningApplications(withBundleIdentifier: Self.orcaBundleID).first?.activate()
             }
-            return handle
+            return .typed(handle)
         case "terminal":
             guard !NSRunningApplication.runningApplications(withBundleIdentifier: TerminalJump.terminalAppBundleID).isEmpty
-            else { return nil }   // scripting a stopped Terminal would launch it just to look
+            else { return .none }   // scripting a stopped Terminal would launch it just to look
             let r = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalListScript])
             guard r.status == 0, let tty = IdleTab.terminalApp(listing: r.out, title: title, occupied: occupied),
-                  TerminalTarget.isSafeTTYPath(tty) else { return nil }
+                  TerminalTarget.isSafeTTYPath(tty) else { return .none }
             let typed = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalRunScript(tty: tty, line: line, focus: focus)])
-            return typed.status == 0 && typed.out.contains("ok") ? tty : nil
+            if BoardSend.scriptTyped(status: typed.status, out: typed.out) { return .typed(tty) }
+            return BoardSend.scriptMayHaveTyped(out: typed.out, err: typed.err) ? .unsure(Self.unsureTyping("Terminal")) : .none
         default:
-            return nil
+            return .none
         }
+    }
+
+    private static func unsureTyping(_ app: String) -> String {
+        L("\(app) didn't confirm typing the resume command into the session's tab — check that tab before trying again",
+          "\(app) 没确认把续上的命令输进这个 session 的标签页——先看看那个标签页再重试")
     }
 
     /// Resumes a session in the Orca tab Orca has it in, or nil when Orca has no usable tab for
@@ -967,8 +981,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             let sent = await Self.run(cli, ["terminal", "send", "--terminal", handle, "--text", line, "--enter", "--json"],
                                       timeout: Self.orcaSendTimeout)
             guard sent.status == 0, TerminalTarget.orcaSwitchSucceeded(sent.out) else {
-                return L("Orca didn't confirm typing the resume command into the session's tab — check that tab before trying again",
-                         "Orca 没确认把续上的命令输进这个 session 的标签页——先看看那个标签页再重试")
+                return Self.unsureTyping("Orca")
             }
             return nil
         }
@@ -1545,9 +1558,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return (nil, L("empty message", "消息是空的")) }
             let before = Self.lastPromptAt(session)
             let r = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalTypeScript(tty: t.handle, text: typed)])
-            guard r.status == 0, r.out.contains("ok") else {
-                return (nil, r.out.contains("notfound") ? L("its Terminal tab is gone", "它的 Terminal 标签页已经没了") :
-                        "Terminal: " + (r.err.isEmpty ? r.out : r.err).prefix(200))
+            guard BoardSend.scriptTyped(status: r.status, out: r.out) else {
+                if r.out.contains("notfound") { return (nil, L("its Terminal tab is gone", "它的 Terminal 标签页已经没了")) }
+                let msg = "Terminal: " + (r.err.isEmpty ? r.out : r.err).prefix(200)
+                return BoardSend.scriptMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)
             }
             if queue { return (["ok": true, "queued": true], nil) }
             if !BoardSend.startsTurn(typed) { return (["ok": true], nil) }
@@ -1571,9 +1585,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                 return (["ok": true, "queued": queue, "detail": r.out], nil)
             }
             let msg = "orca: \(r.err.isEmpty ? r.out : r.err)".prefix(300).description
-            // An ambiguous transport failure (Orca offers a --retry-request for it): it may have
-            // gone in, so not "not sent".
-            return (r.err + r.out).contains("retry-request") ? unsure(msg) : (nil, msg)
+            return BoardSend.orcaMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)
         case "iterm2":
             let uuid = TerminalTarget.iTermUUID(from: t.handle)
             guard TerminalTarget.isSafeITermUUID(uuid) else { return (nil, L("unexpected iTerm2 session id", "iTerm2 session id 不对劲")) }
@@ -1584,9 +1596,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return (nil, L("empty message", "消息是空的")) }
             let before = Self.lastPromptAt(session)
             let r = await Self.run("/usr/bin/osascript", ["-e", TerminalTarget.iTermTypeScript(uuid: uuid, text: typed)])
-            guard r.status == 0, r.out.contains("ok") else {
-                return (nil, r.out.contains("notfound") ? L("iTerm2 session not found", "找不到 iTerm2 session") :
-                        "iTerm2: " + (r.err.isEmpty ? r.out : r.err).prefix(200))
+            guard BoardSend.scriptTyped(status: r.status, out: r.out) else {
+                if r.out.contains("notfound") { return (nil, L("iTerm2 session not found", "找不到 iTerm2 session")) }
+                let msg = "iTerm2: " + (r.err.isEmpty ? r.out : r.err).prefix(200)
+                return BoardSend.scriptMayHaveTyped(out: r.out, err: r.err) ? unsure(msg) : (nil, msg)
             }
             if queue { return (["ok": true, "queued": true], nil) }
             if !BoardSend.startsTurn(typed) { return (["ok": true], nil) }

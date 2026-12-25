@@ -232,12 +232,13 @@ public enum TerminalTarget {
     /// `uuid` must pass `isSafeITermUUID`; `text` should have been through `BoardSend.typeable`.
     public static func iTermTypeScript(uuid: String, text: String) -> String {
         let paste = BoardSend.bracketedPaste(literal: IdleTab.appleScriptLiteral(text))
-        return """
+        return BoardSend.typingScript("""
         tell application "iTerm2"
           repeat with w in windows
             repeat with t in tabs of w
               repeat with s in sessions of t
                 if (id of s as text) contains "\(uuid)" then
+                  \(BoardSend.scriptTypes)
                   tell s to write text (\(paste)) newline no
                   delay \(BoardSend.returnDelayLiteral(characters: text.count))
                   tell s to write text (character id 13) newline no
@@ -247,8 +248,7 @@ public enum TerminalTarget {
             end repeat
           end repeat
         end tell
-        return "notfound"
-        """
+        """)
     }
 
     /// Did `orca terminal switch --json` actually switch anything?

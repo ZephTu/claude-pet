@@ -2,6 +2,7 @@
 comments on Jira issues and Confluence pages."""
 import contextlib
 import datetime as dt
+import difflib
 from .compat import fcntl
 import hashlib
 import json
@@ -709,10 +710,93 @@ def draft_parse(code):
     return meta, "\n".join(lines[i:]).strip("\n").rstrip()
 
 
+# What a draft names: a link, an issue key, PRs and issues by number ("PRs 12 and 13", o/r#12).
+# (No \b: there is none between a Chinese character and a letter.)
+DRAFT_URL_RE = re.compile(r"https?://[^\s)\]>\u3000-\u9fff\uff00-\uffef]+")
+DRAFT_KEY_RE = re.compile(r"(?<![A-Za-z0-9])(?!(?:PR|UTF|SHA|ISO)-)[A-Z][A-Z0-9]+-\d+(?!\d)")
+DRAFT_NUM_RE = re.compile(r"(?:(?<![\w./-])([A-Za-z][\w.-]*/[\w.-]+)?#|(?<![A-Za-z0-9])(?:PRs?|pull requests?|issues?)[\s#-]*)"
+                          r"(\d+(?:\s*(?:,|/|&|and|or|\u548c|\u3001|\uff0c)\s*#?\d+)*)", re.I)
+# The words any two messages to one person share.
+DRAFT_COMMON = set("a an and are as at be by can could do for from have hello hey hi i in is it me my of on or please so "
+                   "thank thanks that the this to was we will with would you your 你好 您好 谢谢 帮我 我看 看一 一下 麻烦".split())
+
+
+def draft_refs(s):
+    """(what it names as (repository or None, number, key or link), the text without them); "PR 12"
+    and the link to it are one."""
+    out = set()
+
+    def link(m):
+        u = m.group(0).rstrip(".,;:!?")
+        pr = re.search(r"([^/]+/[^/]+)/(?:pull|issues)/(\d+)", u)
+        key = re.search(r"/browse/([A-Z][A-Z0-9]+-\d+)", u)
+        out.add((pr.group(1).casefold(), pr.group(2)) if pr else (None, key.group(1) if key else u.casefold()))
+        return " "
+
+    def numbers(m):
+        out.update((m.group(1) and m.group(1).casefold(), n) for n in re.findall(r"\d+", m.group(2)))
+        return " "
+
+    def key(m):
+        out.add((None, m.group(0)))
+        return " "
+    return out, DRAFT_NUM_RE.sub(numbers, DRAFT_KEY_RE.sub(key, DRAFT_URL_RE.sub(link, str(s))))
+
+
+def draft_words(s):
+    """Its words, in order; Chinese by pairs of characters, as it has no spaces. A lone capital is a
+    name ("cluster A")."""
+    out = []
+    for w in re.findall(r"[\u3400-\u9fff]+|[^\W\u3400-\u9fff]+", s):
+        if "\u3400" <= w[0] <= "\u9fff":
+            out += [w[i:i + 2] for i in range(max(1, len(w) - 1))]
+        else:
+            out.append(w if re.fullmatch("[A-HJ-Z]", w) else w.casefold())
+    return [w for w in out if w not in DRAFT_COMMON]
+
+
+def draft_named(old, new):
+    """Whether the two name the same thing, None when one of them names nothing."""
+    was, now = draft_refs(old)[0], draft_refs(new)[0]
+    return any(n == m and (r == q or not r or not q) for r, n in was for q, m in now) if was and now else None
+
+
+def draft_alike(old, new):
+    """How far `new` reads as `old` rewritten, 0 to 1; 0 when it reads as another message to the same
+    person. In doubt it is another: two drafts are seen and one dropped, a lost one is not missed."""
+    named = draft_named(old, new)
+    if named is False:
+        return 0
+    a, b = draft_words(draft_refs(old)[1]), draft_words(draft_refs(new)[1])
+    if not a or not b:
+        return 1 if named and a == b else 0
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    swaps = [(a[i:j], b[k:m]) for op, i, j, k, m in ops if op != "equal"]
+    # The same sentence about another thing ("the backup doc", "the restore doc"): words swapped one
+    # for one, and no more.
+    if swaps and all(len(x) == len(y) for x, y in swaps) and not all(re.fullmatch(r"v\d+", w) for x, y in swaps for w in x + y):
+        return 0
+    alike = sum(j - i for op, i, j, _, _ in ops if op == "equal") / (len(a) * len(b)) ** 0.5
+    return alike if alike >= 0.45 else 0
+
+
+def draft_pairs(old, fresh, alike):
+    """{index in fresh: the old draft it is a version of}: the one it is clearly most like, of which it
+    is the only version. The others can't be told, and stay."""
+    out, claimed = {}, []
+    for i, f in enumerate(fresh):
+        best = sorted(((alike(d, f), n) for n, d in enumerate(old)), reverse=True)
+        if best and best[0][0] and (len(best) == 1 or best[0][0] - best[1][0] >= 0.1):
+            out[i] = best[0][1]
+            claimed.append(best[0][1])
+    return {i: old[n] for i, n in out.items() if claimed.count(n) == 1}
+
+
 def take_drafts(text, task, sid):
     """The drafts in a session's reply (Zulip, Jira, Confluence, email) go under its task, to be sent from there. The same text again is not a
     second draft; a new version takes the place of the one before, unless the user changed, sent or
-    dropped that, or it isn't clear which one it is a version of. Returns how many went in."""
+    dropped that, it reads as another message, or it isn't clear which one it is a version of.
+    Returns how many went in."""
     found = []
     for b in hq_blocks(text, ("draft",)):
         meta, body = draft_parse(b["body"])
@@ -738,18 +822,27 @@ def take_drafts(text, task, sid):
             fresh = [f for f in said if not any(same(f, d) for d in mine)]
             old = [d for d in mine if d["state"] == "draft" and not d.get("edited") and (d.get("err") or {}).get("kind") != "unsure"
                    and not any(same(f, d) for f in said)]
-            if len(old) != len(fresh):
-                old = []            # which is a version of which can't be told: keep them all
+            def alike(d, f):
+                # One email on a subject is the same email whatever its words; and one message written
+                # after the session was told of more answers that and what the old one did.
+                if len(old) == len(fresh) == 1 and (ch == "email" or told(d) and draft_named(d["body"], f[2]) is not False):
+                    return 1
+                return draft_alike(d["body"], f[2])
+
+            def told(d):
+                r = msg_asked(st["convs"].get(d.get("key") or "") or {}, task)
+                return r if r and r["seen"] > (d.get("seen") or 0) else None
+            pairs = draft_pairs(old, fresh, alike)
             for i, (_, to, body, mail) in enumerate(fresh):
-                if old:
-                    old[i].update(body=body, first=body, at=now_iso(), **mail)
-                    if (old[i].get("err") or {}).get("kind") != "who":
-                        old[i]["err"] = None
-                    # Written after the session was told of more: it answers that too.
-                    r = msg_asked(st["convs"].get(old[i].get("key") or "") or {}, task)
-                    if r and r["seen"] > (old[i].get("seen") or 0):
-                        old[i].update(seen=r["seen"], **{"from": r["at"]})
-                        old[i].pop("gone", None)
+                d = pairs.get(i)
+                if d:
+                    d.update(body=body, first=body, at=now_iso(), **mail)
+                    if (d.get("err") or {}).get("kind") != "who":
+                        d["err"] = None
+                    r = told(d)
+                    if r:
+                        d.update(seen=r["seen"], **{"from": r["at"]})
+                        d.pop("gone", None)
                 else:
                     draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid, **({"ch": ch} if ch else {}),
                               **mail, **({"first_subject": mail["subject"]} if mail else {}))

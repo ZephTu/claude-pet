@@ -2310,7 +2310,10 @@ button.df-st:hover { text-decoration: underline; }
   .cl-pick button { flex: 1; padding: 8px 6px; }
   .due { padding: 5px 10px; }
   .todo.it > .age:not(.stale) { display: none; }   /* room for the todo; how old shows once it is */
-  #mode .tab { padding: 7px 9px; }
+  /* All five pages in sight, their counts included; scrolling sideways is only for what still won't fit. */
+  #mode { gap: 0; }
+  #mode .tab { flex: 1 0 auto; justify-content: center; gap: 4px; padding: 8px 4px; font-size: 13px; white-space: nowrap; }
+  #mode .tab .wide { display: none; }
   .vhead .btn { flex: none; white-space: nowrap; }
   #today-focus > .vhead .pick { flex: 1 1 calc(100% - 90px); max-width: none; min-width: 0; }   /* a line with its button */
 }

@@ -283,9 +283,9 @@ enum PetResume {
         guard WindowsJump.isSafeToken(handle),
               let r = WindowsJump.orca(["terminal", "send", "--terminal", handle, "--text", line, "--enter", "--json"],
                                        timeout: sendTimeout) else { return .refused }
-        guard !r.timedOut, let root = (try? JSONSerialization.jsonObject(with: Data(r.out.utf8))) as? [String: Any]
-        else { return .unsure }
-        return r.status == 0 && root["ok"] as? Bool == true ? .typed : .refused
+        guard !r.timedOut else { return .unsure }
+        if r.status == 0, TerminalTarget.orcaSwitchSucceeded(r.out) { return .typed }
+        return BoardSend.orcaMayHaveTyped(out: r.out, err: r.err) ? .unsure : .refused
     }
 
     private static var unsureTyping: String {

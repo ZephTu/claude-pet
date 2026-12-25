@@ -16,7 +16,7 @@ const wtDirs = (n) => T(`${n} folder${n === 1 ? "" : "s"}`, `${n} 个目录`);
 function wtChip() {
   const w = ui.board && ui.board.worktrees;
   if (ui.wt && ui.wt.run) return `<span class="sgroup jump wt-chip" data-action="wt-open"><span class="np">${T("Removing worktrees", "正在删 worktree")} <b>${ui.wt.run.n}/${ui.wt.run.all}</b></span></span>`;
-  const left = ui.wt && ui.wt.step === "done" && !ui.wt.seen ? ui.wt.done.filter((x) => !x.ok).length : 0;
+  const left = ui.wt && ui.wt.step === "done" && !ui.wt.seen ? (ui.wt.done || []).filter((x) => !x.ok).length : 0;
   if (left) return `<span class="sgroup jump wt-chip" data-action="wt-open"><span class="np"><b>${left}</b> ${T(`worktree${left === 1 ? "" : "s"} not removed`, "个 worktree 没有删")}</span></span>`;
   if (!w || !w.n || !wtOn()) return "";
   return `<span class="sgroup jump wt-chip" data-action="wt-open" title="${T("Folders of finished work whose code is merged. Click to see them; nothing is removed until you say so", "已经做完、代码已合并的目录。点击查看；你确认之前什么都不会删")}"><span class="np"><b>${w.n}</b> ${T(`worktree${w.n === 1 ? "" : "s"} can go`, "个 worktree 可清理")} · ${wtSize(w.kb)}</span></span>`;
@@ -59,7 +59,7 @@ function wtInfo(i) {
 // ------------------------------------------------------------------ the window
 async function openWorktrees() {
   // A removal that left some is shown until its list was seen, even with nothing else to clean.
-  const told = ui.wt && ui.wt.step === "done" && !ui.wt.seen && ui.wt.done.some((x) => !x.ok);
+  const told = ui.wt && ui.wt.step === "done" && !ui.wt.seen && (ui.wt.done || []).some((x) => !x.ok);
   if (told) ui.wt.seen = true;
   else if (!ui.wt || !(ui.wt.run || ui.wt.busy)) ui.wt = wtNew();
   if (ui.drawer) ui.drawer = null;
@@ -211,7 +211,9 @@ async function wtRemove(items) {
       w.run.n++;
     }
   } finally { w.run = null; }
+  // Both at once, on the window it ran in: opening it again during the refresh starts another.
   w.done = done;
+  w.step = "done";
   await refresh();
   return done;
 }
@@ -256,7 +258,6 @@ async function answerWtAsk(go) {
   if (ui.wt && ui.wt.run) return toast(T("Another removal is still going", "上一次删除还没结束"), true);
   ui.wt = wtNew();
   const done = await wtRemove(a.items), ok = done.filter((x) => x.ok), left = done.filter((x) => !x.ok);
-  ui.wt.step = "done";
   toast(T(`Removed ${ok.length}, freeing ${wtSize(wtSum(ok.map((x) => x.it)))}`, `删了 ${ok.length} 个目录，释放 ${wtSize(wtSum(ok.map((x) => x.it)))}`) +
     (left.length ? T(`; ${left.length} left as they are (click the status bar for why)`, `；${left.length} 个没有删，点状态栏看原因`) : ""), left.length > 0);
   renderCounts();
@@ -286,8 +287,7 @@ async function wtClick(d) {
       const items = wtPicked();
       if (w.run || w.step !== "sure" || !items.length) return;
       await wtRemove(items);
-      w.step = "done";
-      if (ui.modal && ui.modal.type === "worktrees") { w.seen = true; return drawWorktrees(); }
+      if (ui.modal && ui.modal.type === "worktrees") { w.seen = true; renderCounts(); return drawWorktrees(); }
       renderCounts();
       const ok = w.done.filter((x) => x.ok);
       return toast(T(`Removed ${ok.length} of ${w.done.length} worktrees`, `删了 ${ok.length} 个 worktree，共选了 ${w.done.length} 个`));

@@ -105,19 +105,19 @@ public enum IdleTab {
     }
 
     private static func inTab(_ tty: String, _ body: String) -> String {
-        """
+        BoardSend.typingScript("""
         tell application "Terminal"
           repeat with w in windows
             repeat with t in tabs of w
               if tty of t is "\(appleScriptLiteral(tty))" then
+                \(BoardSend.scriptTypes)
         \(body)
                 return "ok"
               end if
             end repeat
           end repeat
         end tell
-        return "notfound"
-        """
+        """)
     }
 
     /// Runs a shell line in the Terminal.app tab on `tty` (which is at a prompt), optionally

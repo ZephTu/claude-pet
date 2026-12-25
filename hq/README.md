@@ -1025,7 +1025,10 @@ issues and pages it names as Markdown links: Zulip renders them, and in a commen
 with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one
-before, unless you edited or sent that, or it isn't clear which one it is a version of.
+before, unless you edited or sent that, it reads as another message (few words in common, other PRs
+and issues named, or the same sentence with only a word or a number swapped), or it isn't clear which
+one it is a version of. An email goes by its subject, and a draft written after the session was handed
+newer messages takes the old one's place whatever its words, unless they name different things.
 
 **Which task.** `view.json` has, for each waiting conversation, what it is `about` (`pr`: one a task has,
 `newpr`, `doc` or `talk`), the `pr` or `doc` it names, and the task it fits (`match`, with `why`), by rules
@@ -1192,7 +1195,8 @@ too, without being written.
 and prints the results no session was told, one entry a task: `{"tell": [{task, session, live, ids,
 text}], "busy", "errors", "asked"}`. A result is news when the PR merged or closed unmerged, the
 build passed or failed, the issue is done, or it is late: over 1.5 × the time written, else over 2 ×
-Jenkins's estimate and 30 minutes; or the link can't be found (404). The text names every todo that
+Jenkins's estimate and 30 minutes; or the link can't be found (404 at three looks or more, over at
+least 30 minutes: a server restarting or a build not queued yet says it too). The text names every todo that
 waits for the link and whose it is (the user's or another person's: not the session's to do). A todo naming several waits for all of them, unless one went
 wrong; one that only waited is ticked as autoclose does, even with that job off. What had finished
 before its todo was written is no news. `hq watch sent ID…` marks results told (a written watch with
