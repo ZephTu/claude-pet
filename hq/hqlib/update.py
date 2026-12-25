@@ -265,7 +265,8 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
-    watches, unwatches, spins, spun, over = [], [], [], None, []
+    watches, unwatches, waits, unwaits = [], [], [], []
+    spins, spun, over = [], None, []
     going = set() if going is None else going       # what the reply has a session started on
     about = None           # the background of the last task: / to: line; False when that one was refused,
                            # "told" once that is said
@@ -365,6 +366,15 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                 flag(f"`{k}: {v}` — {w}")
             else:
                 (watches if k == "watch" else unwatches).append(v)
+        elif k == "wait":
+            from .waits import parse_wait
+            w = parse_wait(v)
+            if isinstance(w, str):
+                flag(f"`wait: {v}` — {w}")
+            else:
+                waits.append(v)
+        elif k == "unwait":
+            unwaits.append(v)
         elif k in ("to", "to!"):
             from .together import parse_hand
             h = parse_hand(v, parse_card(card)["id"], k == "to!")
@@ -491,6 +501,10 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
             count("watch", added)
             if problem and failed is not None:      # another session's line came in between
                 failed.append(f"`watch: {v}` — {problem}")
+    if waits or unwaits:
+        from .waits import add_wait, drop_wait
+        count("unwait", sum(drop_wait(card, v, came=True) for v in unwaits))
+        count("wait", sum(add_wait(card, v)[1] for v in waits))
     if fields.get("next") is not None and fields["next"] != str(meta.get("next") or ""):
         count("next")
     if "status" in fields:

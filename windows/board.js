@@ -744,6 +744,7 @@ async function perform(body, win) {
         }
         case "drop": return hq(["watch", "--", "drop", str(body, "task"), str(body, "url")]);
         case "sent": return hq(["watch", `--session=${str(body, "session")}`, "--", "sent"].concat(Array.isArray(body.ids) ? body.ids : []));
+        case "seen": return hq(["watch", "--", "seen"].concat(Array.isArray(body.ids) ? body.ids : []));
         default: return { error: "unknown watch action" };
       }
     }
@@ -900,7 +901,10 @@ function hqRootDir() {
 // is left alone: its card shows the result and a button to resume it.
 const WATCH_EVERY = 300000, WATCH_SOON = 60000;
 // What `hq watch` can leave out, and the switch of each (WatchController.parts).
-const WATCH_PARTS = [["watch", "hq-watch"], ["wake", "hq-wake"], ["stale", "hq-stale"], ["tidy", "hq-tidy"]];
+const WATCH_PARTS = [["watch", "hq-watch"], ["waits", "hq-waits"], ["wake", "hq-wake"], ["stale", "hq-stale"], ["tidy", "hq-tidy"]];
+// The pet's own line on what a task waits for; `sayRoom`: how many lines it has room for (0
+// while it naps or its list is open: hq says it later).
+let saysWaits = null, sayRoom = () => 0;
 let watchTimer = null, watchRunning = false, watchAgain = false;
 // When links are looked up next (until then only what is still to tell is asked for), and what was
 // told but not written down (hq failed): only that is tried again, never the telling.
@@ -928,9 +932,11 @@ async function watchOnce() {
     const off = WATCH_PARTS.filter(([, k]) => prefs[k] === "0").map(([part]) => part);
     if (off.length < WATCH_PARTS.length) {
       for (const [sid, ids] of [...unmarked]) await markTold(sid, ids);
+      HQ_ENV.HQ_WATCH_SAY = String(saysWaits ? sayRoom() : 0);
       const r = await hq(["watch", "--json", `--lang=${L("en", "zh")}`, ...(off.length ? [`--skip=${off.join(",")}`] : []), "--", look ? "run" : "pending"], 120000);
       const doc = r.error ? {} : JSON.parse(r.result);
       let news = Boolean(doc.asked);
+      for (const n of doc.busy ? [] : doc.say || []) { if (saysWaits) saysWaits(n.text, n.task || ""); news = true; }
       for (const t of doc.busy ? [] : doc.tell || []) {
         if (!t.live || !t.session || !(t.ids || []).length) continue;
         if (t.ids.some((i) => (unmarked.get(t.session) || []).includes(i))) continue;
@@ -1038,5 +1044,5 @@ function startWorktrees(delay) {
 }
 const dropReads = () => { for (const k of ["board", "sessions", "status"]) kept.delete(k); };
 
-module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startAsked, startWatch: () => { checkWatch(20000); startWorktrees(120000); },
+module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startAsked, startWatch: (say, room) => { saysWaits = say || null; sayRoom = room || (() => 1); checkWatch(20000); startWorktrees(120000); },
   HQ_CONFIG: path.join(HQ_DIR, "config.json") };

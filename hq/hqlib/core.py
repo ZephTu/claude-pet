@@ -37,7 +37,7 @@ HQ_KINDS = ("hq-asks", "hq-resolved", "hq-update")
 # A template placeholder such as `<the next concrete action>` or `@owner <text>`: the protocol's own
 # example, echoed back. Never a real value.
 PLACEHOLDER_RE = re.compile(r"<[^<>\n]{1,80}>")
-UPDATE_KEYS = ("status", "next", "state", "todo", "todo!", "done", "drop", "change", "log", "chose", "ref", "ref!", "watch", "unwatch", "workdir", "project", "task", "task!", "to", "to!", "background", "touch")
+UPDATE_KEYS = ("status", "next", "state", "todo", "todo!", "done", "drop", "change", "log", "chose", "ref", "ref!", "watch", "unwatch", "wait", "unwait", "workdir", "project", "task", "task!", "to", "to!", "background", "touch")
 WRITEBACK_MIN_TURN_SECONDS = 120
 LOCK_DIR = os.path.join(HOME_DIR, "state", "locks")
 
@@ -91,11 +91,54 @@ def is_placeholder(value):
 LIST_ITEM_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 
 
+def _json_asks(body):
+    """An hq-asks block written as JSON — a question or a list of them, each a string or {"question",
+    "options", …} — as the items the list form would give. None when it isn't JSON."""
+    if body.strip()[:1] not in ("[", "{"):
+        return None
+    try:
+        d = json.loads(body)
+    except ValueError:
+        return None
+    if isinstance(d, dict):
+        d = next((d[k] for k in ("questions", "asks", "items") if isinstance(d.get(k), list)), d)
+    said = lambda x, *keys: next((" ".join(str(x[k]).split()) for k in keys if isinstance(x.get(k), (str, int, float)) and str(x[k]).strip()), "")
+    out = []
+    for q in d if isinstance(d, list) else [d]:
+        if not isinstance(q, dict):
+            out.append(" ".join(str(q).split()) if isinstance(q, str) else "")
+            continue
+        text = said(q, "question", "text", "ask", "title", "q")
+        opts = next((q[k] for k in ("options", "choices") if isinstance(q.get(k), (list, dict))), [])
+        if isinstance(opts, dict):          # {"a": "this", "b": {"label": …}}
+            opts = list(opts.values())
+        rec, lines = q.get("recommended", q.get("recommend")), []
+        for i, o in enumerate(opts[:8]):
+            key = "abcdefgh"[i]
+            label = said(o, "label", "text", "title", "name", "option") if isinstance(o, dict) else " ".join(str(o).split())
+            label = ASK_OPTION_RE.sub(r"\2", label) if ASK_OPTION_RE.match(label) else label
+            desc = said(o, "description", "desc", "detail") if isinstance(o, dict) else ""
+            mine = isinstance(o, dict) and any(o.get(k) is True for k in ("recommended", "rec", "recommend"))
+            named = not isinstance(rec, bool) and (rec == i if isinstance(rec, int) else str(rec or "").strip().lower() in (key, label.lower()))
+            if label:
+                lines.append(f"  {key}) {label}{': ' + desc if desc else ''}"
+                             + (" (recommended)" if (mine or named) and not ASK_REC_RE.search(label + desc) else ""))
+        if text and any(q.get(k) is True for k in ("multi", "multiSelect", "multiple")) and not ASK_MULTI_RE.search(text):
+            text += " (pick any)"
+        out.append("\n".join([text] + lines) if text else "")
+    # (Nothing in it that reads as a question: its text as one, rather than losing what was asked.)
+    return [x for x in out if x] or ([" ".join(body.split())] if d else [])
+
+
 def block_items(body):
     """The items of an hq-asks or hq-resolved block. With list items in it, each top-level `- ` /
     `* ` / `1.` line starts one, and every other line (options a) b) under a question, an indented
     second line) belongs to the item above it. With none, each line is an item. Placeholders out."""
-    lines = [l.rstrip() for l in body.splitlines() if l.strip()]
+    written = _json_asks(body)
+    if written is not None:
+        return [i for i in written if not is_placeholder(i.split("\n", 1)[0])]
+    # (A line of brackets and commas is what is left of JSON that doesn't parse: never an item.)
+    lines = [l.rstrip() for l in body.splitlines() if l.strip(" \t\r[]{}(),")]
     listed = any(LIST_ITEM_RE.match(l) for l in lines)
     items = []
     for l in lines:

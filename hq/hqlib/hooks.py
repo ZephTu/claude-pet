@@ -120,7 +120,7 @@ def resolved_problems_text(problems):
 ECHO_WORDS = {
     "zh": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} 条 todo 完成",
            "drop": "{n} 条 todo 不做", "change": "{n} 条 todo 改写", "log": "+{n} log", "ref": "+{n} ref",
-           "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "workdir": "+{n} workdir", "project": "换了项目", "draft": "{n} 条草稿待发", "sep": "，", "status": "状态 {a} → {b}",
+           "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "wait": "+{n} 等", "unwait": "{n} 个不等了", "workdir": "+{n} workdir", "project": "换了项目", "draft": "{n} 条草稿待发", "sep": "，", "status": "状态 {a} → {b}",
            "asked": "ask {ids}", "answered": "记下回答 {ids}", "made": "新任务 {ids}", "handed": "交给 {ids}", "started": "马上在 {ids} 上开 session", "same": "{ids} 已经是这件事，没再建", "touch": "卡片没有新内容",
            "held": "{s} 暂缓：等 {n} 个问题答完", "refused": "hq-update 没写进卡片：{why}",
            "refused_lines": "hq-update 有 {n} 行没写进卡片：{why}",
@@ -129,7 +129,7 @@ ECHO_WORDS = {
            "not_end": "hq-update 块不在回复末尾，当成了示例", "lead": "HQ {id}："},
     "en": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} todo done",
            "drop": "{n} todo dropped", "change": "{n} todo reworded", "log": "+{n} log", "ref": "+{n} ref",
-           "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "workdir": "+{n} workdir", "project": "moved project", "draft": "{n} draft to send", "sep": ", ", "status": "status {a} → {b}",
+           "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "wait": "+{n} wait", "unwait": "{n} wait over", "workdir": "+{n} workdir", "project": "moved project", "draft": "{n} draft to send", "sep": ", ", "status": "status {a} → {b}",
            "asked": "ask {ids}", "answered": "answer {ids} recorded", "made": "new task {ids}", "handed": "handed to {ids}", "started": "a session starts on {ids}", "same": "{ids} is that task already, none made", "touch": "nothing new on the card",
            "held": "{s} held: waiting on {n} question(s)", "refused": "hq-update NOT applied: {why}",
            "refused_lines": "{n} hq-update line(s) NOT applied: {why}",
@@ -138,7 +138,7 @@ ECHO_WORDS = {
            "not_end": "the hq-update block isn't at the end of the reply, so it was taken for an example",
            "lead": "HQ {id}: "},
 }
-ECHO_ORDER = ("next", "state", "todo", "done", "drop", "change", "log", "ref", "ref_updated", "watch", "unwatch", "workdir", "project", "draft")
+ECHO_ORDER = ("next", "state", "todo", "done", "drop", "change", "log", "ref", "ref_updated", "watch", "unwatch", "wait", "unwait", "workdir", "project", "draft")
 
 
 def echo_lang(meta):

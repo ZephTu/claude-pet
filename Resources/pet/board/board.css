@@ -2311,6 +2311,9 @@ button.df-st:hover { text-decoration: underline; }
 .wrow small { display: block; font-size: 11.5px; color: var(--dim); }
 .wrow .btn, .wrow .lnk { flex: none; white-space: nowrap; }
 .wrow .btn.small, .tmain .wrow .btn.small { border: 1px solid var(--line); background: var(--panel); }
+.wrow .w-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 5px 0 2px; }
+.it-w .src { padding: 0 10px 6px; }
+.inbox-list .wrow { margin: 4px 0; padding: 7px 10px; font-size: 13px; }
 .w-more { color: var(--faint); font-size: 11.5px; padding-left: 8px; }
 .tmain .wrow { font-size: 13px; padding: 7px 10px; margin-top: 6px; }
 .tmain .wrow small { font-size: 12px; }

@@ -131,12 +131,12 @@ def main():
         p.add_argument("--" + f, action="append", metavar="TODO", help=h + " (its text; repeat for more)")
     p.add_argument("--title", help="the follow-up card's title"); p.add_argument("--via", default="cli")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="finish.cmd_finish")
-    p = sub.add_parser("watch", help="builds, PRs and other tasks a task waits on: hq watch [list] | add T-1 'URL [~12h] [=> what to do then]' | "
-                                       "drop T-1 URL | run|pending [--lang zh|en] | sent|dismiss KEY… (--json)")
-    p.add_argument("action", nargs="?", choices=["list", "add", "drop", "run", "pending", "sent", "dismiss"], default="list")
+    p = sub.add_parser("watch", help="builds, PRs and other tasks a task waits on: hq watch [list] | add T-1 'URL [~12h] [=> what to do then]' | add T-1 '@Name what they are to do PR-URL [=> …]' | "
+                                       "drop T-1 URL | run|pending [--lang zh|en] | sent|seen|dismiss KEY… (--json)")
+    p.add_argument("action", nargs="?", choices=["list", "add", "drop", "run", "pending", "sent", "seen", "dismiss"], default="list")
     p.add_argument("rest", nargs="*"); p.add_argument("--lang", choices=["zh", "en"], default="en")
     p.add_argument("--session", help="sent: the session that was told")
-    p.add_argument("--skip", help="run | pending: leave these out (watch,wake,stale,tidy)")
+    p.add_argument("--skip", help="run | pending: leave these out (watch,waits,wake,stale,tidy)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="watch.cmd_watch")
     p = sub.add_parser("house", help="the housekeeper: dated @claude todos and when they come up, next steps that look out of date, "
                                        "and what HQ did by itself: hq house [list] | undo h12 | dismiss ID")

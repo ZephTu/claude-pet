@@ -15,8 +15,8 @@ from .cards import _mark_todo, add_todo, card_todos, find_card, parse_card
 # secretary/house.json: {"wakes": {id: told}, "next": {T-n: told}, "tidied": day, "kept": [sessions whose
 # unbinding was undone], "n", "log": [newest last]}.
 # `hq watch run` calls house_run and passes what is to be told on to sessions with its own results;
-# `hq watch sent` comes back here (house_told). Each part can be left out: `--skip wake,stale,tidy`.
-HOUSE_PARTS = ("watch", "wake", "stale", "tidy")
+# `hq watch sent` comes back here (house_told). Each part can be left out: `--skip waits,wake,stale,tidy`.
+HOUSE_PARTS = ("watch", "waits", "wake", "stale", "tidy")
 WAKE_HOUR = 8               # not before this on the day itself
 WAKE_DAYS = 7               # a day longer past than this isn't brought up any more, only listed
 WAKE_KEEP_DAYS = 60         # how long what was told is remembered once its todo is gone
@@ -140,12 +140,14 @@ def next_waits(cards):
     """{T-n: {"text", "hash"}}: open tasks whose next step waits on the user, with no ask, todo or
     watched link of theirs left to say what for."""
     from .asks import on_user
+    from .waits import load_waits
     from .watch import FINAL, load_watch
     # Links that todos name are watched without being written on the card.
     waiting = {it.get("task") for it in load_watch()["items"].values() if not it.get("muted") and it.get("state") not in FINAL}
+    waiting |= {it["task"] for it in load_waits()["items"].values() if not (it.get("muted") or it.get("gone") or it.get("off"))}
     out = {}
     for tid, m in cards.items():
-        if m.get("status") not in OPEN_STATUSES or m.get("watch") or m.get("intake") or tid in waiting:
+        if m.get("status") not in OPEN_STATUSES or m.get("watch") or m.get("waits") or m.get("intake") or tid in waiting:
             continue
         text = next_on_user(m.get("next"))
         if text and not on_user(m):

@@ -192,6 +192,8 @@ def continue_task(card, title=None):
             fields["refs"] = list(refs)
         if isinstance(old.get("watch"), list) and old["watch"]:
             fields["watch"] = list(old["watch"])
+        if isinstance(old.get("waits"), list) and old["waits"]:
+            fields["waits"] = list(old["waits"])
         if old.get("next"):
             fields["next"] = old["next"]
         for k in ("intake", "intake_key", "intake_done"):    # still the same piece of work that came in
@@ -209,7 +211,7 @@ def continue_task(card, title=None):
     asks = move_open_asks(old, path)
     # The old card: closed, pointing at the new one.
     append_log(card, f"continued in {tid} ({title})", touch=False)
-    set_fields(card, {"status": "done", "next": f"continued in {tid}", "closing": None, "watch": None})
+    set_fields(card, {"status": "done", "next": f"continued in {tid}", "closing": None, "watch": None, "waits": None})
     from .watch import carry_watch
     carry_watch(old["id"], tid)
     # Focus: the new card takes the old one's place.
