@@ -266,6 +266,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
     watches, unwatches, spins, spun, over = [], [], [], None, []
+    going = set()          # the tasks `to!:` lines have a session started on
     about = None           # the background of the last task: / to: line; False when that one was refused,
                            # "told" once that is said
     unowned = set()        # `todo:` lines that named no owner, by index
@@ -294,7 +295,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         elif k == "background":
             # It goes with the task: or to: line above it, or not at all.
             if about is None:
-                flag("`background:` goes right under the `task:` or `to:` line it is for")
+                flag("`background:` goes right under the `task:` or `to:` line it is for: send that line again with it")
             elif about is False or about == "told":
                 bad.add(idx)
                 if about is False:
@@ -369,7 +370,10 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
             h = parse_hand(v, parse_card(card)["id"], k == "to!")
             if isinstance(h, str):
                 flag(f"`{k}: {v}` — {h}")
+            elif k == "to!" and h[0] not in going and len(going) >= NEW_TASKS_MAX:
+                flag(f"`to!: {v}` — at most {NEW_TASKS_MAX} tasks a reply get a session; write it in the next one if the user wants it")
             else:
+                going |= {h[0]} if k == "to!" else set()
                 about = []
                 over.append((*h, about, k == "to!"))
         elif k in ("task", "task!"):

@@ -67,6 +67,9 @@ def add_background(card, items, src=""):
         head, lines = text[:len(text) - len(body)], body.split("\n")
         zh = any(re.match(r"## .*[\u4e00-\u9fff]", l) for l in lines)
         sp = section_span(lines, "background")
+        if not sp:                  # one after a ``` that is never closed isn't seen by section_span
+            i = next((i for i, l in enumerate(lines) if re.match(r"## (?:Background|背景)\s*$", l)), None)
+            sp = i is not None and (i, next((j for j in range(i + 1, len(lines)) if lines[j].startswith("## ")), len(lines)))
         if not sp:
             at = background_place(lines)
             lines[at:at] = ["## 背景" if zh else "## Background", ""]
@@ -163,9 +166,12 @@ def continue_task(card, title=None):
                 while content and not content[-1].strip():
                     content.pop()
                 lines[d[0] + 1:d[1]] = content + [""]
-        s = section_span(src, "background")
-        if s and not section_span(lines, "background"):      # the template has none
+        s, d = section_span(src, "background"), section_span(lines, "background")
+        if s and s not in (section_span(src, "goal"), section_span(src, "status")):     # (`## 目标 / 背景`: copied)
             at = background_place(lines)
+            if d:
+                at = d[0]
+                del lines[d[0]:d[1]]
             lines[at:at] = "\n".join(src[s[0]:s[1]]).rstrip().split("\n") + [""]
         todos = open_todo_lines(src)
         if todos:

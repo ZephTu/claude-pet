@@ -12,7 +12,7 @@ from .projects import load_projects
 
 START_WITHIN = 30 * 60      # seconds: older than this, nobody is waiting for it any more
 REFUSED = {"closed": "the task is closed", "has-one": "it has got one since it was asked for",
-           "old": "the pet wasn't running when it was asked for", "no-folder": "the task has no folder to start in"}
+           "old": "the pet wasn't running when it was asked for", "no-folder": "the task has no folder to start in, or it is gone"}
 OPENING = 10 * 60           # seconds a request handed to the pet counts as a session still opening
 
 
@@ -54,9 +54,12 @@ def ask_start(path, src, next_="", what=""):
             return f"{tid} has had a session already: the user can go on in it, or press Start on the board"
 
         def add(asks, taken):
-            if (tid in taken and not (what and _came(tid, taken[tid]))) or any(a["task"] == tid for a in asks):
+            mine = next((a for a in asks if a["task"] == tid), None)
+            if mine or (tid in taken and not (what and _came(tid, taken[tid]))):
+                if mine and what and what not in (mine.get("what") or []):
+                    mine["what"] = (mine.get("what") or []) + [what]        # one session does both
                 return False
-            asks.append({"task": tid, "from": src, "at": now_iso(), **({"what": what} if what else {})})
+            asks.append({"task": tid, "from": src, "at": now_iso(), **({"what": [what]} if what else {})})
             return True
         if next_ and not meta.get("next"):
             set_fields(path, {"next": next_})       # an older card with a title only
@@ -78,14 +81,16 @@ def _came(tid, at):
 def _folder(meta):
     dirs = meta.get("workdirs") if isinstance(meta.get("workdirs"), list) else []
     pr = next((p for p in load_projects() if p["name"] == meta.get("project")), None)
-    return next(iter(dirs or (pr or {}).get("paths") or []), "")
+    return next((d for d in dirs + ((pr or {}).get("paths") or []) if os.path.isdir(os.path.expanduser(d))), "")
 
 
-def start_prompt(meta, src, what=""):
+def start_prompt(meta, src, what=()):
+    those = "; ".join(f"“{w}”" for w in what)
+    todos = "this todo" if len(what) == 1 else "these todos"
     # The board's LAUNCH_PROMPT for a task with a next step (board.js), and who asked.
     return (f"This session works on HQ task {meta['id']}: {meta.get('title') or ''}. The user asked for it to be started while "
-            f"working on {src}, whose session {'handed it this todo: “' + what + '”' if what else 'wrote the card'}. Read the task card, its Background section "
-            f"included, say in one line what you are starting on, then do {'that todo' if what else 'its next step'} without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is "
+            f"working on {src}, whose session {f'handed it {todos}: {those}' if what else 'wrote the card'}. Read the task card, its Background section "
+            f"included, say in one line what you are starting on, then do {todos.replace('this', 'that').replace('these', 'those') if what else 'its next step'} without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is "
             "outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and "
             "anything waiting on me — and wait for my instructions.")
 
@@ -114,7 +119,7 @@ def take_start(now=None):
             meta = parse_card(find_card(a["task"]))
         except SystemExit:
             continue
-        folder, what = _folder(meta), a.get("what") or ""
+        folder, what = _folder(meta), a.get("what") or []
         # A task handed something may have had sessions: only one that is running is in the way.
         has = task_session(meta["id"])[1] if what else meta.get("sessions")
         no = ("closed" if meta.get("status") not in OPEN_STATUSES else "has-one" if has else

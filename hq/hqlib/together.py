@@ -4,8 +4,8 @@ import itertools
 import json
 import re
 
-from .core import atomic_write, card_lock, clip, die, is_placeholder, now_iso, OPEN_STATUSES
-from .cards import add_todo, card_paths, find_card, parse_card, pick_todo, set_fields, todo_fields, waits_for
+from .core import atomic_write, card_lock, clip, die, is_placeholder, now_iso, OPEN_STATUSES, TODO_RE, ts_seconds
+from .cards import add_todo, card_paths, find_card, parse_card, pick_todo, set_fields, todo_fields, todo_owner, todo_plain, waits_for
 
 TASK_ID_RE = re.compile(r"\s*(T-\d+)(?![\w-])", re.I)
 HAND_RE = re.compile(r"\s*(T-\d+)\s*(?:=>|⇒|[:：])\s*(\S.*)$", re.I)
@@ -101,9 +101,12 @@ def parse_hand(text, own, start=False):
 
 def hand_over(tid, text, src, session=None, background=()):
     """Puts a todo from the task `src` on the task `tid`, its background on that card, and has its live session told (`hq watch`
-    sends it). False when it is there already. Call it with no card's lock held: two tasks handing
+    sends it). "new"; "open" when it is there already; "closed" when it was, and is done or dropped: a line
+    sent again (for its background, say) must not bring that back. Call it with no card's lock held: two tasks handing
     each other something would wait on one another."""
     from .continuation import add_background
+    from .history import read_history
+    from .sessions import load_state
     from .watch import task_session, watch_state
     m = re.match(r"@(\S+)\s+(.*)$", text)
     owner, what = (m.group(1), m.group(2)) if m else ("claude", text)
@@ -114,17 +117,27 @@ def hand_over(tid, text, src, session=None, background=()):
         if meta.get("status") not in OPEN_STATUSES:
             raise ValueError(f"{tid} is {meta.get('status')}")
         about = add_background(card, background, src)
-        if any(t["state"] == "open" and (t["owner"] or "").casefold() == owner.casefold() and " ".join(t["text"].split()) == " ".join(full.split()) for t in meta["todos"]):
-            return False
-        add_todo(card, f"@{owner} {full}")
+        key = (owner.casefold(), " ".join(full.split()))
+        there = {t["state"] for t in meta["todos"] if ((t["owner"] or "").casefold(), " ".join(t["text"].split())) == key}
+        moved = (TODO_RE.match(i.split("\n", 1)[0]) for i in read_history(card)["Todos"])
+        if "open" not in there and (there or any(t and (todo_owner(t.group(3)), todo_plain(t.group(3))) == key for t in moved)):
+            return "closed"
+        if not there:
+            add_todo(card, f"@{owner} {full}")
+        elif not about:
+            return "open"
     sid, live = task_session(tid)
+    # One bound a moment ago is still starting up, and may have read the card already.
+    live = live or bool(sid) and time.time() - (ts_seconds(load_state()[sid].get("bound_at")) or 0) < 120
     # A session that isn't running reads it on the card; one that is hears of it. The user's own
     # todos and other people's are nothing for it to start on.
     if owner.casefold() == "claude" and live and sid != session:
         with watch_state() as st:
             old = st.get("handed") if isinstance(st.get("handed"), list) else []
-            st["handed"] = old + [{"task": tid, "from": src, "text": full, "session": sid, "at": now_iso(), "n": len(old), **({"background": True} if about else {})}]
-    return True
+            if about:       # not told of it yet: once will do
+                old = [h for h in old if h.get("sent") or (h.get("task"), h.get("text")) != (tid, full)]
+            st["handed"] = old + [{"task": tid, "from": src, "text": full, "session": sid, "at": now_iso(), "n": max([h.get("n") or 0 for h in old], default=-1) + 1, **({"background": True} if about else {})}]
+    return "open" if there else "new"
 
 
 def hand_text(h, lang="en"):

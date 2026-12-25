@@ -160,7 +160,8 @@ def spin_off(card, title, goal="", next_="", focus=False, project=None, workdirs
         old = parse_card(card)
         was = spun_from(old).get(_title_key(title))
         if was:
-            add_background(was[1], background)
+            if add_background(was[1], background) and "came out of " not in open(was[1], encoding="utf-8").read():
+                append_log(was[1], f"came out of {old['id']} ({old.get('title') or ''})")
             return was[0], was[1], False
         dirs = workdirs or [main_checkout(d) for d in (old.get("workdirs") if isinstance(old.get("workdirs"), list) else [])[:1]]
         tid, path = new_card(title, project=project or old.get("project") or None, workdirs=dirs, focus=focus, **new)

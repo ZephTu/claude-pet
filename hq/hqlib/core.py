@@ -349,11 +349,17 @@ def update_lines(block):
     """The lines of an hq-update block as (key, value), with list markers and blank lines dropped.
     Forgiving where a model writing in Chinese or quoting values would otherwise lose a round
     trip: a full-width colon, any case in the key, and one pair of quotes round the value."""
-    out = []
+    out, under = [], None
     for raw in block.splitlines():
         line = re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", raw).strip()
         if not line:
             continue
+        # A list under `background:` is more of it, whatever its lines begin with.
+        depth = (len(raw) - len(raw.lstrip()), line != raw.strip())
+        if under is not None and depth > under:
+            out.append(("background", line))
+            continue
+        under = depth if re.match(r"background\s*[:：]", line, re.I) else None
         m = re.match(r"^([A-Za-z]+[!！]?)\s*(?:[:：]\s*(.*))?$", line)
         if not m:
             out.append((None, line))

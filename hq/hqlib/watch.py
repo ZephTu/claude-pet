@@ -490,8 +490,8 @@ def to_tell(lang="en"):
         sid, live = task_session(card["id"], state)
         if not live or sid != h["session"]:
             continue
-        # The user wrote to it in the meantime: that prompt told it of the new todo.
-        if todo_key({"owner": "claude", "text": h["text"]}) in ((state.get(sid) or {}).get("card_seen") or {}).get("todos", []):
+        # The user wrote to it in the meantime: that prompt told it of the new todo (not of its background).
+        if not h.get("background") and todo_key({"owner": "claude", "text": h["text"]}) in ((state.get(sid) or {}).get("card_seen") or {}).get("todos", []):
             continue
         t = next((t for t in out if t["session"] == sid), None)
         if not t:

@@ -435,13 +435,17 @@ def _hook_main():
                         from .together import hand_over
                         from .watch import task_session
                         try:
-                            if hand_over(tid, what, meta["id"], sid, about):
+                            how = hand_over(tid, what, meta["id"], sid, about)
+                            if how == "closed":
+                                problems.append(f"`to: {tid} => {what}` — that was handed over before and is done or dropped there: word it anew if there is more to do")
+                                continue
+                            if how == "new":
                                 handed.append(tid)
                                 own(lambda: append_log(card, f"handed to {tid}: {what}", touch=False))
                             if go and not task_session(tid)[1]:      # (one that is running is told)
                                 from .cards import find_card
                                 from .starts import ask_start
-                                why = ask_start(find_card(tid), meta["id"], what=what)
+                                why = ask_start(find_card(tid), meta["id"], what=what)     # (after hand_over: it reads the card)
                                 if why:
                                     problems.append(f"`to!: {tid}` — handed over, but no session started: {why}")
                                 else:

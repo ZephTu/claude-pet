@@ -3379,6 +3379,51 @@ s = open(sys.argv[1], encoding="utf-8").read()
 assert s.count("## Background") == 1 and s.index("## Goal") < s.index("## Background") < s.index("- it reads csv") < s.index("## Status"), s
 PY
 for i in "$OWA" "$OWN2"; do "$HQ" set "$i" status=done >/dev/null; done; "$HQ" unbind --session "$OWS" >/dev/null
+# ...and what a review of it turned up
+OWP="$("$HQ" new "Own P" --workdir "$T/repo-a" --no-focus | head -1)"; OWQ="$("$HQ" new "Own Q" --workdir "$T/gone" --workdir "$T/repo-a" --no-focus | head -1)"; "$HQ" bind "$OWP" --session "$OWS" >/dev/null; owntold >/dev/null; rm -f "$STARTS"
+OWQC="$(ls "$T"/root/tasks/"$OWQ"-*/TASK.md)"
+ownr "to!: $OWQ => do alpha\nbackground:\n- first thing\n- status: not a status line\nto!: $OWQ => do beta" >/dev/null
+grep -q '^- first thing$' "$OWQC" && grep -q '^- status: not a status line$' "$OWQC" && ok "background: a list under it is more of it" || fail "background list: $(cat "$OWQC")"
+"$HQ" starts --json take | python3 -c 'import json,sys; a=json.load(sys.stdin); p=a[0]["prompt"]; assert len(a)==1 and "“do alpha”; “do beta”" in p and "those todos" in p and a[0]["dir"].endswith("repo-a"), a' && [ ! -e "$STARTS" ] \
+  && ok "to!: two for one task: one session, told of both, in a folder that is there" || fail "to! two"
+python3 - "$OWQC" "$T/root/secretary/starts-taken.json" <<'PY'
+import os, re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[1], "w", encoding="utf-8").write(s.replace("- [ ] @claude do alpha", "- [x] @claude do alpha"))
+os.remove(sys.argv[2])
+PY
+ownr "to!: $OWQ => do alpha\nbackground: a late thing" >/dev/null
+[ ! -e "$STARTS" ] && [ "$(grep -c 'do alpha' "$OWQC")" = 1 ] && grep -q '^- a late thing$' "$OWQC" && owntold | grep -q "is done or dropped there" && ok "to!: sent again once its todo is done: not brought back, no second session" || fail "to! done: $(cat "$OWQC")"
+"$HQ" bind "$OWQ" --session "$OWL" >/dev/null; python3 - "$HOME/.claude/hq/state/sessions.json" "$OWL" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8")); s[sys.argv[2]]["bound_at"] = "2026-01-01T00:00:00Z"
+json.dump(s, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+echo '{"sessionId":"'$OWL'","state":"idle","cwd":"'"$T/repo-a"'","pid":'$ME'}' > "$HOME/.claude/pet/sessions/$OWL.json"
+ownr "to: $OWQ => do beta\nbackground: beta needs a key" >/dev/null
+python3 - "$T/root/secretary/watch.json" "$OWL" <<'PY' && [ "$(grep -c 'do beta' "$OWQC")" = 1 ] && ok "to: background that comes after the todo: the session there hears of it" || fail "late background"
+import json, sys
+h = [x for x in json.load(open(sys.argv[1], encoding="utf-8"))["handed"] if x["session"] == sys.argv[2] and "do beta" in x["text"]]
+assert len(h) == 1 and h[0]["background"] is True, h
+PY
+rm -f "$HOME/.claude/pet/sessions/$OWL.json"; "$HQ" unbind --session "$OWL" >/dev/null
+OWM=""; for i in 1 2 3 4; do OWM="$OWM $("$HQ" new "Own many $i" --workdir "$T/repo-a" --no-focus | head -1)"; done
+ownr "$(for i in $OWM; do printf 'to!: %s => go\\n' "$i"; done)" >/dev/null
+python3 -c 'import json,sys; assert len(json.load(open(sys.argv[1])))==3' "$STARTS" && owntold | grep -q "at most 3 tasks a reply" && ok "to!: at most three tasks a reply get a session" || fail "to! cap: $(cat "$STARTS")"
+rm -f "$STARTS"; for i in $OWM; do "$HQ" set "$i" status=done >/dev/null; done
+"$HQ" unbind --session "$OWS" >/dev/null; ownb "$OWP" >/dev/null; out="$(ownb "$i" || true)"
+echo "$out" | grep -q "$i is done: ask the user" && ! echo "$out" | grep -q "to!:" && ok "bind from inside to a closed task: ask the user, not hand it over" || fail "bind closed: $out"
+cp "$T/root/templates/TASK.md" "$AC/tpl.md"; printf '\n## Background\n<what to know>\n' >> "$T/root/templates/TASK.md"
+OWR="$("$HQ" continue "$OWQ" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"; cp "$AC/tpl.md" "$T/root/templates/TASK.md"; OWRC="$(ls "$T"/root/tasks/"$OWR"-*/TASK.md)"
+[ "$(grep -c '^## Background' "$OWRC")" = 1 ] && grep -q '^- first thing$' "$OWRC" && ! grep -q "what to know" "$OWRC" && ok "hq continue: the background, though the template has a section for it" || fail "continue template: $(cat "$OWRC")"
+python3 - "$OWRC" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read().replace("## Goal\n", "## Goal\n```\nnever closed\n")
+open(sys.argv[1], "w", encoding="utf-8").write(s)
+PY
+"$HQ" bind "$OWP" --session "$OWS" >/dev/null; ownr "to: $OWR => gamma\nbackground: one more" >/dev/null; ownr "to: $OWR => delta\nbackground: and another" >/dev/null
+[ "$(grep -c '^## Background' "$OWRC")" = 1 ] && grep -q '^- and another$' "$OWRC" && ok "background: one section, even past a code fence that is never closed" || fail "background fence: $(cat "$OWRC")"
+for i in "$OWP" "$OWR"; do "$HQ" set "$i" status=done >/dev/null; done; "$HQ" unbind --session "$OWS" >/dev/null
 # Dates.
 "$HQ" todo "$N" 1 date --text "对照看一眼" --due 2026-12-25 && grep -q "对照看一眼 <!--t:[^ ]* due:2026-12-25-->" "$NCARD" \
   && "$HQ" board --json | python3 -c '

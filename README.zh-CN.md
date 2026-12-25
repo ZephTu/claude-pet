@@ -177,6 +177,7 @@ hq/uninstall.sh             # 摘掉 HQ 的 hook 和命令；任务卡保留
 ```text
 /task T-012               在 session 里：绑定到 T-012，从卡片接着干
 /task 重跑性能基线          新建一张卡并绑定
+                          （手上任务没做完的 session 留在原任务，另一个任务单独开一个 session）
 /board                    在终端里看没回答的问题、你的待办和所有进行中的任务
 ```
 

@@ -482,7 +482,7 @@ what was handed out for 10 minutes, so that a repeated line doesn't ask for a se
 `background:` lines go under the `task:`, `task!:`, `to:` or `to!:` line they are for, one thing a line,
 and become bullets in that card's `## Background` (`## 背景` on a card with Chinese headings), a section made before
 the status when there is none; under `From T-012 (<day>):` when handed over. A line that is there already isn't
-added again; when the line above is refused, its background is too. `hq continue` takes the section along.
+added again; when the line above is refused, its background is too. A list under a bare `background:` counts as well. `hq continue` takes the section along.
 
 `hq split T-012 2 [--text TEXT]` (the board's **⋯** on a todo) makes todo #2 a task from this one, with
 its words as `next:`, and rewrites the todo as `once T-034 is done, check: …`. Any open todo that opens
@@ -499,8 +499,9 @@ give it to the pet along with watch results, for a day, to that session only. It
 session wrote it, and that this is no go-ahead from the user. Only `@claude` todos are told.
 
 `to!:` does the same and, when no session is running on T-034, asks for one as `task!:` does, though that task
-may have had sessions before (`starts.json` keeps the todo as `what`, which the new session is told to do).
-Only for a `@claude` todo.
+may have had sessions before (`starts.json` keeps the todos as `what`, which the new session is told to do;
+a second one before it starts joins them). Only for a `@claude` todo, on at most 3 tasks a reply. A todo that
+is done or dropped there already isn't handed over again.
 
 A session stays on its open task: `hq bind T-034` run inside it changes nothing, exits 1 and says how to hand the work
 over, unless given `--move`. `--session ID` (the board, resuming) moves without asking; the board's own picker

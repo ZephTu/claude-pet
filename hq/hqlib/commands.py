@@ -144,7 +144,10 @@ def stays_on(sid, meta):
         return                      # its card is gone
     if mine["id"] == meta["id"] or mine.get("status") not in OPEN_STATUSES:
         return
-    die(f"""not bound: this session is on {mine['id']} ({mine.get('title') or ''}), which is still open, and stays there. Each task has a session of its own.
+    stays = f"not bound: this session is on {mine['id']} ({mine.get('title') or ''}), which is still open, and stays there. Each task has a session of its own."
+    if meta.get("status") not in OPEN_STATUSES:
+        die(f"{stays}\n{meta['id']} is {meta.get('status')}: ask the user whether to reopen it (`{HQ_BIN} set {meta['id']} status=active`, then run this again) or to open a new task.")
+    die(f"""{stays}
 To have {meta['id']} worked on, hand it over with what you know: end your reply with an hq-update block holding
   to!: {meta['id']} => <what is to be done there first>
   background: <what a session that wasn't here has to know; one line each>

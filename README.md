@@ -178,6 +178,7 @@ From then on, bind each session to the task it is for:
 ```text
 /task T-012               in a session: bind it to T-012 and pick up from its card
 /task Rerun perf baseline create a new card and bind to it
+                          (a session still at work on a task stays there: the other task gets its own)
 /board                    open questions, your todos and every open task, in the terminal
 ```
 
