@@ -3191,6 +3191,41 @@ grep -q ": kept anyway$" "$BC" && [ -n "$out" ] && hook '{"session_id":"spin-3",
 "$HQ" set "$SP2" status=abandoned >/dev/null; "$HQ" set "$SP3" project= status=abandoned >/dev/null; "$HQ" set "$(basename "$(ls -d "$T"/root/tasks/*bareslug)" | cut -d- -f1,2)" status=abandoned >/dev/null
 for i in $(ls "$T/root/tasks"); do grep -qx "from: \"*$SP\"*" "$T/root/tasks/$i/TASK.md" && "$HQ" set "$(echo "$i" | cut -d- -f1,2)" status=abandoned >/dev/null; done
 "$HQ" set "$SP" status=done >/dev/null
+# ---- one task and another: `watch: T-n`, `to: T-n => …`
+OA="$("$HQ" new "Together A" --no-focus | head -1)"; OB="$("$HQ" new "Together B" --no-focus | head -1)"; OC="$("$HQ" new "Together C" --no-focus | head -1)"
+OAC="$(ls "$T"/root/tasks/"$OA"-*/TASK.md)"; OBC="$(ls "$T"/root/tasks/"$OB"-*/TASK.md)"
+OAS="22222222-0000-4000-8000-0000000002a1"; OBS="22222222-0000-4000-8000-0000000002b1"
+for x in "$OA $OAS" "$OB $OBS"; do set -- $x; "$HQ" bind "$1" --session "$2" >/dev/null
+  echo '{"sessionId":"'$2'","pid":'$ME',"state":"idle","lastPromptAt":"2026-01-01T00:00:00Z"}' > "$HOME/.claude/pet/sessions/$2.json"
+  hook '{"session_id":"'$2'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' >/dev/null; done
+otell() { acq watch run --lang "${3:-en}" --json > "$AC/o.json"; python3 -c '
+import json, sys
+t = [x for x in json.load(open(sys.argv[1], encoding="utf-8"))["tell"] if x["task"] == sys.argv[2]]
+exec(sys.argv[3])' "$AC/o.json" "$1" "$2"; }
+osent() { python3 -c 'import json,sys; [print(i) for x in json.load(open(sys.argv[1], encoding="utf-8"))["tell"] if x["task"]==sys.argv[2] for i in x["ids"]]' "$AC/o.json" "$1" | tr -d '\r' | while IFS= read -r i; do acq watch sent "$i" --session x >/dev/null; done; }
+out="$(stop "$OAS" "$(printf 'ok\n```hq-update\nwatch: %s ~2d => ship both\nto: %s => recolour the export button\nto: %s => @me look at it\n```' "$OB" "$OB" "$OB")")"
+grep -q "^watch: \[\"$OB ~2d => ship both\"\]" "$OAC" && grep -q "\[ \] @claude recolour the export button (from $OA) <!--t:" "$OBC" && grep -q "\[ \] @me look at it (from $OA)" "$OBC" \
+  && grep -q "handed to $OB: recolour" "$OAC" && echo "$out" | grep -q "$OB" && ok "hq-update watch: / to: a task: it is watched, and gets a todo that says where it came from" || fail "to/watch: $out $(cat "$OBC")"
+otell "$OB" 'assert len(t)==1 and t[0]["session"]=="'$OBS'" and "recolour the export button" in t[0]["text"] and "not the user" in t[0]["text"] and "look at it" not in t[0]["text"], t' \
+  && osent "$OB" && otell "$OB" 'assert t==[], t' && ok "...its live session is told once, that another session wrote it; the user's own todo isn't its to do" || fail "hand told: $(cat "$AC/o.json")"
+stop "$OAS" "$(printf 'ok\n```hq-update\nto: %s => recolour the export button\n```' "$OB")" >/dev/null
+[ "$(grep -c "recolour the export button (from" "$OBC")" = 1 ] && otell "$OB" 'assert t==[], t' && ok "to: the same open todo isn't added or told again" || fail "to twice"
+"$HQ" set "$OC" status=done >/dev/null
+stop "$OAS" "$(printf 'ok\n```hq-update\nto: %s => x\nto: T-9999 => x\nto: %s => x\nwatch: %s\nlog: beside them\n```' "$OC" "$OA" "$OA")" >/dev/null
+out="$(hook '{"session_id":"'$OAS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
+echo "$out" | grep -q "$OC is done" && echo "$out" | grep -q "no task T-9999" && echo "$out" | grep -q "that is this task" && echo "$out" | grep -q "wait for itself" && grep -q ": beside them$" "$OAC" \
+  && ok "to: / watch: a closed task, none, or itself is refused, with why" || fail "to refused: $out"
+"$HQ" set "$OC" status=active >/dev/null; acq watch add "$OB" "$OC" >/dev/null
+{ acq watch add "$OC" "$OA" 2>&1 || true; } | grep -q "already waits for $OC" && ! grep -q '^watch:' "$T"/root/tasks/"$OC"-*/TASK.md && ok "tasks can't wait for one another, through a third either" || fail "watch cycle"
+otell "$OA" 'assert t==[], t' || fail "watch task told early"
+OB2="$("$HQ" continue "$OB" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"
+otell "$OA" 'assert t==[], t' && ok "watch: a task continued on a new card isn't done" || fail "watch continued: $(cat "$AC/o.json")"
+"$HQ" set "$OB2" status=done >/dev/null; otell "$OA" 'assert "已完成" in t[0]["text"] and "你要做的：ship both" in t[0]["text"], t' zh || fail "watch task done: $(cat "$AC/o.json")"
+"$HQ" set "$OB2" status=active >/dev/null; otell "$OA" 'assert t==[], t' && ok "watch: a task reopened before it was told isn't told" || fail "watch reopened: $(cat "$AC/o.json")"
+"$HQ" set "$OB2" status=abandoned >/dev/null; otell "$OA" 'assert "was abandoned" in t[0]["text"] and "show '$OB'" in t[0]["text"], t' && osent "$OA" && ! grep -q "^watch:" "$OAC" && otell "$OA" 'assert t==[], t' \
+  && ok "watch: a task done or abandoned is told once, then leaves the card" || fail "watch abandoned: $(cat "$AC/o.json")"
+"$HQ" board --json | python3 -c 'import json,sys; json.load(sys.stdin)' || fail "board after task watches"
+for i in "$OA" "$OC"; do "$HQ" set "$i" status=done >/dev/null; done
 # A todo that opens with what it waits for: hq and the board (board.js, WAIT_RES) read it alike.
 python3 - "$SRC" <<'PY' && ok "a todo that waits for something: which ones, and the same rule as the board's" || fail "waits_for"
 import os, re, sys

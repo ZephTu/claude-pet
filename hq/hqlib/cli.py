@@ -123,7 +123,7 @@ def main():
         p.add_argument("--" + f, action="append", metavar="TODO", help=h + " (its text; repeat for more)")
     p.add_argument("--title", help="the follow-up card's title"); p.add_argument("--via", default="cli")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="finish.cmd_finish")
-    p = sub.add_parser("watch", help="builds and PRs a task waits on: hq watch [list] | add T-1 'URL [~12h] [=> what to do then]' | "
+    p = sub.add_parser("watch", help="builds, PRs and other tasks a task waits on: hq watch [list] | add T-1 'URL [~12h] [=> what to do then]' | "
                                        "drop T-1 URL | run|pending [--lang zh|en] | sent|dismiss KEY… (--json)")
     p.add_argument("action", nargs="?", choices=["list", "add", "drop", "run", "pending", "sent", "dismiss"], default="list")
     p.add_argument("rest", nargs="*"); p.add_argument("--lang", choices=["zh", "en"], default="en")
