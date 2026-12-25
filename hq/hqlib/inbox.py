@@ -18,7 +18,7 @@ from .core import (
 )
 from .cards import (
     add_todo, append_log, card_paths, card_state_lines, card_todos, LOG_ENTRY_RE, parse_card,
-    root_config_path, secretary_task_id, set_fields, STATUS_HEADING_RE, todo_owner, todo_plain,
+    root_config_path, secretary_task_id, set_fields, STATUS_HEADING_RE, todo_owner, todo_plain, waits_for,
 )
 from .refs import merge_refs, ref_key, REF_URL_RE, URL_TAIL
 from .history import history_drop_links, HISTORY_FILE, log_tick, read_history
@@ -470,7 +470,11 @@ def inbox_apply(item, d):
         u = {"card": card, "task": tid, "todos": [add_todo(card, f"@{d.get('owner', 'me')} {d['text']}")], "logs": []}
         if shots:
             u["logs"].append(append_log(card, f"Quick note {item['id']} came with: {shot_text}"))
-        u["refs"] = _add_refs(card, d.get("refs")) if k == "todo" else []
+        refs = d.get("refs") or []
+        if waits_for({"text": d["text"]}):      # what it waits for stays in the todo: a related link says the task is about it
+            named = {ref_key(x) for x in REF_URL_RE.findall(d["text"])}
+            refs = [x for x in refs if ref_key(x) not in named]
+        u["refs"] = _add_refs(card, refs) if k == "todo" else []
         return u
     if k == "update":
         return inbox_apply_update(item, d)

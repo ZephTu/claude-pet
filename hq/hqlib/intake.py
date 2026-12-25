@@ -21,6 +21,7 @@ from .cards import append_log, card_paths, parse_card, set_fields
 from .projects import INTAKE_MANUAL_DONE, INTAKE_SOURCES, load_project, load_projects
 from .focus import new_card, set_card_goal
 from .inbox import _add_refs
+from .refs import canonical_url, REF_URL_RE
 from .feeds import FEED_SECRET_ENV
 
 
@@ -309,23 +310,49 @@ def review_asked_at(repo, number, me):
     return max(times) if times else None
 
 
+def card_closed_at(meta):
+    """When a card was closed; one with only a date, at the end of that day. None: it doesn't say."""
+    for k in ("closed_at", "closed", "updated"):
+        t = local_dt(meta.get(k))
+        if t:
+            return t + dt.timedelta(days=1) if re.fullmatch(r"\d{4}-\d\d-\d\d", str(meta[k]).strip()) else t
+    return None
+
+
+def linked_urls(meta):
+    """What a card's related links point to. Not what a todo names or `watch:` waits for: a task that
+    only waits for a PR isn't the one that reviews it."""
+    refs = meta.get("refs") if isinstance(meta.get("refs"), list) else []
+    return {canonical_url(u).lower() for x in refs for u in REF_URL_RE.findall(str(x))}
+
+
 def intake_github_review(claude=None, dry=False):
     """Open PRs that request the user's review (`review-requested:@me`, drafts left out) in the
     repositories a duty watches → a task each, at most INTAKE_MAX_NEW a scan. A PR with an open
-    task (by its card's `intake_key`) makes no other. Once that task is closed (or its card
+    task (by its card's `intake_key`) makes no other, nor does one that a card made by hand has among
+    its links: that card gets a log line instead. Once that task is closed (or its card
     deleted), a new one only when the PR asked for the user's review again after that."""
     source = "github-review"
     duties = intake_duties(source)
-    r = {"source": source, "duties": [d["name"] for d, _ in duties], "found": 0, "made": [], "errors": [], "left": 0}
+    r = {"source": source, "duties": [d["name"] for d, _ in duties], "found": 0, "made": [], "errors": [], "left": 0, "there": []}
     if not duties:
         return r
     prs = gh_json(["search", "prs", "--review-requested=@me", "--state=open", "--limit", "100",
                    "--json", "repository,number,title,url,author,isDraft"]) or []
-    open_keys = {}
-    for p in card_paths():
-        m = parse_card(p)
-        if m.get("intake") == source and m.get("intake_key") and m.get("status") in OPEN_STATUSES:
+    metas = [(p, m) for p, m in ((p, parse_card(p)) for p in card_paths()) if m.get("id")]
+    by_id = {m["id"]: m for _, m in metas}
+    open_keys, linked, closed = {}, {}, {}      # linked: {url: {id: card}}, open ones; closed: {url: when the last was}
+    for p, m in metas:
+        is_open = m.get("status") in OPEN_STATUSES
+        if is_open and m.get("intake") == source and m.get("intake_key"):
             open_keys[str(m["intake_key"]).lower()] = m["id"]
+        if not m.get("intake_key") and by_id.get(m.get("from"), {}).get("intake_key"):
+            continue        # what was left over from a review (`hq finish --move`), not the review
+        for u in linked_urls(m):
+            if is_open:
+                linked.setdefault(u, {})[m["id"]] = p
+            elif card_closed_at(m):
+                closed[u] = max(card_closed_at(m), closed.get(u) or card_closed_at(m))
     st = intake_state()
     items = st.setdefault(source, {}).setdefault("items", {})
     me = None
@@ -340,17 +367,39 @@ def intake_github_review(claude=None, dry=False):
         key = f"{repo}#{pr['number']}"
         if key.lower() in open_keys:
             continue
+        url = canonical_url(pr.get("url") or "").lower()
         try:
-            prev = items.get(key)
-            if prev:
-                # Its task is closed or gone: only a request made after that makes a new one.
-                card = card_by_id(prev.get("task", ""))
-                m = parse_card(card) if card else {}
-                since = local_dt(m.get("closed_at") or m.get("closed") or prev.get("at"))
+            prev = items.get(key) or {}
+
+            def asked():
+                nonlocal me
                 if me is None:
                     me = (gh_lines(["api", "user", "--jq", ".login"]) or [""])[0]
-                asked = review_asked_at(repo, pr["number"], me)
-                if not asked or (since and asked <= since):
+                return review_asked_at(repo, pr["number"], me)
+            on = linked.get(url)
+            if on:
+                known = prev.get("task") in on
+                tid = prev["task"] if known else max(on, key=lambda x: int(re.sub(r"\D", "", x) or 0))
+                r["there"].append({"key": key, "task": tid})
+                if dry:
+                    continue
+                at, last = asked(), local_dt(prev.get("at"))
+                if known and prev.get("linked") and (not at or last and at <= last):
+                    continue        # logged there; again only when asked again
+                append_log(on[tid], ("有人请你 review：" if match[0].get("lang") == "zh" else "your review was asked for: ") + pr["url"])
+                now = local_dt(now_iso())        # (GitHub's clock may be ahead of this one)
+                items[key] = {"task": tid, "at": max(now, at or now).isoformat(timespec="seconds"), "duty": match[0]["name"], "linked": True}
+                save_intake_state(st)
+                continue
+            # Its task is closed or gone: only a request made after that makes a new one.
+            m = by_id.get(prev.get("task")) or {}
+            since = [closed.get(url)]
+            if prev and not (prev.get("linked") and m.get("status") in OPEN_STATUSES):    # (else: its link was taken off the card)
+                since.append(m.get("status") not in OPEN_STATUSES and card_closed_at(m) or local_dt(prev.get("at")))
+            since = max((x for x in since if x), default=None)
+            if since or prev and not prev.get("linked"):
+                at = asked()
+                if not at or since and at <= since:
                     continue
             if len([x for x in r["made"] if x.get("task") or dry]) >= INTAKE_MAX_NEW:
                 r["left"] += 1
@@ -470,6 +519,7 @@ def cmd_intake(args):
             made = [m.get("task") for m in r["made"] if m.get("task")]
             parts.append(f"{r['source']}: {r['found']} waiting, " + (f"{len(r['made'])} new" if args.dry_run else
                          f"{len(made)} new task{'s' if len(made) != 1 else ''}" + (f" ({', '.join(made)})" if made else ""))
+                         + (f", {len(r['there'])} on a task already ({', '.join(sorted({x['task'] for x in r['there']}))})" if r.get("there") else "")
                          + (f", {r['left']} left for the next scan" if r.get("left") else "")
                          + (f", {len(r['errors'])} error{'s' if len(r['errors']) != 1 else ''}" if r["errors"] else ""))
         print(" · ".join(parts + failed))

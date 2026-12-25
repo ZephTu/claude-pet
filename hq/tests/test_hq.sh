@@ -3540,6 +3540,56 @@ ik intake --claude "$IKC" | tail -1 | grep -q "0 new tasks" && ok "intake: close
 python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)+d.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))' >> "$IK/events"
 IT2="$(ik intake --claude "$IKC" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["made"][0]["task"])')"
 [ "$IT2" != "$IT" ] && ok "intake: asked again after it was closed: a new task" || fail "intake asked again"
+# A card made by hand for a PR counts too: its links say so, a todo that only waits for the PR doesn't.
+cp "$IK/search.json" "$IK/search.one"; cp "$T/root/secretary/intake/state.json" "$IK/state.one"
+printf '[{"repository":{"nameWithOwner":"Acme/web"},"number":60,"title":"By hand","url":"https://github.com/Acme/web/pull/60","author":{"login":"ann"},"isDraft":false}]' > "$IK/search.json"
+IH="$("$HQ" new "Look at the login change" --no-focus | head -1)"; IHC="$(echo "$T"/root/tasks/$IH-*/TASK.md)"
+"$HQ" addtodo "$IH" "@claude once https://github.com/acme/web/pull/60 merges, deploy" >/dev/null
+ik intake --dry-run | tail -1 | grep -q "1 waiting, 1 new" && ok "intake: a card that only waits for the PR isn't its review" || fail "intake waiting card"
+"$HQ" ref add "$IH" "login PR https://github.com/acme/web/pull/60/files" >/dev/null
+ik intake --dry-run | tail -1 | grep -q "0 new, 1 on a task already ($IH)" && ! grep -q "review was asked for" "$IHC" \
+  && ik intake --claude "$IKC" | tail -1 | grep -q "0 new tasks, 1 on a task already ($IH)" && ik intake --claude "$IKC" >/dev/null \
+  && [ "$(grep -c "review was asked for" "$IHC")" = 1 ] && ok "intake: a PR an open card made by hand links makes no other; that card says so once" || fail "intake linked: $(cat "$IHC")"
+mv "$IK/events" "$IK/events.new"; echo "2020-01-01T00:00:00Z" > "$IK/events"
+python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)+d.timedelta(minutes=9)).strftime("%Y-%m-%dT%H:%M:%SZ"))' > "$IK/events"
+ik intake --claude "$IKC" >/dev/null; [ "$(grep -c "review was asked for" "$IHC")" = 2 ] && ok "intake: asked again, that card says so again" || fail "intake linked, asked again"
+echo "2020-01-01T00:00:00Z" > "$IK/events"
+# Its link taken off again: the PR wasn't what that card is about after all.
+"$HQ" ref remove "$IH" "login PR https://github.com/acme/web/pull/60/files" >/dev/null
+ik intake --dry-run | tail -1 | grep -q "1 waiting, 1 new" && ok "intake: the link taken off that card, the PR makes a task" || fail "intake unlinked"
+"$HQ" ref add "$IH" "login PR https://github.com/acme/web/pull/60/files" >/dev/null
+# What is left over from a review is a card of its own, with the PR among its links; and a card with no id is passed over.
+mkdir -p "$T/root/tasks/T-901-review" "$T/root/tasks/T-902-left" "$T/root/tasks/T-903-odd"
+printf -- '---\nid: T-901\ntitle: R\nstatus: done\nclosed: 2019-01-01\nintake: github-review\nintake_key: Acme/web#61\nrefs: ["https://github.com/acme/web/pull/61"]\n---\n' > "$T/root/tasks/T-901-review/TASK.md"
+printf -- '---\nid: T-902\ntitle: L\nstatus: active\nfrom: T-901\nrefs: ["https://github.com/acme/web/pull/61"]\n---\n' > "$T/root/tasks/T-902-left/TASK.md"
+printf -- '---\ntitle: O\nstatus: active\nrefs: ["https://github.com/acme/web/pull/61"]\n---\n' > "$T/root/tasks/T-903-odd/TASK.md"
+cp "$IK/search.json" "$IK/search.60"; sed 's/"number":60/"number":61/; s|pull/60|pull/61|' "$IK/search.60" > "$IK/search.json"
+ik intake --dry-run | tail -1 | grep -q "1 waiting, 1 new" && sed -i.bak 's/2019-01-01/2020-01-01/' "$T/root/tasks/T-901-review/TASK.md" && ik intake --dry-run | tail -1 | grep -q "1 waiting, 0 new" \
+  && ok "intake: a follow-up of a review isn't the review; a day alone is its end; a card without an id is passed over" || fail "intake follow-up: $(ik intake --dry-run 2>&1 | tail -3)"
+# Continued, and closed there: that later closing is the one that counts, whatever card the state names.
+printf -- '---\nid: T-902\ntitle: L\nstatus: done\nclosed: 2020-01-01\nfrom: T-901\nintake: github-review\nintake_key: Acme/web#61\nrefs: ["https://github.com/acme/web/pull/61"]\n---\n' > "$T/root/tasks/T-902-left/TASK.md"
+sed -i.bak 's/2020-01-01/2019-01-01/' "$T/root/tasks/T-901-review/TASK.md"
+python3 - "$T/root/secretary/intake/state.json" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st["github-review"]["items"]["Acme/web#61"] = {"task": "T-901", "at": "2019-01-01T00:00:00Z"}
+json.dump(st, open(sys.argv[1], "w"))
+PY
+ik intake --dry-run | tail -1 | grep -q "1 waiting, 0 new" && ok "intake: a review continued on another card is done when that one is closed" || fail "intake continued"
+# A quick note that waits for a PR leaves it in the todo; one about the PR puts it among the links.
+python3 - "$(dirname "$HQ")/.." "$IH" <<'PY' && ok "a quick note that waits for a PR doesn't make it one of the task's links" || fail "waiting note"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import inbox
+u = "https://github.com/acme/web/pull/62"
+def refs(text):
+    return inbox.inbox_apply({"id": "N-900", "text": text}, {"kind": "todo", "task": sys.argv[2], "owner": "claude", "text": text, "refs": [u]})["refs"]
+assert refs(f"once {u} merges, deploy") == [] and refs(f"look at {u}") == [u]
+PY
+rm -rf "$T"/root/tasks/T-90[123]-*; cp "$IK/search.60" "$IK/search.json"
+"$HQ" set "$IH" status=done >/dev/null; cp "$IK/state.one" "$T/root/secretary/intake/state.json"
+ik intake --dry-run | tail -1 | grep -q "1 waiting, 0 new" && cp "$IK/events.new" "$IK/events" && ik intake --dry-run | tail -1 | grep -q "1 waiting, 1 new" \
+  && ok "intake: that card closed, only a request made since makes a new task" || fail "intake linked, closed"
+cp "$IK/search.one" "$IK/search.json"
 "$HQ" set "$IT2" intake_done=auto >/dev/null
 hook "{\"session_id\":\"abcd1234-0000-4000-8000-000000000001\",\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$MSG\"}" >/dev/null
 grep -q '^status: done' "$T"/root/tasks/$IT2-*/TASK.md && grep -q '^intake_closed_by: session' "$T"/root/tasks/$IT2-*/TASK.md && ok "done: auto — the session may close it, and it says so" || fail "intake auto done"

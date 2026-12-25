@@ -1085,7 +1085,7 @@ def msg_review(key, url, claude=None, lang="en", note="", trust=""):
     existing}. In a folder Claude Code doesn't trust yet nothing is made: {untrusted, folder, repo, home}, for
     the board to ask and come back with `trust`, that folder. Otherwise returns {task, error?, left?: new
     messages the session was not given}."""
-    from .intake import (gh_json, intake_duties, intake_lock, intake_make, intake_state, intake_workdir, IntakeError,
+    from .intake import (gh_json, intake_duties, intake_lock, intake_make, intake_state, intake_workdir, IntakeError, linked_urls,
                          repo_matches, save_intake_state)
     from .trust import accept, look
     m = MSG_PR_RE.match(url or "")
@@ -1114,7 +1114,7 @@ def msg_review(key, url, claude=None, lang="en", note="", trust=""):
                 card = parse_card(p)
                 if card.get("status") in OPEN_STATUSES and (
                         str(card.get("intake_key") or "").lower() == pr_key.lower()
-                        or any(re.search(re.escape(url) + r"(?!\d)", str(r), re.I) for r in card.get("refs") or [])):
+                        or url.lower() in linked_urls(card)):
                     return {"task": card["id"], "existing": True}
             v = gh_json(["pr", "view", str(n), "-R", repo, "--json", "title,author,state,headRefOid,headRefName,baseRefName"]) or {}
             if v.get("state") not in (None, "OPEN"):
