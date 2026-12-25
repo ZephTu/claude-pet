@@ -1189,7 +1189,10 @@ either), and so is `hq set … status=done|abandoned` run with `CLAUDE_CODE_SESS
 board's Done and `hq set` from a terminal still close it. A closed card records `intake_closed_by`
 (`session` when a session closed it, for the board's list). `hq continue` carries `intake`,
 `intake_key` and `intake_done` to the new card. A PR with an open card of that `intake_key` makes
-no other, whatever the state file says (a scan stopped part-way). Once that task is closed (or
+no other, whatever the state file says (a scan stopped part-way). Nor does one that an open card made by
+hand has among its related links (`refs:`; a todo that names the PR or a `watch:` on it doesn't count):
+that card gets a log line, another when the PR asks again, and the scan says `1 on a task already (T-98)`.
+A follow-up made by `hq finish --move` from a review isn't one. Once that task is closed (or
 deleted), the PR makes a new one only when it asked for your review again after that: a
 `review_requested` event (`gh api repos/O/R/issues/N/events`) for your login or a team, newer than
 the card's `closed_at` (or the task's making). A scan makes at most 3 new tasks; the rest wait for
