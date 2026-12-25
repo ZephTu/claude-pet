@@ -19,6 +19,7 @@ from .focus import focus_add, load_focus, new_card, save_focus
 # an answer reaches the sessions now bound to the new card).
 SECTION_WORDS = {
     "goal": ("goal", "目标"),
+    "background": ("background", "背景"),
     "status": ("status", "current state", "当前状态", "状态"),
     "todo": ("todo", "待办"),
 }
@@ -45,6 +46,47 @@ def section_span(lines, kind):
             if any(w.strip().casefold() in words for w in name.split("/")):
                 head = i
     return (head, len(lines)) if head is not None else None
+
+
+def background_place(lines):
+    """Where a card without a Background section gets one: before its status, else after its goal."""
+    st, goal = section_span(lines, "status"), section_span(lines, "goal")
+    return st[0] if st else goal[1] if goal else next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+
+
+def add_background(card, items, src=""):
+    """Adds what a session new to the task needs to know to the card's Background section, made when
+    there is none; under "From <src> (<day>):" when another task's session wrote it. What is there
+    already isn't added again. Returns how many lines were."""
+    items = [x for x in (re.sub(r"^(?:[-*]\s+)?(?:\[[ xX\-]\]\s+)?", "", i).strip() for i in items) if x]
+    if not items:
+        return 0
+    with card_lock(card):
+        text = open(card, encoding="utf-8").read()
+        body = parse_frontmatter(text)[1]
+        head, lines = text[:len(text) - len(body)], body.split("\n")
+        zh = any(re.match(r"## .*[\u4e00-\u9fff]", l) for l in lines)
+        sp = section_span(lines, "background")
+        if not sp:                  # one after a ``` that is never closed isn't seen by section_span
+            i = next((i for i, l in enumerate(lines) if re.match(r"## (?:Background|背景)\s*$", l)), None)
+            sp = i is not None and (i, next((j for j in range(i + 1, len(lines)) if lines[j].startswith("## ")), len(lines)))
+        if not sp:
+            at = background_place(lines)
+            lines[at:at] = ["## 背景" if zh else "## Background", ""]
+            sp = (at, at + 2)
+        old = lines[sp[0] + 1:sp[1]]
+        while old and not old[-1].strip():
+            old.pop()
+        new = [f"- {x}" for x in dict.fromkeys(items) if f"- {x}" not in old]
+        if not new:
+            return 0
+        day = dt.date.today().isoformat()
+        by = (f"来自 {src}（{day}）：" if zh else f"From {src} ({day}):") if src else ""
+        last = next((l for l in reversed(old) if l.strip() and not l.startswith("- ")), "")
+        lines[sp[0] + 1:sp[1]] = old + ([by] if by and by != last else []) + new + [""]
+        atomic_write(card, head + "\n".join(lines))
+        set_fields(card, {})
+    return len(new)
 
 
 def continued_title(title, day=None):
@@ -76,7 +118,7 @@ def open_todo_lines(src):
     card. Checklists in Goal / Status (copied with their section) and in ``` fences are not
     todos to carry. An open sub-todo comes with its parent if that comes too, else unindented."""
     skip = set()
-    for kind in ("goal", "status"):
+    for kind in ("goal", "background", "status"):
         sp = section_span(src, kind)
         if sp:
             skip.update(range(sp[0], sp[1]))
@@ -124,6 +166,15 @@ def continue_task(card, title=None):
                 while content and not content[-1].strip():
                     content.pop()
                 lines[d[0] + 1:d[1]] = content + [""]
+        s, d = section_span(src, "background"), section_span(lines, "background")
+        if s and s not in (section_span(src, "goal"), section_span(src, "status")):     # (`## 目标 / 背景`: copied)
+            at, skip = background_place(lines), 0
+            if d and d in (section_span(lines, "goal"), section_span(lines, "status")):
+                at, skip = d[1], 1          # the template has them in one: under what was just copied there
+            elif d:
+                at = d[0]
+                del lines[d[0]:d[1]]
+            lines[at:at] = "\n".join(src[s[0] + skip:s[1]]).rstrip().split("\n") + [""]
         todos = open_todo_lines(src)
         if todos:
             d = section_span(lines, "todo")

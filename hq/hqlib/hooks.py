@@ -389,7 +389,8 @@ def _hook_main():
         asked_before = {a["id"] for a in read_asks(meta["dir"])}
         asked, resolved = False, set()   # resolved: the cards whose asks this reply answered
         new_asks, answered, wrote, held_now, new_tasks = [], [], {}, None, []
-        started = []       # the new tasks a session is to start on (`task!:`)
+        started = []       # the tasks a session is to start on (`task!:`, `to!:`)
+        going = set()      # what the reply asked a session for, in any of its blocks
         handed = []        # the tasks its `to:` lines gave something to
         # Made earlier in this turn, before it was sent back.
         made_before = [tuple(t) for t in s.get("new_tasks") or ()]
@@ -423,20 +424,33 @@ def _hook_main():
                 if b["trailing"]:
                     change = {}
                     room = NEW_TASKS_MAX - sum(made is True for _, _, made in made_before + new_tasks)
-                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True, room=room),
+                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True, room=room, going=going),
                               lambda: {k for k, _ in update_lines(b["body"])} & {"status", "next", "state"} - set(change.get("refused") or ()))
                     problems += bad
                     refused.update(change.get("refused") or ())
                     for k, n in (change.get("wrote") or {}).items():
                         wrote[k] = wrote.get(k, 0) + n
                     problems += change.get("failed") or []
-                    for tid, what in change.get("hands") or ():
+                    for tid, what, about, go in change.get("hands") or ():
                         from .cards import append_log
                         from .together import hand_over
+                        from .watch import session_there
                         try:
-                            if hand_over(tid, what, meta["id"], sid):
+                            how = hand_over(tid, what, meta["id"], sid, about)
+                            if how == "closed":
+                                problems.append(f"`to: {tid} => {what}` — that was handed over before and is done or dropped there: word it anew if there is more to do")
+                                continue
+                            if how == "new":
                                 handed.append(tid)
                                 own(lambda: append_log(card, f"handed to {tid}: {what}", touch=False))
+                            if go and not session_there(tid)[1]:      # (one that is running is told)
+                                from .cards import find_card
+                                from .starts import ask_start
+                                why = ask_start(find_card(tid), meta["id"], what=what)     # (after hand_over: it reads the card)
+                                if why:
+                                    problems.append(f"`to!: {tid}` — handed over, but no session started: {why}")
+                                else:
+                                    started.append(tid)
                         except (SystemExit, OSError, ValueError) as e:
                             problems.append(f"`to: {tid} => {what}` — not handed over: {e}")
                     started += change.get("starts") or []

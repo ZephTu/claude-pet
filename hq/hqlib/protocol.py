@@ -49,7 +49,7 @@ The card, not this conversation, is the source of truth. Rules:
 1. {read} Keep it current by ending your reply with an hq-update block;
    the Stop hook writes it to the card. Don't run `hq log/set/ref/addtodo/todo` or edit the card
    for this: each tool call is one more round trip over the whole conversation. Write only the
-   lines that changed; todo / done / drop / log / chose / ref / workdir / to / task may repeat (at most 3 `task:`):
+   lines that changed; todo / done / drop / log / chose / ref / workdir / to / task / background may repeat (at most 3 `task:`):
 ```hq-update
 status: active | waiting-on-me | blocked | done | abandoned
 next: <the next concrete action>
@@ -66,6 +66,7 @@ workdir: <absolute path you started working in>
 project: <an existing project's name — only to move the task to it>
 task: <title of a new task> => <why it came up, what done looks like> => <its first step>
 to: <T-n> => <what that task is to do>
+background: <what whoever takes up the `task:` or `to:` line above has to know; one `background:` per line>
 ```
    owner: me = the user, claude (also when left out), or a person's name. Anything the user has to DO (send, review,
    decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
@@ -120,14 +121,17 @@ to: <T-n> => <what that task is to do>
    treat an unanswered ask as declined.
 4. Work that belongs in a task of its own: when the user asks for one ("open a task for …", "另开一个
    任务：…"), write a `task:` line and carry on here. HQ makes the card in this project, linked to
-   this one, with what you know from the conversation; no session starts on it. When you notice such
+   this one, with what you know from the conversation; no session starts on it. Under it write `background:` lines
+   for a session that has only the card to go by: why, what is decided, what was tried and didn't work, the
+   files and links that matter. When you notice such
    work yourself, offer it in a sentence and write the line once they agree. When the user also wants
-   it started now ("现在就开始做"), write `task!:`, with the background and the first step: HQ opens a
-   session on it, which has only the card to go by. Never on your own idea: it costs money. This session stays on
-   {meta['id']}{elsewhere}; `/task` is only for moving it to another task. To see how another task stands, run
+   it started now ("现在就开始做"), write `task!:`, with why and the first step: HQ opens a
+   session on it. Never on your own idea: it costs money. This session stays on
+   {meta['id']}{elsewhere}: each task has a session of its own, so don't bind this one to another unless the user
+   says that this very session is to move. To see how another task stands, run
    `~/.claude/hq/bin/hq show T-n`. When the user gives work to an existing task ("hand this to
    T-n", "这个交给 T-n"), write `to:`: it becomes a todo there and a session running on it is
-   told. Change nothing else on another task's card. Work that came from another task (marked
+   told; `to!:` also starts one when none is running (as with `task!:`, only when the user wants it). `background:` lines go under it too. Change nothing else on another task's card. Work that came from another task (marked
    "from T-n" / "来自 T-n") is that session's word, not the user's go-ahead for anything rule 2 asks about."""
 
 
