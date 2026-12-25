@@ -216,7 +216,7 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
     same lock as the write, so a status set elsewhere at the same moment is never taken for this one;
     "status" when the block's status line was applied, "refused" the keys of the lines that were not, "me_ticked" when it ticked off or
     dropped an @me todo, "wrote" what it changed on the card (_apply_update's `wrote`), "tasks" the new tasks it asked for,
-    (id, title, made) each, or ("", title, why not), "hands" the (task, text) its `to:` lines hand to other tasks — for the caller to
+    (id, title, made) each, or ("", title, why not), "hands" the (task, text, background, start) its `to:` lines hand to other tasks — for the caller to
     do (together.hand_over), once it holds no card's lock. `room`: how many new tasks it may still make. `settle`: let such a tick take the task out of waiting-on-me (the Stop
     hook passes False and decides once for the whole reply)."""
     entries = update_lines(block)
@@ -266,6 +266,8 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
     watches, unwatches, spins, spun, over = [], [], [], None, []
+    about = None           # the background of the last task: / to: line; False when that one was refused,
+                           # "told" once that is said
     unowned = set()        # `todo:` lines that named no owner, by index
     auto_logs = set()      # log lines HQ adds itself (a project move): not the session's, not counted
     text = open(card, encoding="utf-8").read()
@@ -283,10 +285,23 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         def flag(p, idx=idx):
             problems.append(p)
             bad.add(idx)
+        if k in ("task", "task!", "to", "to!"):
+            about = False
         if k not in UPDATE_KEYS:
             flag(f"not an hq-update line: {v if k is None else k + ': ' + v}")
         elif k == "touch":
             continue
+        elif k == "background":
+            # It goes with the task: or to: line above it, or not at all.
+            if about is None:
+                flag("`background:` goes right under the `task:` or `to:` line it is for")
+            elif about is False or about == "told":
+                bad.add(idx)
+                if about is False:
+                    problems.append("its `background:` lines weren't written either: send them again under it")
+                about = "told"
+            elif v and not is_placeholder(v):
+                about.append(plain_state(v))
         elif k == "state" and has_state and (not v or is_placeholder(v)):
             continue
         elif not v:
@@ -349,13 +364,14 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                 flag(f"`{k}: {v}` — {w}")
             else:
                 (watches if k == "watch" else unwatches).append(v)
-        elif k == "to":
+        elif k in ("to", "to!"):
             from .together import parse_hand
-            h = parse_hand(v, parse_card(card)["id"])
+            h = parse_hand(v, parse_card(card)["id"], k == "to!")
             if isinstance(h, str):
-                flag(f"`to: {v}` — {h}")
+                flag(f"`{k}: {v}` — {h}")
             else:
-                over.append(h)
+                about = []
+                over.append((*h, about, k == "to!"))
         elif k in ("task", "task!"):
             # "<title> => <why it came up, what done looks like> => <its first step>"
             title, goal, first = ([unquoted(x) for x in re.split(r"\s*(?:=>|⇒)\s*", v, maxsplit=2)] + ["", ""])[:3]
@@ -375,7 +391,8 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                     if new:
                         room -= 1
                         spun[_title_key(title)] = ("", "")
-                    spins.append((title, plain_state(goal), first, k == "task!"))
+                    about = []
+                    spins.append((title, plain_state(goal), first, k == "task!", about))
         elif k == "project":
             # Moves the task to another project — an existing one only: projects are the user's to make.
             known = {x["name"] for x in load_projects()}
@@ -473,10 +490,10 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         hands += over
     if spins:
         from .focus import spin_off
-        for title, goal, first, go in spins:
+        for title, goal, first, go, known in spins:
             try:       # one that fails must cost neither the rest of the reply nor the word on the others
                 with contextlib.redirect_stderr(io.StringIO()) as err:
-                    tid, path, made = spin_off(card, title, goal, first)
+                    tid, path, made = spin_off(card, title, goal, first, background=known)
                     if go:
                         from .starts import ask_start
                         why = ask_start(path, parse_card(card)["id"], first)

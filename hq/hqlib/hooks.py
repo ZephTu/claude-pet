@@ -389,7 +389,7 @@ def _hook_main():
         asked_before = {a["id"] for a in read_asks(meta["dir"])}
         asked, resolved = False, set()   # resolved: the cards whose asks this reply answered
         new_asks, answered, wrote, held_now, new_tasks = [], [], {}, None, []
-        started = []       # the new tasks a session is to start on (`task!:`)
+        started = []       # the tasks a session is to start on (`task!:`, `to!:`)
         handed = []        # the tasks its `to:` lines gave something to
         # Made earlier in this turn, before it was sent back.
         made_before = [tuple(t) for t in s.get("new_tasks") or ()]
@@ -430,13 +430,22 @@ def _hook_main():
                     for k, n in (change.get("wrote") or {}).items():
                         wrote[k] = wrote.get(k, 0) + n
                     problems += change.get("failed") or []
-                    for tid, what in change.get("hands") or ():
+                    for tid, what, about, go in change.get("hands") or ():
                         from .cards import append_log
                         from .together import hand_over
+                        from .watch import task_session
                         try:
-                            if hand_over(tid, what, meta["id"], sid):
+                            if hand_over(tid, what, meta["id"], sid, about):
                                 handed.append(tid)
                                 own(lambda: append_log(card, f"handed to {tid}: {what}", touch=False))
+                            if go and not task_session(tid)[1]:      # (one that is running is told)
+                                from .cards import find_card
+                                from .starts import ask_start
+                                why = ask_start(find_card(tid), meta["id"], what=what)
+                                if why:
+                                    problems.append(f"`to!: {tid}` — handed over, but no session started: {why}")
+                                else:
+                                    started.append(tid)
                         except (SystemExit, OSError, ValueError) as e:
                             problems.append(f"`to: {tid} => {what}` — not handed over: {e}")
                     started += change.get("starts") or []

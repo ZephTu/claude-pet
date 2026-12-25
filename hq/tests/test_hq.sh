@@ -3324,6 +3324,61 @@ assert w("PR #12 合并后，发公告", due="2026-12-25") == w("PR #12 合并�
 js = open(os.path.join(sys.argv[1], "..", "Resources", "pet", "board", "board.js"), encoding="utf-8").read()
 assert re.findall(r"String\.raw`([^`]*)`", js[js.index("const WAIT_OWN"):js.index("function waitsFor(")]) == [cards.WAIT_OWN, cards.WAIT_ON, *cards.WAIT_SRC, *cards.WAIT_URLS]
 PY
+# ---- each task keeps a session of its own: background for the next one, `to!:`, and no moving by /task
+OWS="33333333-0000-4000-8000-0000000003d1"; OWA="$("$HQ" new "Own A" --workdir "$T/repo-a" --no-focus | head -1)"; OWB="$("$HQ" new "Own B" --workdir "$T/repo-a" --no-focus | head -1)"
+OWAC="$(ls "$T"/root/tasks/"$OWA"-*/TASK.md)"; OWBC="$(ls "$T"/root/tasks/"$OWB"-*/TASK.md)"; ownb() { (cd "$T/repo-a" && CLAUDE_CODE_SESSION_ID="$OWS" "$HQ" bind "$@" 2>&1); }
+ownb "$OWA" >/dev/null; out="$(ownb "$OWB" && echo MOVED || true)"
+! echo "$out" | grep -q MOVED && echo "$out" | grep -q "this session is on $OWA" && echo "$out" | grep -q "to!: $OWB =>" && [ "$("$HQ" whoami --session "$OWS" | tr -d '\r')" = "$OWA" ] && ! grep -q '33333333' "$OWBC" \
+  && ok "bind from inside: a session on an open task stays there, and hears how to hand the work over" || fail "bind stays: $out"
+ownb "$OWA" >/dev/null && ownb "$OWB" --move | grep -q "re-bound from $OWA" && ownb "$OWA" --move >/dev/null && ok "bind --move moves it; the task it is on needs none" || fail "bind --move"
+"$HQ" set "$OWA" status=done >/dev/null; ownb "$OWB" >/dev/null && [ "$("$HQ" whoami --session "$OWS" | tr -d '\r')" = "$OWB" ] && ok "bind from inside: free to go once its task is done" || fail "bind after done"
+"$HQ" set "$OWA" status=active >/dev/null; "$HQ" bind "$OWA" --session "$OWS" >/dev/null && [ "$("$HQ" whoami --session "$OWS" | tr -d '\r')" = "$OWA" ] && ok "bind --session (the board, a resume) moves without asking" || fail "bind from outside"
+hook '{"session_id":"'$OWS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' >/dev/null
+ownr() { stop "$OWS" "$(printf 'ok\n```hq-update\n%b\n```' "$1")"; }
+owntold() { hook '{"session_id":"'$OWS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}'; }
+ownr 'background: too early\ntask: Own C => why it is => look at it\nbackground: we chose plan v2\nbackground: - [ ] v1 was too slow\nbackground: we chose plan v2\nlog: kept' >/dev/null
+OWCC="$(grep -l '^title: "*Own C' "$T"/root/tasks/*/TASK.md)"
+python3 - "$OWCC" <<'PY' && owntold | grep -q "goes right under the" && grep -q ": kept" "$OWAC" && ok "background: on the new card in a section of its own, once, never as todos; with no task above it it is refused" || fail "background: $(cat "$OWCC")"
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"^## Goal\n(.*?)^## Background\n(.*?)^## Status\n", s, re.M | re.S)
+assert m and "why it is" in m[1] and m[2].strip().split("\n") == ["- we chose plan v2", "- v1 was too slow"], s
+assert "too early" not in s and "- [ ] v1" not in s, s
+PY
+rm -f "$STARTS"; ownr "to!: $OWB => check the export\nbackground: the button moved to the menu" >/dev/null
+grep -q '^- \[ \] @claude check the export (from '"$OWA"')' "$OWBC" && grep -q "^From $OWA (20..-..-..):$" "$OWBC" && grep -q '^- the button moved to the menu$' "$OWBC" || fail "to! card: $(cat "$OWBC")"
+"$HQ" starts --json take | python3 -c 'import json,sys; a=json.load(sys.stdin); p=a[0]["prompt"]; assert a[0]["task"]==sys.argv[1] and "check the export" in p and "Background" in p and "do that todo" in p, a' "$OWB" \
+  && ok "to!: a task that had a session before gets the todo, the background, and a session" || fail "to! start"
+ownr "to: $OWB => check the export\nbackground: the button moved to the menu\nbackground: it has a new icon" >/dev/null
+[ "$(grep -c "^From $OWA" "$OWBC")" = 1 ] && [ "$(grep -c '^- the button moved' "$OWBC")" = 1 ] && grep -q '^- it has a new icon$' "$OWBC" && [ "$(grep -c 'check the export (from' "$OWBC")" = 1 ] && [ ! -e "$STARTS" ] \
+  && ok "to: again: only the new background is added, and to: starts none" || fail "to again: $(cat "$OWBC")"
+ownr "to!: $OWB => check the export" >/dev/null; [ ! -e "$STARTS" ] || fail "to! again while its session is opening"
+python3 - "$HOME/.claude/hq/state/sessions.json" "$T/root/secretary/starts-taken.json" "$OWB" <<'PY'
+import datetime as dt, json, sys
+ago = lambda m: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")
+s = json.load(open(sys.argv[1], encoding="utf-8")); s["33333333-0000-4000-8000-0000000003d9"] = {"task": sys.argv[3], "bound_at": ago(4)}
+json.dump(s, open(sys.argv[1], "w", encoding="utf-8")); json.dump({sys.argv[3]: ago(5)}, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+ownr "to!: $OWB => check the export" >/dev/null; [ -e "$STARTS" ] && ok "to!: again while its session is opening starts no second; once that one came and went it does" || fail "to! after its session ended"
+rm -f "$STARTS"; "$HQ" unbind --session 33333333-0000-4000-8000-0000000003d9 >/dev/null
+"$HQ" starts -- failed "$OWB" "no terminal"; ownr "to!: $OWB => @me paint it blue\nbackground: only for you\nto!: T-9999 => go\nbackground: nowhere" >/dev/null; out="$(owntold)"
+echo "$out" | grep -q "has to be Claude" && echo "$out" | grep -q "no task T-9999" && echo "$out" | grep -q "send them again under it" && ! grep -q "only for you\|nowhere\|paint it blue" "$T"/root/tasks/*/TASK.md && [ ! -e "$STARTS" ] && ok "to!: refused for the user's own todo; the background goes with its line" || fail "to! refused: $out"
+OWL="33333333-0000-4000-8000-0000000003d2"; "$HQ" bind "$OWB" --session "$OWL" >/dev/null
+echo '{"sessionId":"'$OWL'","state":"idle","cwd":"'"$T/repo-a"'","pid":'$ME'}' > "$HOME/.claude/pet/sessions/$OWL.json"
+out="$(ownr "to!: $OWB => check the import\nbackground: it reads csv")"
+[ ! -e "$STARTS" ] && ! echo "$out" | grep -q "a session starts" && python3 - "$T/root/secretary/watch.json" "$OWL" <<'PY' && ok "to!: with a session running there: that one is told, none is started" || fail "to! live: $out"
+import json, sys
+h = json.load(open(sys.argv[1], encoding="utf-8"))["handed"][-1]
+assert h["session"] == sys.argv[2] and h["background"] is True and "check the import" in h["text"], h
+PY
+rm -f "$HOME/.claude/pet/sessions/$OWL.json"; "$HQ" unbind --session "$OWL" >/dev/null
+OWN2="$("$HQ" continue "$OWB" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"
+python3 - "$T"/root/tasks/"$OWN2"-*/TASK.md <<'PY' && ok "hq continue: the background comes along, before the status" || fail "continue background"
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+assert s.count("## Background") == 1 and s.index("## Goal") < s.index("## Background") < s.index("- it reads csv") < s.index("## Status"), s
+PY
+for i in "$OWA" "$OWN2"; do "$HQ" set "$i" status=done >/dev/null; done; "$HQ" unbind --session "$OWS" >/dev/null
 # Dates.
 "$HQ" todo "$N" 1 date --text "对照看一眼" --due 2026-12-25 && grep -q "对照看一眼 <!--t:[^ ]* due:2026-12-25-->" "$NCARD" \
   && "$HQ" board --json | python3 -c '

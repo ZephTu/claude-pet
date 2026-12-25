@@ -37,7 +37,7 @@ HQ_KINDS = ("hq-asks", "hq-resolved", "hq-update")
 # A template placeholder such as `<the next concrete action>` or `@owner <text>`: the protocol's own
 # example, echoed back. Never a real value.
 PLACEHOLDER_RE = re.compile(r"<[^<>\n]{1,80}>")
-UPDATE_KEYS = ("status", "next", "state", "todo", "todo!", "done", "drop", "change", "log", "chose", "ref", "ref!", "watch", "unwatch", "workdir", "project", "task", "task!", "to", "touch")
+UPDATE_KEYS = ("status", "next", "state", "todo", "todo!", "done", "drop", "change", "log", "chose", "ref", "ref!", "watch", "unwatch", "workdir", "project", "task", "task!", "to", "to!", "background", "touch")
 WRITEBACK_MIN_TURN_SECONDS = 120
 LOCK_DIR = os.path.join(HOME_DIR, "state", "locks")
 

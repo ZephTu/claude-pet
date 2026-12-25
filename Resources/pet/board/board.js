@@ -3779,7 +3779,7 @@ function logEntries(t) {
     .filter(Boolean).map((m) => ({ date: m[1].replace("T", " "), text: m[2] }));
   // What the card budget moved to HISTORY.md (todo ticks, older entries) reads in its place by time.
   const hist = parse(list(t.history && t.history.log).join("\n"));
-  const card = parse(t.body);
+  const card = parse(String(t.body || "").replace(/^[\s\S]*?(?=^##[ \t]*(?:Log|决策记录))/m, ""));   // (a dated line of its Background isn't one)
   if (!hist.length) return card;
   return hist.concat(card).map((e, i) => [e, i])
     .sort((a, b) => (a[0].date < b[0].date ? -1 : a[0].date > b[0].date ? 1 : a[1] - b[1])).map((x) => x[0]);
@@ -3897,7 +3897,10 @@ function renderTaskBody(t) {
       ? `<button class="btn small ghost" data-action="done-toggle" data-task="${esc(t.id)}">${ui.doneOpen.has(t.id) ? T("Hide finished", "收起已结束的") : T(`Show ${hiddenDone} finished`, `显示 ${hiddenDone} 条已结束的`)}</button>` : "") +
     tidyButton(t);
   const live = liveFor(t.id);
-  const unbound = ui.sessions.filter((s) => s.task !== t.id);
+  // The free ones first: one that has an open task would leave it without a session.
+  const others = (s) => { const x = s.task && s.task !== t.id && taskById(s.task); return x && isOpen(x) ? x : null; };
+  const unbound = ui.sessions.filter((s) => s.task !== t.id).sort((a, b) => Boolean(others(a)) - Boolean(others(b)));
+  const leaves = others(unbound.find((s) => s.sessionId === draft(`bindpick:${t.id}`)) || {});
   // The log reads newest first, grouped by day, with the time of day beside each entry.
   const logs = logEntries(t);
   const showLogs = (ui.logAll.has(t.id) ? logs : logs.slice(-3)).slice().reverse();
@@ -3974,8 +3977,10 @@ function renderTaskBody(t) {
           ${adding("bind") ? `<div class="row nowrap addbox">${unbound.length
               ? `<select class="bind" data-key="${k("bindpick")}"><option value="">${T("Choose a live session…", "选一个正在运行的 session…")}</option>
                   ${unbound.map((s) => `<option value="${esc(s.sessionId)}" ${draft(k("bindpick")) === s.sessionId ? "selected" : ""}>${esc(s.title || s.project)} (${esc(s.project)})${s.task ? T(" · now on ", " · 现在在 ") + esc(s.task) : ""}</option>`).join("")}</select>
-                 <button class="btn small primary" data-action="bind-pick" data-task="${esc(t.id)}">${T("Bind", "绑定")}</button>`
-              : `<span class="empty">${T("No other live sessions.", "没有别的正在运行的 session。")}</span>`}</div>` : ""}
+                 <button class="btn small ${leaves ? "ghost" : "primary"}" data-action="bind-pick" data-task="${esc(t.id)}">${leaves ? T("Move it here anyway", "仍然转过来") : T("Bind", "绑定")}</button>`
+              : `<span class="empty">${T("No other live sessions.", "没有别的正在运行的 session。")}</span>`}</div>${leaves ? `<div class="meta bindwarn">${T(
+              `This session is on ${esc(leaves.id)} ${esc(leaves.title)}: moved here, it leaves that task without one. Better: a session of this task's own, with <b>▶ Start</b> or <b>New session</b>.`,
+              `这个 session 正在做 ${esc(leaves.id)} ${esc(leaves.title)}，转过来后那个任务就没有 session 了。更好的办法：用 <b>▶ 开始</b> 或 <b>新 session</b> 给这个任务单独开一个。`)}</div>` : ""}` : ""}
           ${earlierList(t)}
         </div>
       </div>

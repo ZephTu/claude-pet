@@ -151,6 +151,7 @@ board's top bar. Its source is `Resources/pet/board/guide.html`.
 /board                    in any session: open asks, your @me todos, every open task
 /task T-012               bind this session to T-012 and pick up from its card
 /task Rerun perf baseline create a new card and bind to it
+                          (in a session on an open task: that task gets a session of its own)
 ```
 
 Or from a shell: `hq board`, `hq show T-012`, `hq asks`, `hq ask resolve T-012.3 drop`,
@@ -205,12 +206,13 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    watch: https://jenkins.example.com/job/perf/4821/ ~12h => collect the numbers
    task: fix the chart colours => two series look alike => pick a palette
    to: T-034 => give the export button the new colours too
+   background: the new colours are plan two, which colour-blind readers can tell apart
    task!: repair the daily report => it did not go out today => read last night's log
    ```
    ````
 
    Only the lines that changed. `todo` / `done` / `drop` / `log` / `chose` / `ref` / `workdir` /
-   `watch` / `unwatch` / `task` / `to` may repeat; `chose` (what the session settled without asking) is a log line
+   `watch` / `unwatch` / `task` / `to` / `background` may repeat; `chose` (what the session settled without asking) is a log line
    written `[chose] …`, which the board lists for three days; `task: <title> => <background> => <first step>` makes a
    new card out of this one (below); `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
    open todo by its text (exactly — a todo already ticked is then a no-op — or else a substring
@@ -477,6 +479,11 @@ board would, and runs `hq starts failed T-034 WHY` when it can't. `secretary/sta
 what was handed out for 10 minutes, so that a repeated line doesn't ask for a second session.
 `hq unbind --unstarted` takes a session that never opened off its card as well.
 
+`background:` lines go under the `task:`, `task!:`, `to:` or `to!:` line they are for, one thing a line,
+and become bullets in that card's `## Background` (`## 背景` on a card with Chinese headings), a section made before
+the status when there is none; under `From T-012 (<day>):` when handed over. A line that is there already isn't
+added again; when the line above is refused, its background is too. `hq continue` takes the section along.
+
 `hq split T-012 2 [--text TEXT]` (the board's **⋯** on a todo) makes todo #2 a task from this one, with
 its words as `next:`, and rewrites the todo as `once T-034 is done, check: …`. Any open todo that opens
 by waiting for a task (`once T-034 is done, …`, `T-034 完成后，…`) is watched like one that names a PR; a PR it names as well is
@@ -490,6 +497,14 @@ card continued elsewhere leads to the new one; the same open todo isn't added tw
 session is on T-034, `watch.json`'s `handed` list holds the message, and `hq watch run` / `pending`
 give it to the pet along with watch results, for a day, to that session only. It says another
 session wrote it, and that this is no go-ahead from the user. Only `@claude` todos are told.
+
+`to!:` does the same and, when no session is running on T-034, asks for one as `task!:` does, though that task
+may have had sessions before (`starts.json` keeps the todo as `what`, which the new session is told to do).
+Only for a `@claude` todo.
+
+A session stays on its open task: `hq bind T-034` run inside it changes nothing, exits 1 and says how to hand the work
+over, unless given `--move`. `--session ID` (the board, resuming) moves without asking; the board's own picker
+warns first.
 
 `watch: T-034 [~2d] [=> what to do then]` (or `hq watch add T-012 "T-034 => …"`) waits for a task: its
 card is read at each look, `done` and `abandoned` are results, and a task continued on a new card is
@@ -1348,7 +1363,7 @@ and reaches a later one with an import inside the function that needs it.
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
 | `together` | tasks waiting for each other, handing a todo to another task, `hq split` |
-| `starts` | sessions asked for with `task!:` |
+| `starts` | sessions asked for with `task!:` or `to!:` |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |

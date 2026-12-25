@@ -5,7 +5,7 @@ import os
 import sys
 import time
 
-from .core import card_lock, die, now_iso, ok_workdir, snoozed, STATUS_ALIASES, STATUSES
+from .core import card_lock, die, HQ_BIN, now_iso, ok_workdir, OPEN_STATUSES, snoozed, STATUS_ALIASES, STATUSES
 from .sessions import bound_task, load_state, save_state, session_id, state_lock
 from .cards import (
     _set_fields, add_todo, append_log, card_paths, category_usage, check_category, date_todo, ensure_listed,
@@ -135,6 +135,23 @@ def cmd_new(args):
     print(p)
 
 
+def stays_on(sid, meta):
+    """Each task keeps a session of its own: one at work on an open task isn't moved to the task
+    `meta` by a /task, which would leave the first with none. It is told what to do instead."""
+    try:
+        mine = parse_card(find_card(bound_task(sid) or meta["id"]))
+    except SystemExit:
+        return                      # its card is gone
+    if mine["id"] == meta["id"] or mine.get("status") not in OPEN_STATUSES:
+        return
+    die(f"""not bound: this session is on {mine['id']} ({mine.get('title') or ''}), which is still open, and stays there. Each task has a session of its own.
+To have {meta['id']} worked on, hand it over with what you know: end your reply with an hq-update block holding
+  to!: {meta['id']} => <what is to be done there first>
+  background: <what a session that wasn't here has to know; one line each>
+HQ puts both on that card and has a session started on it, or tells the one that is running.
+Only when the user says that this very session is to move (it was on the wrong task, say): {HQ_BIN} bind {meta['id']} --move""")
+
+
 def cmd_bind(args):
     sid = session_id(args.session)
     if not sid:
@@ -144,6 +161,8 @@ def cmd_bind(args):
     # Bound from inside the session (its own Bash tool) the session reads this output now;
     # bound from outside (the board) it learns the rules on its next prompt.
     from_inside = sid == os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if from_inside and not args.move:
+        stays_on(sid, meta)
     fields = {}
     sessions = meta.get("sessions") if isinstance(meta.get("sessions"), list) else []
     if sid[:8] not in sessions:

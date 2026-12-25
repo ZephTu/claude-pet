@@ -148,24 +148,27 @@ def main_checkout(d):
     return os.path.normpath(m.group(1)) if m and os.path.isdir(m.group(1)) else d
 
 
-def spin_off(card, title, goal="", next_="", focus=False, project=None, workdirs=None, **new):
+def spin_off(card, title, goal="", next_="", focus=False, project=None, workdirs=None, background=(), **new):
     """A new task that came out of the one on `card`: its project and first folder unless others are
-    given (`new`: new_card's other options), and `from: T-…` in its frontmatter, the only record of
+    given (`new`: new_card's other options), `background` in a section of its own, and `from: T-…` in its frontmatter, the only record of
     the two belonging together (the board looks the other way up from it). Returns (id, path, made):
     an open one from the same task with the same title is that one again, so a block that arrives
     twice makes one card."""
+    from .continuation import add_background
     title = " ".join(title.split())
     with card_lock(card):
         old = parse_card(card)
         was = spun_from(old).get(_title_key(title))
         if was:
+            add_background(was[1], background)
             return was[0], was[1], False
         dirs = workdirs or [main_checkout(d) for d in (old.get("workdirs") if isinstance(old.get("workdirs"), list) else [])[:1]]
         tid, path = new_card(title, project=project or old.get("project") or None, workdirs=dirs, focus=focus, **new)
         set_fields(path, dict({"from": old["id"]}, **({"next": next_} if next_ else {})))
         if goal.strip():
             set_card_goal(path, goal)
-        if goal.strip() or next_:     # a card with a title only stays empty: its first session asks what to do
+        add_background(path, background)
+        if goal.strip() or next_ or background:     # a card with a title only stays empty: its first session asks what to do
             append_log(path, f"came out of {old['id']} ({old.get('title') or ''})")
         append_log(card, f"new task from this one: {tid} ({title})", touch=False)
     return tid, path, True
