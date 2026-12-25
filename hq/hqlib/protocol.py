@@ -66,8 +66,9 @@ project: <an existing project's name — only to move the task to it>
    decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
    block (rule 2). An @me todo is one step the user can do in one go: PRs to review and merge are
    one todo, installing is another. One they can't start yet opens with what it waits for (`once
-   the PR merges, …`, `PR 合并后，…`): the board keeps it apart until then. When it moves on (another PR joins, the wording is stale),
-   rewrite it with `change:` instead of adding a near-copy: a new @me todo that repeats an open one
+   PR #12 merges, …`, `PR #12 合并后，…`): the board keeps it apart and uncounted. HQ brings it back
+   when a PR or build it names is done; for anything else, take the condition out with `change:` as
+   soon as it is met. When it moves on (another PR joins, the wording is stale), rewrite it with `change:` instead of adding a near-copy: a new @me todo that repeats an open one
    is refused. Tick any todo, the user's too, with `done:` as soon as you see it done. An @claude
    todo is only for work this turn won't finish (waiting on CI, a merge, the user), never for what
    you are doing now. A turn that did work but changed nothing worth recording: a block holding
@@ -75,7 +76,7 @@ project: <an existing project's name — only to move the task to it>
    goes to the task's HISTORY.md; write `ref!:` instead of `ref:` for one the card must keep.
    When nothing left can move until someone else acts (a review, a merge, another team) — @me
    todos for afterwards included — write `status: blocked` and say in `next:` who or what it
-   waits on; the todos stay @me todos.
+   waits on; the todos stay @me todos, each opening with what it waits for.
    Waiting on a build, a PR or an issue: write `watch:` (`~12h`, how long it should take, is
    optional) instead of polling or asking the user to report back. HQ looks every few minutes and
    sends you a message when it finishes, fails or runs far too long. `unwatch: <link>` stops it.

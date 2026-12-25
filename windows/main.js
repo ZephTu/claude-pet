@@ -705,12 +705,12 @@ async function fileQuickNote(text, images) {
   const sorted = await hqBoard.handle({ op: "note-sort", id: note.id }, null);
   const result = sorted.error ? null : parseJSON(sorted.result);
   if (!result) {
-    say(L("Noted, but sorting failed — it's in Needs you", "记下了，但分拣出错——在 Needs you 里"), 6);
+    say(L("Noted, but sorting failed — it's in Needs you", "记下了，但分拣出错——在「等你」里"), 6);
   } else if (result.state === "sorted" && result.dest && typeof result.dest === "object") {
     const label = noteDestLabel(result.dest);
     say(L(`Filed: ${label}`, `已放到：${label}`), 6, label);
   } else {
-    say(L("Not sure where that goes — it's waiting in Needs you", "没把握放哪——在 Needs you 里等你挑"), 6);
+    say(L("Not sure where that goes — it's waiting in Needs you", "没把握放哪——在「等你」里等你挑"), 6);
   }
 }
 
@@ -718,7 +718,7 @@ function parseJSON(text) {
   try { const v = JSON.parse(text); return v && typeof v === "object" ? v : null; } catch (_) { return null; }
 }
 
-const STATUS_WORD = { active: ["ready", "待推进"], blocked: ["blocked", "卡住"], "waiting-on-me": ["needs you", "等你"],
+const STATUS_WORD = { active: ["ready", "待推进"], blocked: ["blocked", "等别人"], "waiting-on-me": ["needs you", "等你"],
   done: ["done", "完成"], abandoned: ["abandoned", "放弃"] };
 
 /** Where a note went, as the board says it (board.js destLabel, AppMain.noteDestLabel). */

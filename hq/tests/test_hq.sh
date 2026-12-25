@@ -3052,11 +3052,14 @@ ok "watch run: a build past twice its estimate is told; a build finished before 
 wsent() { while IFS= read -r i; do [ -z "$i" ] || acq watch sent "$i" --session "$WS" >/dev/null; done < <(tr -d '\r' < "$AC/w.json.id"; echo); }
 wsent; wtell 'assert t == [], t'; ok "watch: a result is told once"
 acst "job/perf/31={\"result\":\"FAILURE\",\"timestamp\":$(msnow 6),\"duration\":22320000}"
+"$HQ" addtodo "$W1" "@me https://github.com/o/r/pull/9 合并后，发公告" >/dev/null; "$HQ" addtodo "$W1" "@me $AS/job/perf/31/ 通过后，发数据" >/dev/null
 sed -i.bak 's#pull/9 OPEN#pull/9 MERGED#' "$AC/prs"
 wtell '
 x = t[0]["text"]
 assert "perf #31 失败了" in x and "你要做的：通过就收数据；失败就查原因" in x and "PR o/r#9 已合并" in x and "用户自己的待办，不用你做：合并 https://github.com/o/r/pull/9 后安装" in x and "\n你的待办：#9 合并后装到测试机 https://github.com/o/r/pull/9" in x, x
 open(sys.argv[1] + ".id", "w").write("\n".join(t[0]["ids"]))'
+grep -q "\[ \] @me https://github.com/o/r/pull/9 合并后，发公告 <!--t:[^ ]* later:$(date +%F)-->" "$WCARD" && ! grep "通过后，发数据" "$WCARD" | grep -q "later:" \
+  && ok "watch run: a todo of yours that waited for a merged PR is dated today; one whose build failed still waits" || fail "bring back: $(grep "公告\|发数据" "$WCARD")"
 grep -q "\[ \] @me 合并 https://github.com/o/r/pull/9 后安装" "$WCARD" && ok "watch run: a failed build and a merged PR go to the session in one message, with what to do; a todo with a step after stays open" || fail "watch todo ticked"
 "$HQ" board --json | python3 -c '
 import json, sys
@@ -3141,17 +3144,21 @@ grep -q "^status: done" "$WCARD" && grep -rqs "\[-\] @me 对照看一眼" "$(dir
 python3 - "$SRC" <<'PY' && ok "a todo that waits for something: which ones, and the same rule as the board's" || fail "waits_for"
 import os, re, sys
 sys.path.insert(0, sys.argv[1])
-from hqlib.cards import _WAITS_RES, waits_for
-w = lambda text, **k: waits_for(dict({"text": text}, **k))
-for text, cond in {"PR #12 合并后，发公告": "PR #12 合并", "（可选）等 CI 跑完之后，装一次": "CI 跑完", "客户要求报告时，发一份": "客户要求报告",
-                   "等客户回复，再合并": "客户回复", "Once the build passes, install it": "the build passes", "after #12 merges, send it": "#12 merges"}.items():
+from hqlib import cards
+w = lambda text, **k: cards.waits_for(dict({"text": text}, **k))
+for text, cond in {"PR #12 合并后，发公告": "PR #12 合并", "PR #12 合并后安装": "PR #12 合并", "（可选）等 CI 跑完之后，装一次": "CI 跑完", "客户要求报告时，发一份": "客户要求报告",
+                   "等客户回复，再合并": "客户回复", "等 PR #12 合并再安装": "PR #12 合并", "https://github.com/o/r/pull/12 合并后，安装": "#12 合并", "用户同意后，发布": "用户同意", "CI（run 47）构建完后，下载": "CI（run 47）构建完",
+                   "Once the build passes, install it": "the build passes", "after #12 merges, send it": "#12 merges", "Once testing passes, ship": "testing passes",
+                   "Once https://github.com/o/r/pull/12 merges, install": "#12 merges", "When the report is ready, send it": "the report is ready"}.items():
     assert w(text) == cond, (text, w(text))
-for text in ("看完报告后，发出去", "跟客户确认后，回复邮件", "After reading it, reply", "When you have time, look it over", "合并 PR #12，然后安装", "PR #12 合并后安装"):
+for text in ("看完报告后，发出去", "跟客户确认后，回复邮件", "从 main 安装后，双击小猫", "安装新版后，试一下", "重启小猫后，看菜单", "登录 Jenkins 后，看日志", "审完 PR #12 后，合并",
+             "合并 PR #12 后，安装", "回复客户后，归档", "有时间的时候，整理一下", "空闲时，看看", "必要时，回滚", "等你看完报告后，回复", "等我确认后，再发", "等级评定，填表", "合并后台的 PR 看一下",
+             "As soon as possible, review PR #12", "When ready, ship", "When you have time, look", "Once more, check the build", "After review, merge PR #12", "After I review it, merge",
+             "After reading it, reply", "合并 PR #12，然后安装", "现在就吊销 token（权限等事故结束后收回）", "review PR #16（#15 合并后更新）"):
     assert w(text) == "", (text, w(text))
-assert w("PR #12 合并后，发公告", due="2026-12-25") == ""
+assert w("PR #12 合并后，发公告", due="2026-12-25") == w("PR #12 合并后，发公告", later="2026-12-25") == ""
 js = open(os.path.join(sys.argv[1], "..", "Resources", "pet", "board", "board.js"), encoding="utf-8").read()
-block = js[js.index("const WAIT_RES = ["):js.index("function waitsFor(")]
-assert re.findall(r"/(\^.*?\\S)/", block) == [r.pattern for r in _WAITS_RES], block
+assert re.findall(r"String\.raw`([^`]*)`", js[js.index("const WAIT_OWN"):js.index("function waitsFor(")]) == [cards.WAIT_OWN, cards.WAIT_ON, *cards.WAIT_SRC, *cards.WAIT_URLS]
 PY
 # Dates.
 "$HQ" todo "$N" 1 date --text "对照看一眼" --due 2026-12-25 && grep -q "对照看一眼 <!--t:[^ ]* due:2026-12-25-->" "$NCARD" \

@@ -7,7 +7,7 @@ import re
 import time
 
 from .core import atomic_write, card_lock, die, hq_root, load_json, local_dt, LOCK_DIR, now_iso, OPEN_STATUSES, SITE_SERVICES
-from .cards import _set_fields, append_log, card_paths, find_card, parse_card
+from .cards import _set_fields, append_log, card_paths, card_todos, date_todo, find_card, parse_card, todo_fields, waits_for
 from .refs import canonical_url, JENKINS_BUILD_RE, JIRA_BROWSE_RE, REF_URL_RE, URL_SPLIT_RE
 from .sessions import load_state, session_alive, PET_SESSIONS
 from .feeds import site_setting
@@ -231,6 +231,17 @@ def _close_todos(items, results, closed):
                 t["ticked"] = True
 
 
+def _bring_back(tid, text):
+    """What an @me todo waited for is done: dated today, it is one to do now on the board."""
+    card = find_card(tid)
+    with card_lock(card):
+        lines = open(card, encoding="utf-8").read().split("\n")
+        for pick in card_todos(lines):
+            t = todo_fields(pick[2])
+            if t["state"] == "open" and t["owner"] == "me" and " ".join(t["text"].split()) == text and waits_for(t):
+                return date_todo(card, lines, pick, "later", dt.date.today().isoformat())
+
+
 def watch_run(now=None):
     """One look at everything watched. Returns (errors, number looked up), or None when another run
     is at it."""
@@ -254,7 +265,7 @@ def _watch_run(now):
     errors = []
     found = autoclose_lookup(list(ask.values()), errors, checks=True) if ask else {}
     stamp = dt.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
-    fresh = []
+    fresh, back = [], []
     # What each says now: one not found for the first times is still waited for.
     says = {k: known.get(k) or found.get(w["key"]) for k, w in want.items()}
     gone = {k: _gone(before.get(k) or {}, r, now) for k, r in says.items() if r}
@@ -289,6 +300,8 @@ def _watch_run(now):
             ready = [t for t in w["todos"] if it["state"] != "done" or
                      all(answer(o)["outcome"] != "open" for o in links[(w["task"], t["text"])])]
             ready = [{"text": t["text"], "owner": t["owner"]} for t in ready]
+            if it["state"] == "done":
+                back += [(w["task"], t["text"]) for t in ready if t["owner"] == "me" and waits_for(t)]
             e = it.get("event") or {}
             if e.get("state") in FINAL and e["state"] == it["state"]:
                 if e.get("status") == "new":        # still to be told: with the todos as they are now
@@ -337,6 +350,8 @@ def _watch_run(now):
                     e = (st["items"].get(f"{it['task']} {it['key']}") or {}).get("event") or {}
                     if e.get("at") == it["event"]["at"]:
                         e["todos"] = it["event"]["todos"]
+    for tid, text in back:
+        _bring_back(tid, text)
     return errors, len(ask)
 
 

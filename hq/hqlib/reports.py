@@ -41,7 +41,7 @@ SECRETARY_AGENT_OLD = {
 }
 SECRETARY_TITLE = {"zh": "秘书", "en": "Secretary"}
 SECRETARY_GOAL = {
-    "zh": "秘书自己的卡片：秘书的 hq-update 写在这里（它在替你盯什么），它的建议作为这张卡的 ask 出现在 Needs you。"
+    "zh": "秘书自己的卡片：秘书的 hq-update 写在这里（它在替你盯什么），它的建议作为这张卡的 ask 出现在看板的「等你」页。"
           "秘书的定义在 `.claude/agents/secretary.md`，记忆在 `secretary/`。",
     "en": "The secretary's own card: its hq-update blocks land here (what it is keeping an eye on), and its "
           "proposals show up in Needs you as this card's asks. Its definition is `.claude/agents/secretary.md`, "

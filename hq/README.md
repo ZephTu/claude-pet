@@ -330,8 +330,8 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    weighed together, so one that ticks the last `@me` todo and asks again just stays waiting.
    A session's new ask (no `status:` written) also moves a `blocked` task to `waiting-on-me`; a
    new `@me` todo doesn't — the session rules ask for `status: blocked` when all that is left
-   waits on someone else, `@me` todos for afterwards included (the board's Blocked lane takes such
-   a task, asks and todos and all). `done` and `abandoned` are never changed automatically, and
+   waits on someone else, `@me` todos for afterwards included (each opening with what it waits for:
+   an open ask or an `@me` todo to do now keeps the task in the board's Needs you). `done` and `abandoned` are never changed automatically, and
    `blocked` only by a new ask. Each move is logged on the card with `(auto, <via>)`.
 
    **A reply can't close its task over an open question.** When a session's `hq-update` says
@@ -750,7 +750,8 @@ each with its lanes, PROJECT.md sections, criteria, phases, templates and recurr
 guide has the details); while the board's filter is on, it lists every matching task, closed
 ones too. **Needs you** is every unanswered ask and your `@me` todos, counted on its tab
 — not those put off to a later day, nor those that open with what they wait for ("once the PR
-merges, …", "PR 合并后，…") and have no date: `hq project list` and the owed list leave those out
+merges, …", "PR 合并后，…") and have no date; `hq watch` dates such a todo today when the
+PR or build it names is done, which brings it back: `hq project list` and the owed list leave those out
 too. It also lists, for three days, what sessions decided without asking (`chose:` lines). The
 Chinese board calls Focus 今天, Needs you 等你 and Blocked 等别人.
 The cat shows each session's task in its list, counts open asks in its badge and announces new

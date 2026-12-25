@@ -1450,6 +1450,10 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .qa-b:disabled { opacity: .5; cursor: default; }
 .kc-sess { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--faint); border-top: 1px solid var(--line); padding-top: 6px; min-width: 0; }
 .kc-sess.hl { color: var(--text); }
+/* Resume and Start side by side, or one under the other in a narrow lane. */
+.kc-sess:has(.rsplit) { flex-wrap: wrap; }
+.kc-sess:has(.rsplit) .line { flex-basis: 76px; }
+.kc-sess .launch .menu { width: max-content; }
 .kc-sess .stack { display: flex; flex: none; }
 .kc-sess .stack .dot { margin-top: 0; width: 7px; height: 7px; }
 .kc-sess .stack .dot + .dot { margin-left: -2px; box-shadow: 0 0 0 1.5px var(--panel); }

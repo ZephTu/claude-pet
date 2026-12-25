@@ -1646,7 +1646,7 @@ const LAUNCH_PROMPT = (t, look) => emptyCard(t)
   : `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then reply in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions before doing the work.`;
 // Whether a new session has a next step to start on, not one that waits on someone else (of 102 opened on the board in a month, 42 were
 // only ever told "go ahead").
-const startsNow = (t) => isOpen(t) && t.status !== "blocked" && Boolean(t.next);
+const startsNow = (t) => isOpen(t) && t.status !== "blocked" && lane(t) !== "blocked" && Boolean(t.next);
 const launchWord = (t) => (ui.launching.has(t.id) ? T("Starting…", "正在开…") : startsNow(t) ? T("▶ Start", "▶ 开始") : T("New session", "新 session"));
 const launchLook = (t) => (startsNow(t) ? `<button class="mitem" role="menuitem" data-action="launch" data-look="1" data-task="${esc(t.id)}" title="${T("It reads the card, tells you where things stand and waits", "它读任务卡、汇报情况，然后等你发话")}"><span class="tick"></span>${T("Look first, wait for me", "先看看再说")}</button>` : "");
 
@@ -1759,7 +1759,7 @@ function paintTaskIds() {
     const s = st[el.dataset.task];
     if (!s) return;
     el.dataset.st = s;
-    if (!el.title) el.title = LANE_NAME[s] || STATUS_SHORT[s] || s;
+    if (!el.title) el.title = STATUS_SHORT[s] || LANE_NAME[s] || s;
   });
 }
 
@@ -2593,26 +2593,28 @@ function renderNeeds() {
 // ---- "Decided for you": what sessions settled without asking (`chose:` in an hq-update, a log line
 // that opens with [chose]), for three days or until you say it is fine.
 const CHOSE_RE = /^\[chose\]\s+/, CHOSE_DAYS = 3, CHOSE_SHOWN = 5;
-// What you have dealt with is in the card's seen record (`ch`: its last 20), so a phone and the Mac agree.
+// What you have dealt with is in the card's seen record (`ch`), so a phone and the Mac agree.
 const choseSeen = (t) => { const r = ui.seenCards && ui.seenCards[t.id]; return list(r && r.ch); };
+function choseRecent(t) {
+  if (!String(t.body).includes("[chose]") && !list(t.history && t.history.log).join().includes("[chose]")) return [];
+  const since = Date.now() - CHOSE_DAYS * 86400000;
+  return logEntries(t).filter((e) => CHOSE_RE.test(e.text) && Date.parse(e.date.replace(" ", "T")) >= since).map((e) => {
+    const text = e.text.replace(CHOSE_RE, ""), id = hashText(e.date + text);
+    return { t, id, key: `${t.id}|${id}`, text, date: e.date };
+  });
+}
 function choseItems() {
-  const since = Date.now() - CHOSE_DAYS * 86400000, out = [];
-  for (const t of tasks()) {
-    if (!String(t.body).includes("[chose]") && !list(t.history && t.history.log).join().includes("[chose]")) continue;
+  return tasks().filter((t) => t.id !== secId()).flatMap((t) => {
     const seen = choseSeen(t);
-    for (const e of logEntries(t)) {
-      if (!CHOSE_RE.test(e.text) || !(Date.parse(e.date.replace(" ", "T")) >= since)) continue;
-      const text = e.text.replace(CHOSE_RE, ""), id = String(hashText(e.date + text)), key = `${t.id}|${id}`;
-      if (!seen.includes(id) && taskMatches(t, text)) out.push({ t, key, text, date: e.date });
-    }
-  }
-  return out.sort((a, b) => b.date.localeCompare(a.date));
+    return choseRecent(t).filter((x) => !seen.includes(x.id) && taskMatches(t, x.text));
+  }).sort((a, b) => b.date.localeCompare(a.date));
 }
 function choseSet(key, off, quiet) {
   const [tid, id] = key.split("|"), t = taskById(tid);
   if (!t || !ui.seenCards) return;
-  const rest = choseSeen(t).filter((x) => x !== id);
-  putSeen({ [tid]: { ch: off ? rest.concat(id).slice(-20) : rest } });
+  const kept = new Set(choseRecent(t).map((x) => x.id));   // an older one no longer shows: forget it
+  const rest = choseSeen(t).filter((x) => x !== id && kept.has(x));
+  putSeen({ [tid]: { ch: (off ? rest.concat(id) : rest).slice(-200) } });
   if (off && !quiet) toast(T("Fine as it is", "就这样"), false, () => choseSet(key, false));
   render();
 }
@@ -3021,14 +3023,21 @@ const DONE_DAYS = 3;
 // Yours to do now; the ones put off (`later`, a day still to come) wait out of the counts and lanes.
 const putOff = (x) => Boolean(x.later) && x.later > dayIn(0);
 const myOpen = (t) => t.todos.filter((x) => x.state === "open" && x.owner === "me");
-// A todo that opens with what it waits for ("once the PR merges, …", "PR 合并后，…"; sessions are told
-// to write it so) can't be started yet: it stays out of the counts and lanes too, until you give it a
-// day. Not one that waits on your own doing ("看完后，…"). hq reads them the same (cards.py, waits_for).
-const WAIT_RES = [/^(?:once|after|when|as soon as)\s+(?!you\b|your\b|\w+ing\b)([^,:]{3,80}),\s+\S/i,
-  /^(?!我|你|有空|方便|看|读|跑|做|写|改|试|装|跟|问|联系|确认|核对|检查|评审)(?:等\s*)?([^，,。；：:]{2,40}?)(?:以后|之后|后|的时候|时)[，,]\s*\S/, /^等\s*([^，,。；：:]{2,40})[，,]\s*\S/];
+// A todo that opens with something it waits for ("once the PR merges, …", "PR 合并后，…"; sessions are
+// told to write it so) can't be started yet: it stays out of the counts and lanes too, until you give
+// it a day or HQ sees its PR or build finish (which dates it: watch.py). Only for what happens without
+// you, by the words in ON: one folded away by mistake costs more than one left in sight. hq reads
+// them the same (cards.py, waits_for).
+const WAIT_OWN = String.raw`我(?!的)|你|咱|有空|方便|看|读|跑|做|写|改(?!动)|试|装|安装|合并|部署|发布(?!会)|重启|打开|登录|从|跟|和|与|找|向|给|把|将|用(?!户)|问|联系|确认|核对|检查|审(?!批|核)|回复|答复|处理|填|提交|先`;
+const WAIT_ON = String.raw`合并|合入|通过|跑完|修完|结束|出来|回来|回复|答复|回信|同意|批准|发布|上线|部署|到货|到账|寄到|变绿|恢复|(?:构建|编译|测试|部署|迁移|重算|同步|发布|审批|评审|训练|CI)\s*完成?|(?:要求|通知|提出)[^，,。；]{0,16}?`;
+const WAIT_RES = [String.raw`^(?:once|after|when|as soon as)\s+(?!(?:i|you|we|my|your|there|\w+ing\s+(?:the|an?|it|this|that|these|with|on|to|up|pr|your))\b|\w+ing\s+#)([^,，]{1,60}?\s(?:merges?|merged|lands?|landed|passes|passed|finish(?:es|ed)|complete[sd]|ends|ended|repl(?:y|ies|ied)|answers|answered|approves|approved|returns|returned|ships|shipped|deploys|deployed|closes|closed|arrives|arrived|confirms|confirmed|comes|came|asks|asked|is|are|gets|goes)(?:\s[^,，]{1,40}?)?)[,，]\s*\S`,
+  String.raw`^(?:等\s*)?((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:(?:以后|之后|后)(?![的续端台面果])[，,]?|(?:的时候|时)[，,])\s*\S`,
+  String.raw`^等\s*((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:[，,]\s*|再|就)\S`]
+  .map((s) => new RegExp(s.replace("OWN", WAIT_OWN).replace("ON", WAIT_ON), "i"));
+const WAIT_URLS = [String.raw`https?://github\.com/[A-Za-z0-9_./-]+/(?:pull|issues)/(\d+)[A-Za-z0-9_./#?=&%-]*`, String.raw`https?://[A-Za-z0-9_.:/#?=&%~+-]*?([A-Za-z0-9_-]+)/?(?![A-Za-z0-9_.:/#?=&%~+-])`].map((s) => new RegExp(s, "g"));
 function waitsFor(x) {
-  if (x.due) return "";
-  const text = String(x.text).replace(/^[（(][^）)]{1,12}[）)]\s*/, "");
+  if (x.due || x.later) return "";
+  const text = String(x.text).replace(/^[（(][^）)]{1,12}[）)]\s*/, "").replace(WAIT_URLS[0], "#$1").replace(WAIT_URLS[1], "$1");
   for (const re of WAIT_RES) { const m = text.match(re); if (m) return m[1].trim(); }
   return "";
 }
@@ -3334,7 +3343,7 @@ function renderDrawer() {
   if (!ui.conv) {
     ui.convDrawn = null;
     $("#tw-conv").innerHTML = `<div class="empty tw-none">${ui.historyLoading.has(t.id) ? T("Loading…", "加载中…")
-      : T("No session on this task yet — start one with New session above.", "这个任务还没有 session——点上面的「新 session」开一个。")}</div>`;
+      : T(`No session on this task yet — start one with ${launchWord(t)} above.`, `这个任务还没有 session——点上面的「${launchWord(t)}」开一个。`)}</div>`;
     drawTaskFoot();
   } else if (ui.convDrawn !== ui.conv) { ui.convDrawn = ui.conv; drawPeek(true, ui.conv); }   // (draws the foot too)
   else drawTaskFoot();
@@ -3558,7 +3567,7 @@ function renderToday() {
   const dim = focusDim(picked);
   const fold = cols.some((l) => by[l].length);   // an empty column is a strip, still there to drop a card on
   return head + focusProjBar(picked) + filterNote(shown.length, picked.length) +
-    `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : l === "you" ? "minmax(0, 1.25fr)" : "minmax(0, 1fr)")).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim, fold })).join("")}</div>`;
+    `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : `minmax(0, ${{ you: 1.25, done: .7 }[l] || 1}fr)`)).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim, fold })).join("")}</div>`;
 }
 
 // What `hq status` found off about the task — the card behind its session, idle while the card says
@@ -7983,7 +7992,7 @@ document.addEventListener("drop", async (ev) => {
       : T(`${id} is already ${STATUS_SHORT[status] || status}, but`, `${id} 本来就是「${STATUS_SHORT[status] || status}」，但`);
     toast(now === "you" ? T(`${lead} it stays in Needs you — it has an open ask or a todo you can do now, or a session waiting on you`, `${lead}它还有没答的问题、你现在能做的待办，或有 session 停下来等你，所以留在「等你」`)
       : now === "run" ? T(`${lead} a session is working on it, so it stays in Running`, `${lead}有 session 在干活，所以留在「在跑」`)
-      : T(`${lead} it stays in ${LANE_NAME[now]}`, `${lead}它留在「${LANE_NAME[now]}」`));
+      : T(`${lead} it is in ${LANE_NAME[now]}: ${laneWhy(taskById(id), now)}`, `${lead}它在「${LANE_NAME[now]}」：${laneWhy(taskById(id), now)}`));
   }
 });
 

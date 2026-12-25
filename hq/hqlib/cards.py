@@ -67,20 +67,27 @@ def put_off(t):
     return str(t.get("later") or "") > dt.date.today().isoformat()
 
 
-_WAITS_RES = (
-    re.compile(r"^(?:once|after|when|as soon as)\s+(?!you\b|your\b|\w+ing\b)([^,:]{3,80}),\s+\S", re.I),
-    re.compile(r"^(?!我|你|有空|方便|看|读|跑|做|写|改|试|装|跟|问|联系|确认|核对|检查|评审)(?:等\s*)?([^，,。；：:]{2,40}?)(?:以后|之后|后|的时候|时)[，,]\s*\S"),
-    re.compile(r"^等\s*([^，,。；：:]{2,40})[，,]\s*\S"),
+# The board's own copies are in board.js (WAIT_OWN …); a test keeps them the same.
+WAIT_OWN = r"我(?!的)|你|咱|有空|方便|看|读|跑|做|写|改(?!动)|试|装|安装|合并|部署|发布(?!会)|重启|打开|登录|从|跟|和|与|找|向|给|把|将|用(?!户)|问|联系|确认|核对|检查|审(?!批|核)|回复|答复|处理|填|提交|先"
+WAIT_ON = r"合并|合入|通过|跑完|修完|结束|出来|回来|回复|答复|回信|同意|批准|发布|上线|部署|到货|到账|寄到|变绿|恢复|(?:构建|编译|测试|部署|迁移|重算|同步|发布|审批|评审|训练|CI)\s*完成?|(?:要求|通知|提出)[^，,。；]{0,16}?"
+WAIT_SRC = (
+    r"^(?:once|after|when|as soon as)\s+(?!(?:i|you|we|my|your|there|\w+ing\s+(?:the|an?|it|this|that|these|with|on|to|up|pr|your))\b|\w+ing\s+#)([^,，]{1,60}?\s(?:merges?|merged|lands?|landed|passes|passed|finish(?:es|ed)|complete[sd]|ends|ended|repl(?:y|ies|ied)|answers|answered|approves|approved|returns|returned|ships|shipped|deploys|deployed|closes|closed|arrives|arrived|confirms|confirmed|comes|came|asks|asked|is|are|gets|goes)(?:\s[^,，]{1,40}?)?)[,，]\s*\S",
+    r"^(?:等\s*)?((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:(?:以后|之后|后)(?![的续端台面果])[，,]?|(?:的时候|时)[，,])\s*\S",
+    r"^等\s*((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:[，,]\s*|再|就)\S",
 )
+WAIT_URLS = (r"https?://github\.com/[A-Za-z0-9_./-]+/(?:pull|issues)/(\d+)[A-Za-z0-9_./#?=&%-]*", r"https?://[A-Za-z0-9_.:/#?=&%~+-]*?([A-Za-z0-9_-]+)/?(?![A-Za-z0-9_.:/#?=&%~+-])")
+_WAIT_RES = [re.compile(x.replace("OWN", WAIT_OWN, 1).replace("ON", WAIT_ON, 1), re.I | re.A) for x in WAIT_SRC]
 
 
 def waits_for(t):
     """What a parsed todo opens by waiting for ("once the PR merges, …"), or "". It can't be started
-    yet, so it isn't owed; a date from the user makes it one to do. The board's waitsFor (board.js)."""
-    if t.get("due"):
+    yet, so it isn't owed; a date makes it one to do: the user's, or `hq watch`'s when the PR or
+    build it names is done. The board's waitsFor (board.js)."""
+    if t.get("due") or t.get("later"):
         return ""
     text = re.sub(r"^[（(][^）)]{1,12}[）)]\s*", "", str(t.get("text") or ""))
-    return next((m.group(1).strip() for m in (r.match(text) for r in _WAITS_RES) if m), "")
+    text = re.sub(WAIT_URLS[1], r"\1", re.sub(WAIT_URLS[0], r"#\1", text))
+    return next((m.group(1).strip() for m in (r.match(text) for r in _WAIT_RES) if m), "")
 
 
 def todo_fields(t):
