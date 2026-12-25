@@ -187,7 +187,7 @@ function startMode() {
 const ui = {
   board: null, sessions: [], peekOpen: new Set(), peeks: {}, hlSession: null, hlTimer: 0,
   conv: null, twView: "conv", askFold: new Set(),   // the open task's window: its conversation, the half a narrow one shows, folded questions
-  drafts: {}, wakeDraft: {}, attBusy: new Map(), outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
+  drafts: {}, wakeDraft: {}, attBusy: new Map(), outbox: {}, obTimer: {}, obTurn: {}, statusPending: {}, statusSeq: {}, statusMore: null, statusQ: {}, readNo: 0, readDone: 0, hqOpen: new Set(), filter: "", busy: false, modal: null, recent: [], undoFn: null, msgOpen: new Set(), extraOpen: new Set(), kcReply: new Map(), atts: {}, sending: new Set(), resuming: new Set(), launching: new Set(), resumeMenu: null, orcaAsk: null, resolving: new Set(), picks: {}, moreRes: new Set(), showLater: new Set(), handed: {}, handing: new Set(), noteOpen: new Set(), noteMoving: new Set(), history: {}, historyLoading: new Set(), histAll: new Set(), adding: new Set(), logAll: new Set(), resOpen: new Set(), projOpen: false, doneOpen: new Set(), refMore: new Set(),
   mode: startMode(),
   // The task open in the side drawer ("@sessions": the list of live sessions), and whether the
   // boards show a column of recently finished tasks.
@@ -1537,6 +1537,12 @@ function doTarget(t) {
 // A session on the task that could take the todo but is stopped on a prompt: the todo waits for
 // it rather than going to a second, new session.
 const doBlocked = (t) => liveFor(t.id).filter(canMessage).find(onPrompt) || null;
+// Types a message into a session, answering { unsure, error } when no turn was seen to start or the
+// Mac gave no answer: it may well be there, so it counts as given. Sending it again could deliver it
+// twice. Only what surely didn't go in throws.
+const sendOnce = (s, text, queue) => apiObj("send", { session: s.sessionId, text, queue, outbox: true, ...sendExtra(s) })
+  .catch((e) => { if (e.lost) return { unsure: true, error: String(e.message || e) }; throw e; });
+
 // Hand a task something to do: as a message to its live session (queued when it is busy), or
 // to a new session started the way "New session" would, when none can take one. Nothing goes to
 // a session stopped on a prompt. `key` marks the button that asked, so it can say who got it.
@@ -1550,10 +1556,7 @@ async function handOff(t, key, message, prompt, started) {
     const s = doTarget(t);
     if (s) {
       const busy = s.state === "busy";
-      // Typed in with no turn seen to start, or no answer from the Mac: it may well be there, so it
-      // counts as given. Sending it again could deliver it twice.
-      const r = await apiObj("send", { session: s.sessionId, text: message, queue: busy, outbox: true, ...sendExtra(s) })
-        .catch((e) => { if (e.lost) return { unsure: true, error: String(e.message || e) }; throw e; });
+      const r = await sendOnce(s, message, busy);
       got = { session: s.sessionId };
       ui.handed[key] = { to: s.title || s.project, at: Date.now() };
       if (r.unsure) return toast(T(`May not have gone in: ${r.error || ""}`, `可能没提交：${r.error || ""}`), true), got;
@@ -1685,7 +1688,7 @@ function render() {
   // (Scheduled has none: its jobs are only read while that page is showing.)
   // Projects & duties counts the open tasks, as All did.
   const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0 };
-  $("#mode").innerHTML = [["today", "Focus"], ["projects", T("Projects & duties", "项目与职责")], ["needs", "Needs you"], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
+  $("#mode").innerHTML = [["today", "Focus"], ["projects", T(`Projects<span class="wide"> &amp; duties</span>`, `项目<span class="wide">与职责</span>`)], ["needs", "Needs you"], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
   $("#needs").hidden = ui.mode !== "needs";
@@ -3069,7 +3072,7 @@ function kcardSessions(t, opt) {
     const r = earlierSessions(t)[0];
     return `<div class="kc-sess"><span class="line idle">${T("No session", "没有 session")}</span>
       ${r ? resumeSplit(t, r, "go", " · " + (r.title || r.sessionId.slice(0, 8)) + ", " + ago(r.lastAt)) : ""}
-      <button class="go" data-action="launch" data-task="${esc(t.id)}" title="${T(`Start a session on this task (${PLACES[launchPlace()]})`, `为这个任务新开 session（${PLACES[launchPlace()]}）`)}">${T("New", "新开")}</button></div>`;
+      <button class="go" data-action="launch" data-task="${esc(t.id)}" ${ui.launching.has(t.id) ? "disabled" : ""} title="${T(`Start a session on this task (${PLACES[launchPlace()]})`, `为这个任务新开 session（${PLACES[launchPlace()]}）`)}">${ui.launching.has(t.id) ? T("Starting…", "正在开…") : T("New", "新开")}</button></div>`;
   }
   const order = { waiting: 0, busy: 1 };
   const rank = (s) => order[liveState(s)] ?? (bgRunning(s) ? 2 : 3);
@@ -3675,7 +3678,7 @@ function launchSplit(t) {
   // The same task can be drawn twice (a board, and the drawer over it): each menu gets its own radio group.
   const group = `place-${t.id}-${(launchSplit.n = (launchSplit.n || 0) + 1)}`;
   return `<span class="launch">
-    <button class="btn small primary" data-action="launch" data-task="${esc(t.id)}" title="${esc(T(`Start a Claude Code session on this task in ${launchDir(t) || "(no directory yet)"} (${PLACES[launchPlace()]}) — it starts bound, reads the card and reports`, `在 ${launchDir(t) || "（还没有目录）"} 里为这个任务新开一个 Claude Code session（${PLACES[launchPlace()]}）——一启动就绑定，读卡后汇报`))}">${T("New session", "新 session")}</button><button class="btn small primary caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(t.id)}" title="${T("Where new sessions open, and how", "新 session 开在哪里、怎么开")}" aria-expanded="${open}">▾</button>
+    <button class="btn small primary" data-action="launch" data-task="${esc(t.id)}" ${ui.launching.has(t.id) ? "disabled" : ""} title="${esc(T(`Start a Claude Code session on this task in ${launchDir(t) || "(no directory yet)"} (${PLACES[launchPlace()]}) — it starts bound, reads the card and reports`, `在 ${launchDir(t) || "（还没有目录）"} 里为这个任务新开一个 Claude Code session（${PLACES[launchPlace()]}）——一启动就绑定，读卡后汇报`))}">${ui.launching.has(t.id) ? T("Starting…", "正在开…") : T("New session", "新 session")}</button><button class="btn small primary caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(t.id)}" title="${T("Where new sessions open, and how", "新 session 开在哪里、怎么开")}" aria-expanded="${open}">▾</button>
     ${open ? `<div class="menu">
       <div class="mh">${T("Open new sessions in", "新 session 开在")}</div>
       ${Object.entries(PLACES).map(([k, v]) => `<label><input type="radio" name="${esc(group)}" data-action="launch-place" value="${k}" ${launchPlace() === k ? "checked" : ""}> ${v}</label>`).join("")}
@@ -6234,6 +6237,7 @@ const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, 
 // keepExtra: leave the task's shared note for later (All as recommended sends only some asks).
 // opt.note ({text, atts}): said after the answers, taken from the asking session's message box —
 // where it goes back if they don't get out. opt.push: into the session now, queued if it is busy.
+const maybeSent = (s, r) => T(` · may not have gone in to ${s.title || s.project}, check its terminal: ${r.error || ""}`, ` · 可能没提交给 ${s.title || s.project}，去它的终端看一眼：${r.error || ""}`);
 async function resolveAll(taskId, ids, keepExtra, opt = {}) {
   const t = taskById(taskId);
   const asks = t ? openAsks(t).filter((a) => ids.includes(a.id) && !ui.resolving.has(a.id)) : [];
@@ -6267,6 +6271,7 @@ async function resolveAll(taskId, ids, keepExtra, opt = {}) {
       bySession.set(sid, (bySession.get(sid) || []).concat([x]));
     }
     const sent = [];
+    let unsure = false;
     let noted = !extra;   // the note went out, or was put somewhere to send later
     for (const [sid, xs] of bySession) {
       const s = xs[0].target;
@@ -6274,9 +6279,10 @@ async function resolveAll(taskId, ids, keepExtra, opt = {}) {
       if (also) noted = true;
       try {
         for (const x of xs) if (x.res !== "snooze") await api("delivered", { id: x.a.id, session: sid });
-        await api("send", { session: sid, text: withExtra(pushMessageAll(xs), also), queue: Boolean(s && s.state === "busy"), ...sendExtra(s) });
+        const r = await sendOnce(s, withExtra(pushMessageAll(xs), also), s.state === "busy");
         sent.push(...xs);
-        msg += ` · ${s && s.state === "busy" ? T("queued for", "已排队给") : T("sent to", "已发给")} ${s ? s.title || s.project : sid}`;
+        if (r.unsure) { unsure = true; msg += maybeSent(s, r); }
+        else msg += ` · ${s.state === "busy" ? T("queued for", "已排队给") : T("sent to", "已发给")} ${s.title || s.project}`;
       } catch (e) {
         for (const x of xs) { try { await api("delivered", { id: x.a.id, session: sid, undo: true }); } catch (e2) { /* best effort */ } }
         msg += T(` · couldn't reach the session (${e.message || e}); it gets the answers with your next message there`, ` · 联系不上 session（${e.message || e}）；你下次给它发消息时会一起带上这些回答`);
@@ -6284,7 +6290,7 @@ async function resolveAll(taskId, ids, keepExtra, opt = {}) {
       }
     }
     if (!noted) { parkExtra(extra, shared.sessionId); msg += T(" · your note is in its message box", " · 补充的内容挪到了它的消息框里"); }
-    toast(msg, false, async () => {
+    toast(msg, unsure, async () => {
       // Reopen everything first, then put the notes back — a refresh in between would prune
       // drafts of asks that are still closed.
       for (const x of done) {
@@ -6399,14 +6405,16 @@ document.addEventListener("click", async (ev) => {
         const made = await answerAsk(a, d.res, note);
         delete ui.picks[d.id]; ui.moreRes.delete(d.id);
         let msg = T(`${d.id} → ${d.res === "todo" ? "@me todo" : d.res}`, `${d.id} → ${(RESOLUTIONS.concat(MORE_RESOLUTIONS).find((r) => r[0] === d.res) || [])[1] || d.res}`);
+        let unsure = false;
         if (push) {
           // Mark first: the message starts a turn at once, and that turn's hook must not inject
           // the same answer again. Unmark if the message never got there.
           try {
             // (Later is not an answer: nothing to keep the hook from repeating.)
             if (d.res !== "snooze") await api("delivered", { id: d.id, session: target.sessionId });
-            await api("send", { session: target.sessionId, text: withExtra(pushMessage(a, d.res, note), extra), queue: target.state === "busy", ...sendExtra(target) });
-            msg += ` · ${target.state === "busy" ? T("queued for", "已排队给") : T("sent to", "已发给")} ${target.title || target.project}`;
+            const r = await sendOnce(target, withExtra(pushMessage(a, d.res, note), extra), target.state === "busy");
+            unsure = Boolean(r.unsure);
+            msg += unsure ? maybeSent(target, r) : ` · ${target.state === "busy" ? T("queued for", "已排队给") : T("sent to", "已发给")} ${target.title || target.project}`;
           } catch (e) {
             try { await api("delivered", { id: d.id, session: target.sessionId, undo: true }); } catch (e2) { /* best effort */ }
             msg += T(` · couldn't reach the session (${e.message || e}); it gets the answer with your next message there`, ` · 联系不上 session（${e.message || e}）；你下次给它发消息时会一起带上这个回答`);
@@ -6415,7 +6423,7 @@ document.addEventListener("click", async (ev) => {
         }
         // Undo reopens the ask; an answer already typed into a session cannot be taken back.
         // Reopen first: a refresh while the ask is still closed would prune the restored note.
-        toast(msg, false, async () => {
+        toast(msg, unsure, async () => {
           try {
             if (made && made.snoozed) await api("snooze", { id: d.id, until: "" });
             else { await api("reopen", { id: d.id }); await dropMadeTodo(made); }
@@ -7038,19 +7046,27 @@ document.addEventListener("click", async (ev) => {
     case "launch": {
       ui.launchMenu = null;
       const t = taskById(d.task);
-      if (!t) return;
+      // Locked from the click until the board has had time to show the new session: a second click
+      // would start another one on the task.
+      if (!t || ui.launching.has(t.id)) return;
+      ui.launching.add(t.id);
+      render();
+      const free = () => { ui.launching.delete(t.id); render(); };
       let dir = "";
-      try { dir = await ensureLaunchDir(t); } catch (e) { return toast(String(e.message || e), true); }
-      if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
+      try { dir = await ensureLaunchDir(t); } catch (e) { free(); return toast(String(e.message || e), true); }
+      if (!dir) return free(), toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
       const place = launchPlace();
       try {
         const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t), skip: skipPerms(), focus: !stayOnBoard() });
-        if (r.cancelled) return;
+        if (r.cancelled) return free();
         toast(r.answerIn ? ANSWER_THERE(r) : place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
           : stayOnBoard() ? T(`Started on ${t.id} — it reads the card and reports here`, `已为 ${t.id} 开了 session——它会读任务卡，在这里汇报`) : T(`Started in ${PLACES[place]} on ${t.id} — it reads the card and reports`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——它会读任务卡并汇报`));
         stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
-      } catch (e) { toast(String(e.message || e), true); }
-      setTimeout(() => refresh(), 2500);
+      } catch (e) {
+        if (!e.lost) { free(); setTimeout(() => refresh(), 2500); return toast(String(e.message || e), true); }
+        toast(T(`A session may have started: ${e.message || e}`, `session 可能已经开了：${e.message || e}`), true);
+      }
+      setTimeout(async () => { try { await refresh(); } finally { free(); } }, 2500);
       return;
     }
     case "attach": {
@@ -7479,7 +7495,7 @@ function slashPick(i) {
   document.execCommand("insertText", false, `/${x.name} `);
 }
 document.addEventListener("keydown", (ev) => {
-  if (!ui.slash || ev.isComposing || !slashBox() || $("#slash")?.hidden !== false) return;
+  if (!ui.slash || ev.isComposing || ev.keyCode === 229 || !slashBox() || $("#slash")?.hidden !== false) return;
   // With a modifier these keys keep their own meaning (Shift-Tab back, Shift-↑ to select…).
   if (ev.metaKey || ev.ctrlKey || ev.altKey || (ev.shiftKey && ev.key !== "Escape")) return;
   const n = ui.slash.items.length, sel = ui.slash.sel;
@@ -7659,6 +7675,9 @@ function submitButtonOf(el) {
 }
 document.addEventListener("keydown", async (ev) => {
   const el = ev.target;
+  // Esc that drops an IME's candidates (Pinyin) is the IME's: it closes nothing here. WebKit ends the
+  // composition before the key arrives, which then has only its code (229) to tell.
+  if (ev.key === "Escape" && (ev.isComposing || ui.composing || ev.keyCode === 229)) return;
   if (ev.key === "Escape" && ui.finishAsk) { ev.preventDefault(); return answerFinishAsk(null); }
   if (ev.key === "Escape" && ui.closeAsk) { ev.preventDefault(); return ui.closeAsk.busy ? undefined : endCloseAsk(); }
   if (ev.key === "Escape" && ui.dateMenu) { ev.preventDefault(); ui.dateMenu = null; return render(); }
@@ -7673,7 +7692,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.modal && ui.modal.pop) { ev.preventDefault(); ui.modal.pop = null; return drawPeek(false); }
   if (ev.key === "Escape" && ui.modal) { ev.preventDefault(); return closePeek(); }
   if (ev.key === "Escape" && ui.settings) { ev.preventDefault(); return closeSettings(); }
-  if (ev.key === "Escape" && ui.drawer && !ev.isComposing && !ui.composing && ev.keyCode !== 229 && (el.closest("#tw-foot, #tw-conv") || !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) { ev.preventDefault(); ui.drawer = null; return render(); }
+  if (ev.key === "Escape" && ui.drawer && (el.closest("#tw-foot, #tw-conv") || !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) { ev.preventDefault(); ui.drawer = null; return render(); }
   if (ev.key === "Escape" && el.tagName === "TEXTAREA" && el.dataset.session && !(ui.drafts[el.dataset.key] || "").trim()) {
     ui.msgOpen.delete(el.dataset.session); kcReplyClose(el.dataset.session); el.blur(); return render();
   }

@@ -2,6 +2,7 @@
 comments on Jira issues and Confluence pages."""
 import contextlib
 import datetime as dt
+import difflib
 from .compat import fcntl
 import hashlib
 import json
@@ -709,10 +710,48 @@ def draft_parse(code):
     return meta, "\n".join(lines[i:]).strip("\n").rstrip()
 
 
+# What a draft names, and the words any two messages to one person share.
+DRAFT_REF_RE = re.compile(r"https?://[^\s)\]>]+|\b[A-Z][A-Z0-9]+-\d+\b|(?:\bPR\s*#?|#)\d+", re.I)
+DRAFT_COMMON = set("a an and are as at be by can could do for from have hello hey hi i in is it me my of on or please so "
+                   "thank thanks that the this to was we will with would you your 你好 您好 谢谢 帮我 我看 看一 一下 麻烦".split())
+
+
+def draft_words(s):
+    """Its words, in order; Chinese by pairs of characters, as it has no spaces."""
+    out = []
+    for w in re.findall(r"[\u3400-\u9fff]+|[^\W\u3400-\u9fff]+", str(s).casefold()):
+        out += [w[i:i + 2] for i in range(max(1, len(w) - 1))] if "\u3400" <= w[0] <= "\u9fff" else [w]
+    return [w for w in out if w not in DRAFT_COMMON]
+
+
+def draft_refs(s):
+    """The PRs, issues and links it names; "PR 12" and the link to it are one."""
+    out = set()
+    for r in DRAFT_REF_RE.findall(s):
+        m = re.search(r"/(?:pull|issues)/(\d+)|/browse/([A-Z][A-Z0-9]+-\d+)|^(?:PR\s*)?#?(\d+)$", r, re.I)
+        n = m and (m.group(1) or m.group(3))
+        out.add("#" + n if n else (m.group(2) if m else r.rstrip(".,;:!?。，")).casefold())
+    return out
+
+
+def draft_version(old, new):
+    """Whether `new` reads as `old` rewritten, not as another message to the same person. In doubt it
+    is another: two drafts are seen and one dropped, a lost one is not missed."""
+    was, now = draft_refs(old), draft_refs(new)
+    if was and now and not was & now:
+        return False
+    a, b = draft_words(old), draft_words(new)
+    if not a or not b:
+        return False
+    alike = sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+    return alike / (len(a) * len(b)) ** 0.5 >= 0.45
+
+
 def take_drafts(text, task, sid):
     """The drafts in a session's reply (Zulip, Jira, Confluence, email) go under its task, to be sent from there. The same text again is not a
     second draft; a new version takes the place of the one before, unless the user changed, sent or
-    dropped that, or it isn't clear which one it is a version of. Returns how many went in."""
+    dropped that, it reads as another message, or it isn't clear which one it is a version of.
+    Returns how many went in."""
     found = []
     for b in hq_blocks(text, ("draft",)):
         meta, body = draft_parse(b["body"])
@@ -741,7 +780,8 @@ def take_drafts(text, task, sid):
             if len(old) != len(fresh):
                 old = []            # which is a version of which can't be told: keep them all
             for i, (_, to, body, mail) in enumerate(fresh):
-                if old:
+                # (An email's subject has said already that it is the same one.)
+                if old and (ch == "email" or draft_version(old[i]["body"], body)):
                     old[i].update(body=body, first=body, at=now_iso(), **mail)
                     if (old[i].get("err") or {}).get("kind") != "who":
                         old[i]["err"] = None

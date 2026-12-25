@@ -34,6 +34,10 @@ WATCH_LATE_EST = 2          # × Jenkins' own estimate, when it gave none
 WATCH_LATE_MIN = 1800       # an estimate of a minute says nothing at two
 EXPECT_RE = re.compile(r"(?:^|\s)[~～]\s*(\d+(?:\.\d+)?)\s*(?:(m|mins?|minutes?|分钟)|(h|hrs?|hours?|小时)|(d|days?|天))(?=\s|$)", re.I)
 FINAL = ("done", "failed", "drop", "none")     # none: the link leads nowhere (404)
+# A 404 is believed only when it stays: a build just queued, a server restarting or a login that
+# lapsed says it too.
+WATCH_GONE_SECONDS = 1800
+WATCH_GONE_LOOKS = 3
 
 
 def watch_path():
@@ -199,6 +203,15 @@ def _late(item, now):
     return bool(item.get("est")) and ran > max(WATCH_LATE_EST * item["est"], WATCH_LATE_MIN)
 
 
+def _gone(old, r, now):
+    """A 404 so far: {"since", "n"} while it isn't to be believed yet, else None."""
+    if r["outcome"] != "none" or old.get("state") == "none":
+        return None
+    g = old.get("gone") if isinstance(old.get("gone"), dict) else {}
+    g = {"since": g.get("since") or dt.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds"), "n": (g.get("n") or 0) + 1}
+    return None if g["n"] >= WATCH_GONE_LOOKS and now - _epoch(g["since"]) >= WATCH_GONE_SECONDS else g
+
+
 def _close_todos(items, results, closed):
     """Ticks the todos that only waited for what just finished, as autoclose does (which the user may
     have off). `closed`: autoclose's record; a todo reopened after a close is left alone."""
@@ -242,7 +255,11 @@ def _watch_run(now):
     found = autoclose_lookup(list(ask.values()), errors, checks=True) if ask else {}
     stamp = dt.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
     fresh = []
-    answer = lambda w: known.get(f"{w['task']} {w['key']}") or found.get(w["key"]) or {"outcome": "open"}
+    # What each says now: one not found for the first times is still waited for.
+    says = {k: known.get(k) or found.get(w["key"]) for k, w in want.items()}
+    gone = {k: _gone(before.get(k) or {}, r, now) for k, r in says.items() if r}
+    says.update({k: {"outcome": "open", "why": says[k]["why"]} for k, g in gone.items() if g})
+    answer = lambda w: says.get(f"{w['task']} {w['key']}") or {"outcome": "open"}
     links = {}                  # (task, todo): the links it waits for
     for w in want.values():
         for t in w["todos"]:
@@ -253,10 +270,13 @@ def _watch_run(now):
         items, looked = st["items"], _epoch(st.get("at"))
         for k, w in want.items():
             old = items.get(k) or {}
-            r = known.get(k) or found.get(w["key"])
+            r = says[k]
             it = dict(old, **w)
             it.setdefault("added", stamp)
-            if r:
+            if gone.get(k):
+                it["gone"] = gone[k]
+            elif r:
+                it.pop("gone", None)
                 it.update(state="running" if r["outcome"] == "open" else r["outcome"], why=r["why"],
                           **{x: r.get(x) for x in ("started", "finished", "est", "checks", "result_name")})
                 if r.get("final"):
@@ -285,7 +305,7 @@ def _watch_run(now):
                                "status": "quiet" if stale else "new"}
                 if not stale:
                     fresh.append(it)
-            elif _late(it, now) and not it.get("late"):
+            elif _late(it, now) and not it.get("late") and not it.get("gone"):
                 it["late"] = True
                 it["event"] = {"state": "late", "why": it.get("why") or "", "at": stamp, "status": "new", "todos": ready}
         old_day = now - WATCH_KEEP_DAYS * 86400
@@ -308,7 +328,7 @@ def _watch_run(now):
     ticks = [it for it in fresh if it["event"]["todos"]]
     if ticks:
         had = set(closed)
-        results = dict(found, **{want[k]["key"]: r for k, r in known.items()})
+        results = {want[k]["key"]: r for k, r in says.items() if r}
         _close_todos(ticks, results, closed)
         if set(closed) - had:
             save_autoclose(closed={k: closed[k] for k in set(closed) - had})

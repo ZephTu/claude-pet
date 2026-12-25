@@ -56,6 +56,24 @@ public enum BoardSend {
         return "'" + clean.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
+    /// Whether an AppleScript that types into a tab and then failed may have typed all the same. Not
+    /// when it found no such tab, or was refused before its first line: automation not allowed (-1743),
+    /// the app not running (-600, -609) or not openable (-10810), a script that doesn't compile. Anything
+    /// else (a time-out above all, -1712) can come after the text went in.
+    public static func scriptMayHaveTyped(out: String, err: String) -> Bool {
+        if out.contains("notfound") || err.contains("syntax error") { return false }
+        return !["(-1743)", "(-600)", "(-609)", "(-10810)"].contains { err.contains($0) }
+    }
+
+    /// Whether a failed `orca terminal send --json` may have typed all the same: not when Orca answered
+    /// that it didn't.
+    public static func orcaMayHaveTyped(_ output: String) -> Bool {
+        guard let data = output.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any], root["ok"] as? Bool == false
+        else { return true }
+        return output.contains("retry-request")
+    }
+
     /// Orca's `terminal send --json` receipt for an agent prompt lists the stages it has seen:
     /// `input_accepted`, then `turn_started`. True when there is such a receipt and it stops short
     /// of a turn (typed, but not shown to have gone in — `--wait-submit` timing out still exits
