@@ -197,7 +197,7 @@ def repeated_todos(todos, picked, changes, adds, bad=None):
     return problems
 
 
-def apply_update(card, block, via="session", change=None, settle=True, hold=False, partial=False, room=NEW_TASKS_MAX):
+def apply_update(card, block, via="session", change=None, settle=True, hold=False, partial=False, room=NEW_TASKS_MAX, going=None):
     """Apply an hq-update block — the card changes a session writes in its reply instead of running
     `hq log/set/ref/addtodo/todo` one tool call at a time. Every such call is another model round trip
     that re-reads the whole conversation; the block costs a few output tokens.
@@ -219,6 +219,7 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
     (id, title, made) each, or ("", title, why not), "hands" the (task, text, background, start) its `to:` lines hand to other tasks — for the caller to
     do (together.hand_over), once it holds no card's lock. `room`: how many new tasks it may still make. `settle`: let such a tick take the task out of waiting-on-me (the Stop
     hook passes False and decides once for the whole reply)."""
+    going = set() if going is None else going
     entries = update_lines(block)
     if entries and all(v and is_placeholder(v) for _, v in entries):
         return []
@@ -229,13 +230,13 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
             block, held = hold_close(card, block)
             entries = update_lines(block)
         wrote, bad, tasks, hands, failed, starts = {}, set(), [], [], [], []
-        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts)
+        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts, going=going)
         applied = [] if problems else entries
         refused = sorted({entries[i][0] or "?" for i in bad}) if problems else []
         if problems and partial:
             # Every problem is pinned to its line (bad); the rest is applied without them.
             rest = [e for i, e in enumerate(entries) if i not in bad]
-            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts) if rest else []
+            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts, going=going) if rest else []
             if more:      # a line that only fails beside others' absence: nothing written, say so
                 problems += [p for p in more if p not in problems]
                 refused = sorted({k or "?" for k, _ in entries})
@@ -254,7 +255,7 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         return problems
 
 
-def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None, room=NEW_TASKS_MAX, hands=None, failed=None, starts=None):
+def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None, room=NEW_TASKS_MAX, hands=None, failed=None, starts=None, going=None):
     """`wrote`, a dict, gets a count for each kind of change actually made — next, state, todo,
     done, drop, change, log, ref, workdir, project — for the Stop hook's echo to the user. What
     was already there (a todo or log line repeated, the same next) is not counted. `bad`, a set,
@@ -266,7 +267,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
     watches, unwatches, spins, spun, over = [], [], [], None, []
-    going = set()          # the tasks `to!:` lines have a session started on
+    going = set() if going is None else going       # what the reply has a session started on
     about = None           # the background of the last task: / to: line; False when that one was refused,
                            # "told" once that is said
     unowned = set()        # `todo:` lines that named no owner, by index
@@ -371,7 +372,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
             if isinstance(h, str):
                 flag(f"`{k}: {v}` — {h}")
             elif k == "to!" and h[0] not in going and len(going) >= NEW_TASKS_MAX:
-                flag(f"`to!: {v}` — at most {NEW_TASKS_MAX} tasks a reply get a session; write it in the next one if the user wants it")
+                flag(f"`to!: {v}` — at most {NEW_TASKS_MAX} sessions are started a reply; write it in the next one if the user wants it")
             else:
                 going |= {h[0]} if k == "to!" else set()
                 about = []
@@ -387,11 +388,15 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                 flag(f"`task!: {v}` — a session starts on it at once: write `=> <why it came up, what done looks like> => <its first step>`")
             else:
                 from .focus import _title_key, spun_from
+                if k == "task!" and _title_key(title) not in going and len(going) >= NEW_TASKS_MAX:
+                    flag(f"`task!: {title}` — at most {NEW_TASKS_MAX} sessions are started a reply; write it in the next one if the user wants it")
+                    continue
                 spun = spun_from(parse_card(card)) if spun is None else spun
                 new = _title_key(title) not in spun      # (one made already takes no room: the line came twice)
                 if new and room <= 0:
                     flag(f"`task: {title}` — at most {NEW_TASKS_MAX} new tasks a reply; write it in the next one if the user wants it")
                 else:
+                    going |= {_title_key(title)} if k == "task!" else set()
                     if new:
                         room -= 1
                         spun[_title_key(title)] = ("", "")

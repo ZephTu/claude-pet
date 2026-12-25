@@ -168,11 +168,13 @@ def continue_task(card, title=None):
                 lines[d[0] + 1:d[1]] = content + [""]
         s, d = section_span(src, "background"), section_span(lines, "background")
         if s and s not in (section_span(src, "goal"), section_span(src, "status")):     # (`## 目标 / 背景`: copied)
-            at = background_place(lines)
-            if d:
+            at, skip = background_place(lines), 0
+            if d and d in (section_span(lines, "goal"), section_span(lines, "status")):
+                at, skip = d[1], 1          # the template has them in one: under what was just copied there
+            elif d:
                 at = d[0]
                 del lines[d[0]:d[1]]
-            lines[at:at] = "\n".join(src[s[0]:s[1]]).rstrip().split("\n") + [""]
+            lines[at:at] = "\n".join(src[s[0] + skip:s[1]]).rstrip().split("\n") + [""]
         todos = open_todo_lines(src)
         if todos:
             d = section_span(lines, "todo")

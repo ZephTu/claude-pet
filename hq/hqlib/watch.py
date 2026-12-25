@@ -452,6 +452,15 @@ def task_session(tid, state=None):
     return (live, True) if live else (mine[0][0] if mine else None, False)
 
 
+def session_there(tid):
+    """(session, there): as task_session, with one bound in the last two minutes counted as there: it
+    is still starting up, and isn't seen running yet."""
+    state = load_state()
+    sid, live = task_session(tid, state)
+    new = next((s for s, d in state.items() if isinstance(d, dict) and d.get("task") == tid and _epoch(d.get("bound_at")) > time.time() - 120), None)
+    return (new, True) if new and not live else (sid, live)
+
+
 def _outdated(it, cards):
     """A task's result not told yet that no longer holds: reopened since, or done where it was late.
     The next look settles it (`_watch_run`); until then it isn't news."""
@@ -491,7 +500,8 @@ def to_tell(lang="en"):
         if not live or sid != h["session"]:
             continue
         # The user wrote to it in the meantime: that prompt told it of the new todo (not of its background).
-        if not h.get("background") and todo_key({"owner": "claude", "text": h["text"]}) in ((state.get(sid) or {}).get("card_seen") or {}).get("todos", []):
+        # One that was starting up read both on the card.
+        if (h.get("starting") or not h.get("background")) and todo_key({"owner": "claude", "text": h["text"]}) in ((state.get(sid) or {}).get("card_seen") or {}).get("todos", []):
             continue
         t = next((t for t in out if t["session"] == sid), None)
         if not t:

@@ -3408,13 +3408,42 @@ assert len(h) == 1 and h[0]["background"] is True, h
 PY
 rm -f "$HOME/.claude/pet/sessions/$OWL.json"; "$HQ" unbind --session "$OWL" >/dev/null
 OWM=""; for i in 1 2 3 4; do OWM="$OWM $("$HQ" new "Own many $i" --workdir "$T/repo-a" --no-focus | head -1)"; done
-ownr "$(for i in $OWM; do printf 'to!: %s => go\\n' "$i"; done)" >/dev/null
-python3 -c 'import json,sys; assert len(json.load(open(sys.argv[1])))==3' "$STARTS" && owntold | grep -q "at most 3 tasks a reply" && ok "to!: at most three tasks a reply get a session" || fail "to! cap: $(cat "$STARTS")"
+stop "$OWS" "$(printf 'ok\n'; for i in $OWM; do printf '```hq-update\nto!: %s => go\n```\n' "$i"; done)" >/dev/null
+python3 -c 'import json,sys; assert len(json.load(open(sys.argv[1])))==3' "$STARTS" && owntold | grep -q "at most 3 sessions are started a reply" && ok "to!: at most three sessions a reply, over all its blocks" || fail "to! cap: $(cat "$STARTS")"
 rm -f "$STARTS"; for i in $OWM; do "$HQ" set "$i" status=done >/dev/null; done
 "$HQ" unbind --session "$OWS" >/dev/null; ownb "$OWP" >/dev/null; out="$(ownb "$i" || true)"
 echo "$out" | grep -q "$i is done: ask the user" && ! echo "$out" | grep -q "to!:" && ok "bind from inside to a closed task: ask the user, not hand it over" || fail "bind closed: $out"
-cp "$T/root/templates/TASK.md" "$AC/tpl.md"; printf '\n## Background\n<what to know>\n' >> "$T/root/templates/TASK.md"
-OWR="$("$HQ" continue "$OWQ" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"; cp "$AC/tpl.md" "$T/root/templates/TASK.md"; OWRC="$(ls "$T"/root/tasks/"$OWR"-*/TASK.md)"
+"$HQ" unbind --session "$OWS" >/dev/null; "$HQ" bind "$OWP" --session "$OWS" >/dev/null; owntold >/dev/null
+OWV="$("$HQ" new "Own V" --workdir "$T/repo-a" --no-focus | head -1)"; OWVC="$(ls "$T"/root/tasks/"$OWV"-*/TASK.md)"; "$HQ" bind "$OWV" --session "$OWL" >/dev/null
+out="$(ownr "to!: $OWV => while it starts\nbackground: known\n- log: a line of its own\nlog: here too")"
+[ ! -e "$STARTS" ] && echo "$out" | grep -q "handed to $OWV" && ! echo "$out" | grep -q "a session starts" && grep -q ": a line of its own$" "$T"/root/tasks/"$OWP"-*/TASK.md && ! grep -q "a line of its own" "$OWVC" \
+  && ok "to!: one just bound there is still starting up: no second; a list after a filled-in background: isn't its" || fail "to! starting: $out"
+oldbind() { python3 - "$HOME/.claude/hq/state/sessions.json" "$OWL" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8")); s[sys.argv[2]]["bound_at"] = "2026-01-01T00:00:00Z"
+json.dump(s, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+}
+oldbind; out="$(ownr "to!: $OWV => after it ended")"
+[ -e "$STARTS" ] && echo "$out" | grep -q "a session starts on $OWV" && ok "to!: a task whose last session ended, still bound: a new one" || fail "to! ended: $out"
+rm -f "$STARTS"; "$HQ" unbind --session "$OWL" >/dev/null; ownr 'task!: Own W => why => read the log' >/dev/null
+OWW="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["task"])' "$STARTS" | tr -d '\r')"; ownr "to!: $OWW => also tidy" >/dev/null
+"$HQ" starts --json take | grep -q "its next step and that todo" && ok "to!: joining a waiting task!: its next step stays asked for" || fail "to! joins task!"
+for i in "$OWV" "$OWW"; do "$HQ" set "$i" status=done >/dev/null; done
+python3 - "$HOME/.claude/hq" <<'PY' && ok "background: a blank line or a filled-in one ends its list" || fail "background lines"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.core import update_lines as u
+assert u("background:\n- a\n- b: c\n\n- log: d") == [("background", ""), ("background", "a"), ("background", "b: c"), ("log", "d")]
+assert u("- background: x\n- log: d") == [("background", "x"), ("log", "d")] and u("background: x\n  next: c") == [("background", "x"), ("next", "c")]
+PY
+printf -- '---\nid: T-000\ntitle: x\nstatus: active\n---\n\n## 目标 / 背景\n<x>\n\n## 当前状态\n<x>\n\n## 待办\n\n## 决策记录\n' > "$AC/combi.md"; mkdir -p "$T/root/templates"      # (none there: hq uses its own)
+OWX="$("$HQ" new "Own X" --goal "the goal stays" --no-focus | head -1)"; ownr "to: $OWX => y\nbackground: the story" >/dev/null; cp "$AC/combi.md" "$T/root/templates/TASK.md"
+OWX2="$("$HQ" continue "$OWX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"
+grep -q "the goal stays" "$T"/root/tasks/"$OWX2"-*/TASK.md && grep -q "^- the story" "$T"/root/tasks/"$OWX2"-*/TASK.md && ok "hq continue: goal and background both, though the template has them in one section" || fail "continue combined: $(cat "$T"/root/tasks/"$OWX2"-*/TASK.md)"
+"$HQ" set "$OWX2" status=done >/dev/null
+cp "$HOME/.claude/hq/template/TASK.md" "$T/root/templates/TASK.md"; printf '\n## Background\n<what to know>\n' >> "$T/root/templates/TASK.md"
+OWR="$("$HQ" continue "$OWQ" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"; rm -rf "$T/root/templates"; OWRC="$(ls "$T"/root/tasks/"$OWR"-*/TASK.md)"
 [ "$(grep -c '^## Background' "$OWRC")" = 1 ] && grep -q '^- first thing$' "$OWRC" && ! grep -q "what to know" "$OWRC" && ok "hq continue: the background, though the template has a section for it" || fail "continue template: $(cat "$OWRC")"
 python3 - "$OWRC" <<'PY'
 import sys

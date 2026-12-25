@@ -353,13 +353,14 @@ def update_lines(block):
     for raw in block.splitlines():
         line = re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", raw).strip()
         if not line:
+            under = None
             continue
-        # A list under `background:` is more of it, whatever its lines begin with.
+        # A list right under a bare `background:` is more of it, whatever its lines begin with.
         depth = (len(raw) - len(raw.lstrip()), line != raw.strip())
         if under is not None and depth > under:
             out.append(("background", line))
             continue
-        under = depth if re.match(r"background\s*[:：]", line, re.I) else None
+        under = depth if re.match(r"background\s*[:：]\s*$", line, re.I) else None
         m = re.match(r"^([A-Za-z]+[!！]?)\s*(?:[:：]\s*(.*))?$", line)
         if not m:
             out.append((None, line))

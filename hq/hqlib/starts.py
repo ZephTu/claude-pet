@@ -56,6 +56,8 @@ def ask_start(path, src, next_="", what=""):
         def add(asks, taken):
             mine = next((a for a in asks if a["task"] == tid), None)
             if mine or (tid in taken and not (what and _came(tid, taken[tid]))):
+                if mine and bool(what) != bool(mine.get("what")):
+                    mine["next"] = True         # one `task!:` asked for and one `to!:`: its next step, then the todos
                 if mine and what and what not in (mine.get("what") or []):
                     mine["what"] = (mine.get("what") or []) + [what]        # one session does both
                 return False
@@ -84,13 +86,13 @@ def _folder(meta):
     return next((d for d in dirs + ((pr or {}).get("paths") or []) if os.path.isdir(os.path.expanduser(d))), "")
 
 
-def start_prompt(meta, src, what=()):
+def start_prompt(meta, src, what=(), next_=False):
     those = "; ".join(f"“{w}”" for w in what)
     todos = "this todo" if len(what) == 1 else "these todos"
     # The board's LAUNCH_PROMPT for a task with a next step (board.js), and who asked.
     return (f"This session works on HQ task {meta['id']}: {meta.get('title') or ''}. The user asked for it to be started while "
             f"working on {src}, whose session {f'handed it {todos}: {those}' if what else 'wrote the card'}. Read the task card, its Background section "
-            f"included, say in one line what you are starting on, then do {todos.replace('this', 'that').replace('these', 'those') if what else 'its next step'} without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is "
+            f"included, say in one line what you are starting on, then do {('its next step and ' if next_ else '') + todos.replace('this', 'that').replace('these', 'those') if what else 'its next step'} without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is "
             "outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and "
             "anything waiting on me — and wait for my instructions.")
 
@@ -105,7 +107,7 @@ def take_start(now=None):
     on the card and not tried again. One at a time, right before it is started, so what is checked
     here still holds then. {task, title, dir, prompt, from}; {task, refused} for one not to be started
     (closed | has-one | old | no-folder), for the pet to say; None when there is none."""
-    from .watch import task_session
+    from .watch import session_there
     now = now or time.time()
 
     def take(asks, taken):
@@ -121,14 +123,14 @@ def take_start(now=None):
             continue
         folder, what = _folder(meta), a.get("what") or []
         # A task handed something may have had sessions: only one that is running is in the way.
-        has = task_session(meta["id"])[1] if what else meta.get("sessions")
+        has = session_there(meta["id"])[1] if what else meta.get("sessions")
         no = ("closed" if meta.get("status") not in OPEN_STATUSES else "has-one" if has else
               "old" if now - (ts_seconds(a.get("at")) or 0) > START_WITHIN else "" if folder else "no-folder")
         if no:
             start_failed(meta["id"], REFUSED[no])
             return {"task": meta["id"], "refused": no}
         return {"task": meta["id"], "title": meta.get("title") or "", "dir": folder,
-                "prompt": start_prompt(meta, a.get("from") or "another task", what), "from": a.get("from") or ""}
+                "prompt": start_prompt(meta, a.get("from") or "another task", what, a.get("next")), "from": a.get("from") or ""}
     return None
 
 

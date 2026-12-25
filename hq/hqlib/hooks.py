@@ -390,6 +390,7 @@ def _hook_main():
         asked, resolved = False, set()   # resolved: the cards whose asks this reply answered
         new_asks, answered, wrote, held_now, new_tasks = [], [], {}, None, []
         started = []       # the tasks a session is to start on (`task!:`, `to!:`)
+        going = set()      # what the reply asked a session for, in any of its blocks
         handed = []        # the tasks its `to:` lines gave something to
         # Made earlier in this turn, before it was sent back.
         made_before = [tuple(t) for t in s.get("new_tasks") or ()]
@@ -423,7 +424,7 @@ def _hook_main():
                 if b["trailing"]:
                     change = {}
                     room = NEW_TASKS_MAX - sum(made is True for _, _, made in made_before + new_tasks)
-                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True, room=room),
+                    bad = own(lambda: apply_update(card, b["body"], change=change, settle=False, hold=True, partial=True, room=room, going=going),
                               lambda: {k for k, _ in update_lines(b["body"])} & {"status", "next", "state"} - set(change.get("refused") or ()))
                     problems += bad
                     refused.update(change.get("refused") or ())
@@ -433,7 +434,7 @@ def _hook_main():
                     for tid, what, about, go in change.get("hands") or ():
                         from .cards import append_log
                         from .together import hand_over
-                        from .watch import task_session
+                        from .watch import session_there
                         try:
                             how = hand_over(tid, what, meta["id"], sid, about)
                             if how == "closed":
@@ -442,7 +443,7 @@ def _hook_main():
                             if how == "new":
                                 handed.append(tid)
                                 own(lambda: append_log(card, f"handed to {tid}: {what}", touch=False))
-                            if go and not task_session(tid)[1]:      # (one that is running is told)
+                            if go and not session_there(tid)[1]:      # (one that is running is told)
                                 from .cards import find_card
                                 from .starts import ask_start
                                 why = ask_start(find_card(tid), meta["id"], what=what)     # (after hand_over: it reads the card)

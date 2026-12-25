@@ -4,7 +4,7 @@ import itertools
 import json
 import re
 
-from .core import atomic_write, card_lock, clip, die, is_placeholder, now_iso, OPEN_STATUSES, TODO_RE, ts_seconds
+from .core import atomic_write, card_lock, clip, die, is_placeholder, now_iso, OPEN_STATUSES, TODO_RE
 from .cards import add_todo, card_paths, find_card, parse_card, pick_todo, set_fields, todo_fields, todo_owner, todo_plain, waits_for
 
 TASK_ID_RE = re.compile(r"\s*(T-\d+)(?![\w-])", re.I)
@@ -106,8 +106,7 @@ def hand_over(tid, text, src, session=None, background=()):
     each other something would wait on one another."""
     from .continuation import add_background
     from .history import read_history
-    from .sessions import load_state
-    from .watch import task_session, watch_state
+    from .watch import session_there, task_session, watch_state
     m = re.match(r"@(\S+)\s+(.*)$", text)
     owner, what = (m.group(1), m.group(2)) if m else ("claude", text)
     full = what + (f"（来自 {src}）" if CJK_RE.search(what) else f" (from {src})")
@@ -126,9 +125,8 @@ def hand_over(tid, text, src, session=None, background=()):
             add_todo(card, f"@{owner} {full}")
         elif not about:
             return "open"
-    sid, live = task_session(tid)
-    # One bound a moment ago is still starting up, and may have read the card already.
-    live = live or bool(sid) and time.time() - (ts_seconds(load_state()[sid].get("bound_at")) or 0) < 120
+    sid, live = session_there(tid)
+    starting = live and not there and not task_session(tid)[1]      # it may have read the card already
     # A session that isn't running reads it on the card; one that is hears of it. The user's own
     # todos and other people's are nothing for it to start on.
     if owner.casefold() == "claude" and live and sid != session:
@@ -136,7 +134,7 @@ def hand_over(tid, text, src, session=None, background=()):
             old = st.get("handed") if isinstance(st.get("handed"), list) else []
             if about:       # not told of it yet: once will do
                 old = [h for h in old if h.get("sent") or (h.get("task"), h.get("text")) != (tid, full)]
-            st["handed"] = old + [{"task": tid, "from": src, "text": full, "session": sid, "at": now_iso(), "n": max([h.get("n") or 0 for h in old], default=-1) + 1, **({"background": True} if about else {})}]
+            st["handed"] = old + [{"task": tid, "from": src, "text": full, "session": sid, "at": now_iso(), "n": max([h.get("n") or 0 for h in old], default=-1) + 1, **({"background": True} if about else {}), **({"starting": True} if starting else {})}]
     return "open" if there else "new"
 
 
