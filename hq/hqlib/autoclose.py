@@ -106,12 +106,22 @@ def save_autoclose(closed, **rest):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def waits_for_open_task(text):
+    """Whether the todo waits for a task still open, or is one `hq split` left to check its result."""
+    from .together import all_cards, task_result, todo_waits_on
+    waits = todo_waits_on({"text": text})
+    if not waits:
+        return False
+    cards = all_cards()
+    return ", check: " in text or any(task_result(on, cards)["outcome"] == "open" for on in waits)
+
+
 def autoclose_has_after(text):
     """Whether the todo has a step after the one a link finishes (see AUTOCLOSE_AFTER). A part
     after a comma that names nothing is one ("合并 #7，重装"); one that names something is a list
     ("watch #12, #13")."""
     t = REF_URL_RE.sub(AUTOCLOSE_LINK_MARK, text)
-    if AUTOCLOSE_AFTER.search(t):
+    if AUTOCLOSE_AFTER.search(t) or waits_for_open_task(text):
         return True
     named = lambda part: "\x00link\x00" in part or AUTOCLOSE_HASH_RE.search(part) or AUTOCLOSE_KEY_RE.search(part)
     return any(p.strip(" .。…)）") and not named(p) for p in re.split(r"[，,]", t)[1:])

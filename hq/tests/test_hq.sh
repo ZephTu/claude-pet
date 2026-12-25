@@ -3241,6 +3241,58 @@ otell "$OA" 'assert t==[], t' && ok "watch: a task reopened before it was told i
   && ok "watch: a task done or abandoned is told once, then leaves the card" || fail "watch abandoned: $(cat "$AC/o.json")"
 "$HQ" board --json | python3 -c 'import json,sys; json.load(sys.stdin)' || fail "board after task watches"
 for i in "$OA" "$OC"; do "$HQ" set "$i" status=done >/dev/null; done
+# ---- a session started from a session (`task!:`), and a todo made a task (`hq split`)
+QA="$("$HQ" new "Starter" --workdir "$T/repo-a" --no-focus | head -1)"; QAC="$(ls "$T"/root/tasks/"$QA"-*/TASK.md)"; STARTS="$T/root/secretary/starts.json"
+"$HQ" bind "$QA" --session "$OAS" >/dev/null; hook '{"session_id":"'$OAS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' >/dev/null
+out="$(stop "$OAS" "$(printf 'ok\n```hq-update\ntask!: Go now => two lines look alike => pick a palette\n```')")"
+QB="$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); assert len(a)==1 and a[0]["from"]==sys.argv[2], a; print(a[0]["task"])' "$STARTS" "$QA" | tr -d '\r')"
+grep -q '^from: "\?'"$QA" "$T"/root/tasks/"$QB"-*/TASK.md && grep -q "\"$QB\"" "$T/root/focus.json" && echo "$out" | grep -q "a session starts on $QB" && ok "task!: makes the card, puts it in Focus and asks the pet for a session" || fail "task!: $out"
+stop "$OAS" "$(printf 'ok\n```hq-update\ntask!: Go now => two lines look alike => pick a palette\n```')" >/dev/null
+"$HQ" starts --json take | python3 -c 'import json,sys; a=json.load(sys.stdin); assert len(a)==1 and a[0]["task"]==sys.argv[1] and a[0]["dir"].endswith("repo-a") and "while working on "+sys.argv[2] in a[0]["prompt"] and "outward-facing" in a[0]["prompt"], a' "$QB" "$QA" \
+  && [ ! -e "$STARTS" ] && [ "$("$HQ" starts --json take | tr -d '\r')" = "[]" ] && ok "hq starts take: each request once, with the folder and what to say, though the line came twice" || fail "starts take"
+again() { stop "$OAS" "$(printf 'ok\n```hq-update\ntask!: Go now => two lines look alike => pick a palette\n```')"; }
+again >/dev/null; [ ! -e "$STARTS" ] && ok "task!: written again while its session is still opening: not asked for twice" || fail "task! twice: $(cat "$STARTS")"
+"$HQ" starts -- failed "$QB" "no such terminal" && grep -q "no session started: no such terminal" "$T"/root/tasks/"$QB"-*/TASK.md && ok "hq starts failed: said on the card" || fail "starts failed"
+stop "$OAS" "$(printf 'ok\n```hq-update\ntask!: Bare one\n```')" >/dev/null
+hook '{"session_id":"'$OAS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "a session starts on it at once" && ! ls "$T"/root/tasks | grep -q bare-one && [ ! -e "$STARTS" ] && ok "task!: without a background and a first step is refused" || fail "task! bare"
+again >/dev/null; [ -e "$STARTS" ] && ok "task!: after one that failed, it can be asked for again" || fail "task! after failed"
+"$HQ" starts --json take | grep -q "\"$QB\"" || fail "take after failed"
+QBS="22222222-0000-4000-8000-0000000002c1"; "$HQ" bind "$QB" --session "$QBS" >/dev/null; "$HQ" unbind --unstarted --session "$QBS"; "$HQ" starts -- failed "$QB" "the tab did not open"; again >/dev/null
+[ -e "$STARTS" ] && ok "task!: a session whose terminal didn't open is off the card, and one can be asked for again" || fail "task! unstarted"
+"$HQ" bind "$QB" --session "$QBS" >/dev/null; "$HQ" starts --json take | grep -q '"refused": "has-one"' && grep -q "it has got one since" "$T"/root/tasks/"$QB"-*/TASK.md && ok "hq starts: a card started by hand in the meantime gets no second session" || fail "starts by hand"
+"$HQ" unbind --unstarted --session "$QBS"; again >/dev/null; "$HQ" starts --json take >/dev/null
+python3 - "$T/root/secretary/starts-taken.json" <<'PY'
+import json, sys
+json.dump({k: "2026-01-01T00:00:00Z" for k in json.load(open(sys.argv[1]))}, open(sys.argv[1], "w"))
+PY
+again >/dev/null; [ -e "$STARTS" ] && ok "task!: one the pet took and never started can be asked for again later" || fail "task! lost"
+"$HQ" bind "$QB" --session "$QBS" >/dev/null; rm -f "$STARTS"; out="$(again)"; "$HQ" unbind --session "$QBS" >/dev/null
+[ ! -e "$STARTS" ] && ! echo "$out" | grep -q "a session starts" && hook '{"session_id":"'$OAS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "has had a session already" && ok "task!: a card that has had a session gets no second one, and the session is told" || fail "task! with session: $out"
+"$HQ" set "$QB" sessions= >/dev/null 2>&1 || true; sed -i.bak '/^sessions:/d' "$T"/root/tasks/"$QB"-*/TASK.md
+echo '[{"task":"'$QB'","from":"'$QA'","at":"2026-01-01T00:00:00Z"}]' > "$STARTS"
+"$HQ" starts --json take | grep -q '"refused": "old"' && [ ! -e "$STARTS" ] && grep -q "wasn't running" "$T"/root/tasks/"$QB"-*/TASK.md && ok "hq starts: an old request isn't started, and the card says so" || fail "starts old"
+"$HQ" addtodo "$QA" "@claude 把导出按钮换成新配色。旧图标也换掉 https://example.com/x" >/dev/null; "$HQ" addtodo "$QA" "@me look over the wording" >/dev/null; "$HQ" set "$QA" status=waiting-on-me >/dev/null
+QC="$("$HQ" split "$QA" 1 --text "把导出按钮换成新配色。旧图标也换掉 https://example.com/x" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["task"])' | tr -d '\r')"
+QCC="$(ls "$T"/root/tasks/"$QC"-*/TASK.md)"
+grep -q '^title: "把导出按钮换成新配色"' "$QCC" && grep -q '^next: "把导出按钮换成新配色。旧图标也换掉 https' "$QCC" && grep -q "^from: \"\?$QA" "$QCC" && grep -q "\[ \] @claude $QC 完成后，核对：把导出按钮" "$QAC" \
+  && ok "hq split: a todo becomes a task, with its words as the next step, and waits for it" || fail "split: $(cat "$QCC" "$QAC")"
+"$HQ" split "$QA" 1 >/dev/null 2>&1 && fail "split again" || ok "hq split: a todo that waits for a task already is refused"
+QD="$("$HQ" split "$QA" 2 | tr -d '\r')"; grep -q "\[ \] @me once $QD is done, check: look over the wording" "$QAC" || fail "split me: $(cat "$QAC")"
+otell "$QA" 'assert t==[], t' && "$HQ" set "$QC" status=done >/dev/null && "$HQ" set "$QD" status=done >/dev/null
+otell "$QA" 'x=t[0]["text"]; assert "Your todo: '$QC' 完成后" in x and "The user'"'"'s own todo, not yours to do: once '$QD' is done" in x, t' && otell "$QA" 'assert "once '$QD' is done" in t[0]["text"], t' && osent "$QA" && otell "$QA" 'assert t==[], t' \
+  && grep "once $QD is done" "$QAC" | grep -q "\[ \].*later:$(date +%F)" && ok "a todo that waits for a task: told once it is done (kept until it can be), and one of yours is back for today" || fail "todo waits on task: $(cat "$AC/o.json") $(grep '\[ \]' "$QAC")"
+QE="$("$HQ" new "Splitter" --workdir "$T/repo-a" --no-focus | head -1)"; QEC="$(ls "$T"/root/tasks/"$QE"-*/TASK.md)"
+"$HQ" addtodo "$QE" "@claude 改报告。第一章换图，合并 https://github.com/o/r/pull/12" >/dev/null; "$HQ" addtodo "$QE" "@claude 改报告。第二章重写" >/dev/null; "$HQ" addtodo "$QE" "@claude compare vs. baseline once more" >/dev/null
+Q1="$("$HQ" split "$QE" 1 | tr -d '\r')"; Q2="$("$HQ" split "$QE" 2 | tr -d '\r')"; Q3="$("$HQ" split "$QE" 3 | tr -d '\r')"
+[ "$Q1" != "$Q2" ] && grep -q '^next: "改报告。第二章重写"' "$T"/root/tasks/"$Q2"-*/TASK.md && grep -q '^title: "compare vs. baseline once more"' "$T"/root/tasks/"$Q3"-*/TASK.md \
+  && ok "hq split: two todos that open alike make two tasks, each with its own work" || fail "split alike: $Q1 $Q2 $(cat "$QEC")"
+"$HQ" bind "$QE" --session "$OAS" >/dev/null; otell "$QE" 'assert t==[], t'; "$HQ" set "$Q1" status=done >/dev/null
+otell "$QE" 'assert "'$Q1' 完成后" in t[0]["text"], t' && ok "a todo that waits for a task: a PR it names as well isn't waited for" || fail "split with PR"
+python3 -c 'import json,sys; i=json.load(open(sys.argv[1], encoding="utf-8"))["items"]; assert any(k.startswith(sys.argv[2]+" ") and "pull/12" in k for k in i), list(i)' "$(ls "$T"/root/secretary/watch.json "$HOME"/.claude/hq/state/watch.json 2>/dev/null | head -1)" "$QE" \
+  && ok "...and is watched once the task is done" || fail "PR after task"
+osent "$QE"; "$HQ" addtodo "$QE" "@claude $Q1 完成后，发版" >/dev/null; "$HQ" set "$Q2" status=done >/dev/null; "$HQ" addtodo "$QE" "@claude once $Q2 is done, tell the team" >/dev/null
+otell "$QE" 'assert any("tell the team" in x["text"] for x in t), t' && ok "a todo written just after the task it waits for was closed: its session is told" || fail "closed just before"
+for i in "$QA" "$QB" "$QE" "$Q1" "$Q2" "$Q3"; do "$HQ" set "$i" status=done >/dev/null; done
 # A todo that opens with what it waits for: hq and the board (board.js, WAIT_RES) read it alike.
 python3 - "$SRC" <<'PY' && ok "a todo that waits for something: which ones, and the same rule as the board's" || fail "waits_for"
 import os, re, sys
@@ -3250,13 +3302,24 @@ w = lambda text, **k: cards.waits_for(dict({"text": text}, **k))
 for text, cond in {"PR #12 合并后，发公告": "PR #12 合并", "PR #12 合并后安装": "PR #12 合并", "（可选）等 CI 跑完之后，装一次": "CI 跑完", "客户要求报告时，发一份": "客户要求报告",
                    "等客户回复，再合并": "客户回复", "等 PR #12 合并再安装": "PR #12 合并", "https://github.com/o/r/pull/12 合并后，安装": "#12 合并", "用户同意后，发布": "用户同意", "CI（run 47）构建完后，下载": "CI（run 47）构建完",
                    "Once the build passes, install it": "the build passes", "after #12 merges, send it": "#12 merges", "Once testing passes, ship": "testing passes",
-                   "Once https://github.com/o/r/pull/12 merges, install": "#12 merges", "When the report is ready, send it": "the report is ready"}.items():
+                   "Once https://github.com/o/r/pull/12 merges, install": "#12 merges", "When the report is ready, send it": "the report is ready",
+                   "T-9 完成后，核对：图例": "T-9 完成", "T-9 和 T-10 做完后发版": "T-9 和 T-10 做完", "等 T-9 完成，写总结": "T-9 完成", "once T-9 is closed, ship": "T-9 is closed"}.items():
     assert w(text) == cond, (text, w(text))
 for text in ("看完报告后，发出去", "跟客户确认后，回复邮件", "从 main 安装后，双击小猫", "安装新版后，试一下", "重启小猫后，看菜单", "登录 Jenkins 后，看日志", "审完 PR #12 后，合并",
-             "合并 PR #12 后，安装", "回复客户后，归档", "有时间的时候，整理一下", "空闲时，看看", "必要时，回滚", "等你看完报告后，回复", "等我确认后，再发", "等级评定，填表", "合并后台的 PR 看一下",
+             "合并 PR #12 后，安装", "回复客户后，归档", "有时间的时候，整理一下", "空闲时，看看", "必要时，回滚", "等你看完报告后，回复", "等我确认后，再发", "等级评定，填表", "合并后台的 PR 看一下", "T-9 完成后续的文档整理",
+             "T-9 完成后台页面改版", "T-9 完成后端接口，通知前端", "T-9 完成了单测，还差集成测试", "T-9 做完后的复盘", "T-9 完成，写总结",
              "As soon as possible, review PR #12", "When ready, ship", "When you have time, look", "Once more, check the build", "After review, merge PR #12", "After I review it, merge",
              "After reading it, reply", "合并 PR #12，然后安装", "现在就吊销 token（权限等事故结束后收回）", "review PR #16（#15 合并后更新）"):
     assert w(text) == "", (text, w(text))
+from hqlib import together, autoclose
+on = lambda text, **k: together.todo_waits_on(dict({"text": text}, **k))
+assert on("T-9 和 T-10 做完后发版") == ["T-9", "T-10"] and on("once T-9 is done and merged, ship") == on("once T-9 is closed, ship") == on("T-9 完成后，发版", due="2027-01-05") == ["T-9"]
+assert on("once T-9 passes review, ship") == on("PR #12 合并后，发公告") == []
+U = "https://github.com/o/r/pull/12"
+for status, after in (("active", True), ("done", False)):
+    together.all_cards = lambda: {"T-9": {"id": "T-9", "status": status}}
+    assert autoclose.autoclose_has_after("once T-9 is done, merge " + U) == after, status
+    assert autoclose.autoclose_has_after("once T-9 is done, check: merge " + U)
 assert w("PR #12 合并后，发公告", due="2026-12-25") == w("PR #12 合并后，发公告", later="2026-12-25") == ""
 js = open(os.path.join(sys.argv[1], "..", "Resources", "pet", "board", "board.js"), encoding="utf-8").read()
 assert re.findall(r"String\.raw`([^`]*)`", js[js.index("const WAIT_OWN"):js.index("function waitsFor(")]) == [cards.WAIT_OWN, cards.WAIT_ON, *cards.WAIT_SRC, *cards.WAIT_URLS]

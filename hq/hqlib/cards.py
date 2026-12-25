@@ -62,6 +62,22 @@ def date_todo(card, lines, pick, key, day):
     set_fields(card, {})
 
 
+def pick_todo(lines, args):
+    """The todo a command names: `args.index`, and `args.text` as its caller last saw it. The card may
+    have changed since (a session added or removed a todo): the text is trusted, not the position."""
+    todos = card_todos(lines)
+    pick = next((x for x in todos if x[1] == args.index), None)
+    if args.text is not None:
+        want = " ".join(args.text.split())
+        if not pick or pick[3] != want:
+            pick = next((x for x in todos if x[3] == want), None)
+            if not pick:
+                die(f"{args.task} no longer has the todo {args.text!r} — refresh and try again")
+    if not pick:
+        die(f"{args.task} has no todo #{args.index}")
+    return pick
+
+
 def put_off(t):
     """Whether a parsed todo is to come back on a later day: until then it counts nowhere."""
     return str(t.get("later") or "") > dt.date.today().isoformat()
@@ -74,6 +90,8 @@ WAIT_SRC = (
     r"^(?:once|after|when|as soon as)\s+(?!(?:i|you|we|my|your|there|\w+ing\s+(?:the|an?|it|this|that|these|with|on|to|up|pr|your))\b|\w+ing\s+#)([^,，]{1,60}?\s(?:merges?|merged|lands?|landed|passes|passed|finish(?:es|ed)|complete[sd]|ends|ended|repl(?:y|ies|ied)|answers|answered|approves|approved|returns|returned|ships|shipped|deploys|deployed|closes|closed|arrives|arrived|confirms|confirmed|comes|came|asks|asked|is|are|gets|goes)(?:\s[^,，]{1,40}?)?)[,，]\s*\S",
     r"^(?:等\s*)?((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:(?:以后|之后|后)(?![的续端台面果])[，,]?|(?:的时候|时)[，,])\s*\S",
     r"^等\s*((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:[，,]\s*|再|就)\S",
+    r"^(?:等\s*)?(T-\d+(?:\s*[、和]\s*T-\d+)*\s*(?:完成|做完|结束))(?:以后|之后|后)(?![的续端台面果])[，,]?\s*\S",
+    r"^等\s*(T-\d+(?:\s*[、和]\s*T-\d+)*\s*(?:完成|做完|结束))(?:[，,]\s*|再|就)\S",
 )
 WAIT_URLS = (r"https?://github\.com/[A-Za-z0-9_./-]+/(?:pull|issues)/(\d+)[A-Za-z0-9_./#?=&%-]*", r"https?://[A-Za-z0-9_.:/#?=&%~+-]*?([A-Za-z0-9_-]+)/?(?![A-Za-z0-9_.:/#?=&%~+-])")
 _WAIT_RES = [re.compile(x.replace("OWN", WAIT_OWN, 1).replace("ON", WAIT_ON, 1), re.I | re.A) for x in WAIT_SRC]
