@@ -30,6 +30,7 @@ DUP_PULL_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/pull/([0-9]+)", re.I)
 
 
 CHOSE_MARK = "[chose] "       # opens the log line of a `chose:`
+NEW_TASKS_MAX = 3       # `task:` lines in one block
 
 
 def todo_names(text):
@@ -196,7 +197,8 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
     `change`, a dict, gets the card's status before and after ("from", "to"), both read under the
     same lock as the write, so a status set elsewhere at the same moment is never taken for this one;
     "status" when the block's status line was applied, "refused" the keys of the lines that were not, "me_ticked" when it ticked off or
-    dropped an @me todo, "wrote" what it changed on the card (_apply_update's `wrote`). `settle`: let such a tick take the task out of waiting-on-me (the Stop
+    dropped an @me todo, "wrote" what it changed on the card (_apply_update's `wrote`), "tasks" the new tasks it asked for,
+    (id, title, made) each. `settle`: let such a tick take the task out of waiting-on-me (the Stop
     hook passes False and decides once for the whole reply)."""
     entries = update_lines(block)
     if entries and all(v and is_placeholder(v) for _, v in entries):
@@ -207,14 +209,14 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if hold:     # `hold`: a close over open asks is held (hold_close) — the Stop hook's case
             block, held = hold_close(card, block)
             entries = update_lines(block)
-        wrote, bad = {}, set()
-        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad)
+        wrote, bad, tasks = {}, set(), []
+        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks)
         applied = [] if problems else entries
         refused = sorted({entries[i][0] or "?" for i in bad}) if problems else []
         if problems and partial:
             # Every problem is pinned to its line (bad); the rest is applied without them.
             rest = [e for i, e in enumerate(entries) if i not in bad]
-            more = _apply_update(card, rest, via, closing=held, wrote=wrote) if rest else []
+            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks) if rest else []
             if more:      # a line that only fails beside others' absence: nothing written, say so
                 problems += [p for p in more if p not in problems]
                 refused = sorted({k or "?" for k, _ in entries})
@@ -229,21 +231,22 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if change is not None:
             change.update({"from": before, "to": parse_card(card).get("status"),
                            "status": said, "me_ticked": me_ticked, "held": held if said else None,
-                           "wrote": wrote if applied else {}, "refused": refused})
+                           "wrote": wrote if applied else {}, "refused": refused, "tasks": tasks})
         return problems
 
 
-def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
+def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None):
     """`wrote`, a dict, gets a count for each kind of change actually made — next, state, todo,
     done, drop, change, log, ref, workdir, project — for the Stop hook's echo to the user. What
     was already there (a todo or log line repeated, the same next) is not counted. `bad`, a set,
-    gets the index in `entries` of each line a problem is about."""
+    gets the index in `entries` of each line a problem is about. `tasks`, a list, gets (id, title,
+    made) for each `task:` line."""
     wrote = {} if wrote is None else wrote
     bad = set() if bad is None else bad
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
-    watches, unwatches = [], []
+    watches, unwatches, spins = [], [], []
     unowned = set()        # `todo:` lines that named no owner, by index
     auto_logs = set()      # log lines HQ adds itself (a project move): not the session's, not counted
     text = open(card, encoding="utf-8").read()
@@ -324,6 +327,16 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
                 flag(f"`{k}: {v}` — {w}")
             else:
                 (watches if k == "watch" else unwatches).append(v)
+        elif k == "task":
+            # "<title> => <why it came up, what done looks like> => <its first step>"
+            title, goal, first = ([x.strip() for x in re.split(r"\s*(?:=>|⇒)\s*", v, maxsplit=2)] + ["", ""])[:3]
+            goal, first = ("" if is_placeholder(x) else x for x in (goal, first))
+            if not title or is_placeholder(title):
+                flag(f"`task: {v}` — it needs a title before the =>")
+            elif len(spins) >= NEW_TASKS_MAX:
+                flag(f"`task: {title}` — at most {NEW_TASKS_MAX} new tasks a reply; write it in the next one if the user wants it")
+            else:
+                spins.append((title, goal, first))
         elif k == "project":
             # Moves the task to another project — an existing one only: projects are the user's to make.
             known = {x["name"] for x in load_projects()}
@@ -413,6 +426,12 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
         if not re.search(r"^- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: " + re.escape(msg) + r"\s*$", logged, re.M):
             append_log(card, msg)
             count("log", msg not in auto_logs)
+    if spins:
+        from .focus import spin_off
+        for title, goal, first in spins:
+            tid, _, made = spin_off(card, title, goal, first)
+            if tasks is not None:
+                tasks.append((tid, title, made))
     return []
 
 

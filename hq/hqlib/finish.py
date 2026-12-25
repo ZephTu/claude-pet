@@ -113,7 +113,7 @@ def _fill(path, old, todos, watch):
         else:
             lines += ["", "## 待办" if zh else "## Todo"] + todos
         atomic_write(path, "\n".join(lines))
-        fields = {}
+        fields = {"from": old["id"]}
         if isinstance(old.get("refs"), list) and old["refs"]:
             fields["refs"] = list(old["refs"])
         if watch:

@@ -8,7 +8,7 @@ from .core import (
     atomic_write, card_lock, HOME_DIR, hq_root, load_json, LOCK_DIR, OPEN_STATUSES, slugify, tasks_dir,
     today,
 )
-from .cards import card_paths, check_category, ensure_listed, parse_card, set_fields
+from .cards import append_log, card_paths, check_category, ensure_listed, parse_card, set_fields
 from .projects import ensure_project, project_for_dirs
 
 
@@ -119,3 +119,29 @@ def _new_card(title, slug=None, category=None, project=None, lead=None, workdirs
     if focus:
         focus_add([tid])            # a new task joins Focus
     return tid, p
+
+
+def _same_title(a, b):
+    return " ".join(str(a).split()).rstrip("。.!！").casefold() == " ".join(str(b).split()).rstrip("。.!！").casefold()
+
+
+def spin_off(card, title, goal="", next_="", focus=False, project=None, workdirs=None, lead=None):
+    """A new task that came out of the one on `card`: its project and first folder unless others are
+    given, and `from: T-…` in its frontmatter, the only record of the two belonging together (the
+    board looks the other way up from it). Returns (id, path, made): an open one from the same task
+    with the same title is that one again, so a block that arrives twice makes one card."""
+    title = " ".join(title.split())
+    with card_lock(card):
+        old = parse_card(card)
+        for p in card_paths():
+            m = parse_card(p)
+            if m.get("from") == old["id"] and m.get("status") in OPEN_STATUSES and _same_title(m.get("title") or "", title):
+                return m["id"], p, False
+        dirs = workdirs or (old.get("workdirs") if isinstance(old.get("workdirs"), list) else [])[:1]
+        tid, path = new_card(title, project=project or old.get("project") or None, workdirs=dirs, focus=focus, lead=lead)
+        set_fields(path, dict({"from": old["id"]}, **({"next": next_} if next_ else {})))
+        if goal.strip():
+            set_card_goal(path, goal)
+        append_log(path, f"came out of {old['id']} ({old.get('title') or ''})")
+        append_log(card, f"new task from this one: {tid} ({title})", touch=False)
+    return tid, path, True

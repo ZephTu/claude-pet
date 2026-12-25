@@ -135,7 +135,7 @@ def continue_task(card, title=None):
             else:
                 lines += ["", "## Todo"] + todos
         atomic_write(path, head + "\n".join(lines))
-        fields = {}
+        fields = {"from": old["id"]}
         refs = old.get("refs") if isinstance(old.get("refs"), list) else []
         if refs:
             fields["refs"] = list(refs)

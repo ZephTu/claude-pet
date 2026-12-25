@@ -26,6 +26,7 @@ def main():
     p.add_argument("--template", help="one of the project's templates (PROJECT.md \"Templates\"): title, goal, todos")
     p.add_argument("--phase", help="the phase of its project this task belongs to")
     p.add_argument("--no-focus", action="store_true", help="don't add it to Focus")
+    p.add_argument("--from", dest="origin", metavar="TASK", help="the task it came out of: its project and first folder unless given, and the two are linked")
     p.add_argument("--lead"); p.add_argument("--workdir", action="append"); p.set_defaults(fn="commands.cmd_new")
     p = sub.add_parser("continue", help="continue an open task on a new card (its open todos, status and links "
                                         "carried over; the old card closed): hq continue T-072 [--title T]")

@@ -203,12 +203,14 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    ref: PR #9 https://github.com/org/repo/pull/9
    workdir: /abs/path/it/started/working/in
    watch: https://jenkins.example.com/job/perf/4821/ ~12h => collect the numbers
+   task: fix the chart colours => two series look alike => pick a palette
    ```
    ````
 
    Only the lines that changed. `todo` / `done` / `drop` / `log` / `chose` / `ref` / `workdir` /
-   `watch` / `unwatch` may repeat; `chose` (what the session settled without asking) is a log line
-   written `[chose] …`, which the board lists for three days; `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
+   `watch` / `unwatch` / `task` may repeat; `chose` (what the session settled without asking) is a log line
+   written `[chose] …`, which the board lists for three days; `task: <title> => <background> => <first step>` makes a
+   new card out of this one (below); `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
    open todo by its text (exactly — a todo already ticked is then a no-op — or else a substring
    that fits only one open todo). `change: <open todo's text> => <new text>` rewrites an open
    todo in place — same line, same owner unless the new text names one, same creation stamp — and
@@ -453,6 +455,16 @@ Each carries a stamp: when it was written, and the date you gave it, if any —
 `<!--t:2026-12-22T13:28:27+08:00 due:2026-12-25-->` (due that day) or `later:2026-12-29` (out of the
 counts and lanes until then). `hq todo T-012 2 date --due DAY | --later DAY` sets it, one replacing
 the other, and removes it with neither. `hq board --json` gives them as `due` / `later`.
+
+### A task out of a task: `task:` and `hq new --from`
+
+A `task:` line in an hq-update, `hq new TITLE --from T-012`, and **+ New task from this** in the
+task window make a card in the same project and first workdir (unless others are given), with
+`from: T-012` in its frontmatter. That line is the only record of the two belonging together; the
+board finds a task's own spin-offs by looking for it. `hq continue` and `hq finish --move` write it
+too. An open card from the same task with the same title is not made again; one reply makes at most
+three. A card from a `task:` line isn't put in Focus and no session starts on it; both cards get a
+log line, the user sees the new id in the echo line, and the session is told it at its next prompt.
 
 ### Closing a task with todos open: `hq finish`
 

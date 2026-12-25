@@ -506,7 +506,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             var args = ["new"]
             if !str("workdir").isEmpty { args.append("--workdir=\(str("workdir"))") }
             if !str("project").isEmpty { args.append("--project=\(str("project"))") }
-            for k in ["goal", "template", "phase"] where !str(k).isEmpty { args.append("--\(k)=\(str(k))") }
+            for k in ["goal", "template", "phase", "from"] where !str(k).isEmpty { args.append("--\(k)=\(str(k))") }
             if body["focus"] as? Bool == false { args.append("--no-focus") }
             return await hq(args + ["--", str("title")])
         case "recur-save":

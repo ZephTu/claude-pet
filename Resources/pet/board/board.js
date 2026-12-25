@@ -3145,7 +3145,7 @@ function kcard(t, opt = {}) {
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>
-    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 2)}${wait}${next}
+    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 2)}${wait}${next}${opt.compact ? "" : relOnCard(t)}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
@@ -3933,6 +3933,7 @@ function renderTaskBody(t) {
             <button class="btn small primary" data-action="add-todo" data-task="${esc(t.id)}">${T("Add", "添加")}</button></div>` : ""}
         ${anyTodos ? `<div class="todos">${todoRows()}</div>` : `<div class="empty">${T("No todos.", "没有待办。")}</div>`}
 
+        ${relSection(t)}
         ${secHead(T("Log", "日志"), t, "log", T("Add a note — the task's memory; bound sessions read it", "加一条备注——任务的记忆；绑定的 session 会读它"), logs.length || null)}
         ${adding("log") ? `<div class="addbox"><textarea class="note logbox" data-key="${k("log")}" placeholder="${T("A decision, a finding, a note for whoever picks this up next", "一个决定、一个发现、给下一个接手者的备注")}">${esc(draft(k("log")))}</textarea>
             <div class="row" style="justify-content:flex-end"><button class="btn small primary" data-action="add-log" data-task="${esc(t.id)}" title="${T("Save (⌘Enter)", "保存（⌘回车）")}">${T("Save note", "保存备注")}</button></div></div>` : ""}
@@ -6697,6 +6698,7 @@ document.addEventListener("click", async (ev) => {
     case "chose-all": ui.choseAll = !ui.choseAll; return render();
     case "later-todos": ui.laterTodos = !ui.laterTodos; return render();
     case "watch-add": return watchAdd(d.task);
+    case "spin-off": return spinOff(d.task);
     case "watch-drop": return act("watch", { action: "drop", task: d.task, url: d.url }, T("Not watched any more", "不盯了"));
     case "watch-wake": return watchWake(d.task, d.key);
     case "close-left": return askClose(d.task, "");
@@ -7007,7 +7009,7 @@ document.addEventListener("click", async (ev) => {
       const key = `${d.task}:${d.what}`;
       ui.adding.has(key) ? ui.adding.delete(key) : ui.adding.add(key);
       render();
-      const focus = { todo: "addtodo", log: "log", watch: "addwatch" }[d.what];
+      const focus = { todo: "addtodo", log: "log", watch: "addwatch", spin: "spin" }[d.what];
       const el = focus && document.querySelector(`[data-key="${CSS.escape(focus + ":" + d.task)}"]`);
       if (el) el.focus();
       return;
@@ -7823,6 +7825,7 @@ document.addEventListener("keydown", async (ev) => {
     delete ui.drafts[el.dataset.key];
     if (el.dataset.enter === "log") return act("log", { task: el.dataset.task, message: text }, T("Logged", "已记入日志"));
     if (el.dataset.enter === "addwatch") { ui.drafts[el.dataset.key] = text; return watchAdd(el.dataset.task); }
+    if (el.dataset.enter === "spin") { ui.drafts[el.dataset.key] = text; return spinOff(el.dataset.task); }
     if (el.dataset.enter === "chose") { ui.drafts[el.dataset.key] = text; return choseSend(el.dataset.ckey); }
     if (el.dataset.enter === "addtodo") return act("addtodo", { task: el.dataset.task, text }, T("Todo added", "待办已添加"));
     if (el.dataset.enter === "addref") return act("ref", { action: "add", task: el.dataset.task, ref: text }, T("Added", "已添加"));

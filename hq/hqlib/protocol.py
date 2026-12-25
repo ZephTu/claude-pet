@@ -61,6 +61,7 @@ ref: <short title> <full URL>
 watch: <PR, Jenkins build or Jira link> ~12h => <what to do once it has a result>
 workdir: <absolute path you started working in>
 project: <an existing project's name — only to move the task to it>
+task: <title of a new task> => <why it came up, what done looks like> => <its first step>
 ```
    owner: me = the user, claude (also when left out), or a person's name. Anything the user has to DO (send, review,
    decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
@@ -113,7 +114,12 @@ project: <an existing project's name — only to move the task to it>
    do = will do / how; drop = won't do; later = not now: the ask stays open, out of sight until
    tomorrow (`later until YYYY-MM-DD: …` for another day); archive = no context, parked. Never
    treat an unanswered ask as declined.
-4. If the work drifts into a different task, say so and suggest `/task` for a new card."""
+4. Work that belongs in a task of its own: when the user asks for one ("open a task for …", "另开一个
+   任务：…"), write a `task:` line and carry on here. HQ makes the card in this project, linked to
+   this one, with what you know from the conversation; no session starts on it. When you notice such
+   work yourself, offer it in a sentence and write the line once they agree. This session stays on
+   {meta['id']}; `/task` is only for moving it to another task. To see how another task stands, run
+   `~/.claude/hq/bin/hq show T-n`."""
 
 
 def answer_text(state, note):

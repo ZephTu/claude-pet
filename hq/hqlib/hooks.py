@@ -8,7 +8,7 @@ import sys
 import time
 
 from .core import (
-    block_items, gist, hq_blocks, now_iso, OPEN_STATUSES, resolved_items, RESOLVED_RE, ts_seconds, update_lines,
+    block_items, clip, gist, hq_blocks, now_iso, OPEN_STATUSES, resolved_items, RESOLVED_RE, ts_seconds, update_lines,
     WRITEBACK_MIN_TURN_SECONDS,
 )
 from .sessions import load_state, save_reply, update_session
@@ -121,7 +121,7 @@ ECHO_WORDS = {
     "zh": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} 条 todo 完成",
            "drop": "{n} 条 todo 不做", "change": "{n} 条 todo 改写", "log": "+{n} log", "ref": "+{n} ref",
            "ref_updated": "{n} 条 ref 更新", "watch": "+{n} 盯着", "unwatch": "{n} 个不盯了", "workdir": "+{n} workdir", "project": "换了项目", "draft": "{n} 条草稿待发", "sep": "，", "status": "状态 {a} → {b}",
-           "asked": "ask {ids}", "answered": "记下回答 {ids}", "touch": "卡片没有新内容",
+           "asked": "ask {ids}", "answered": "记下回答 {ids}", "made": "新任务 {ids}", "same": "{ids} 已经是这件事，没再建", "touch": "卡片没有新内容",
            "held": "{s} 暂缓：等 {n} 个问题答完", "refused": "hq-update 没写进卡片：{why}",
            "refused_lines": "hq-update 有 {n} 行没写进卡片：{why}",
            "unresolved": "{n} 条回答没记上：{why}", "stale": "这轮做了事但卡片没更新",
@@ -130,7 +130,7 @@ ECHO_WORDS = {
     "en": {"next": "next", "state": "state", "todo": "+{n} todo", "done": "{n} todo done",
            "drop": "{n} todo dropped", "change": "{n} todo reworded", "log": "+{n} log", "ref": "+{n} ref",
            "ref_updated": "{n} ref updated", "watch": "+{n} watch", "unwatch": "{n} watch dropped", "workdir": "+{n} workdir", "project": "moved project", "draft": "{n} draft to send", "sep": ", ", "status": "status {a} → {b}",
-           "asked": "ask {ids}", "answered": "answer {ids} recorded", "touch": "nothing new on the card",
+           "asked": "ask {ids}", "answered": "answer {ids} recorded", "made": "new task {ids}", "same": "{ids} is that task already, none made", "touch": "nothing new on the card",
            "held": "{s} held: waiting on {n} question(s)", "refused": "hq-update NOT applied: {why}",
            "refused_lines": "{n} hq-update line(s) NOT applied: {why}",
            "unresolved": "{n} answer(s) NOT recorded: {why}", "stale": "this turn did work but the card wasn't updated",
@@ -168,7 +168,7 @@ def echo_problem(p, w, n=100):
 
 
 def turn_echo(meta, lang, *, had_blocks, status=None, wrote=None, held=None, asked=(), answered=(),
-              problems=(), unresolved=(), stale=False, sent_back=False):
+              tasks=(), problems=(), unresolved=(), stale=False, sent_back=False):
     """The echo line, or "" when the turn wrote nothing and nothing went wrong."""
     from .asks import open_ask_count
     w = ECHO_WORDS.get(lang) or ECHO_WORDS["en"]
@@ -184,6 +184,10 @@ def turn_echo(meta, lang, *, had_blocks, status=None, wrote=None, held=None, ask
         parts.append(w["asked"].format(ids=" ".join(asked)))
     if answered:
         parts.append(w["answered"].format(ids=" ".join(answered)))
+    for k, made in (("made", True), ("same", False)):
+        ids = [f"{tid} {clip(title, 40)}" for tid, title, m in tasks if m is made]
+        if ids:
+            parts.append(w[k].format(ids=" · ".join(ids)))
     bad = []
     if problems:
         whole = any(p.startswith(NOT_AT_END) for p in problems)
@@ -306,6 +310,10 @@ def _hook_main():
             lines.append(update_problems_text(meta, s["update_problems"], now=False))
         if s.get("resolved_problems"):
             lines.append(resolved_problems_text(s["resolved_problems"]))
+        if s.get("new_tasks"):
+            lines.append("HQ: from the `task:` lines of your last hq-update block: " + "; ".join(
+                f"{tid} \"{title}\"" + ("" if made else " (open already, none made)") for tid, title, made in s["new_tasks"])
+                + ". This session stays on " + meta["id"] + ".")
         if s.get("stale_card"):
             lines.append(stale_text(meta))
         elif cut:
@@ -342,7 +350,7 @@ def _hook_main():
         def note_turn(entry):
             entry.update(turn_start=turn_start, work_start=work_start, turn_open=True, announced=True, brief=brief_hash(brief),
                          prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap)
-            for k in ("update_problems", "resolved_problems", "stale_card", "card_notes", "grants", "grants_task"):  # the last two: retired standing grants
+            for k in ("update_problems", "resolved_problems", "new_tasks", "stale_card", "card_notes", "grants", "grants_task"):  # the last two: retired standing grants
                 entry.pop(k, None)
             entry.pop("continued_from", None)
             entry.pop("finished", None)   # talked to again after finishing its task: not to be stopped
@@ -376,7 +384,7 @@ def _hook_main():
         refused = set()      # the keys of hq-update lines not applied
         asked_before = {a["id"] for a in read_asks(meta["dir"])}
         asked, resolved = False, set()   # resolved: the cards whose asks this reply answered
-        new_asks, answered, wrote, held_now = [], [], {}, None   # for the echo
+        new_asks, answered, wrote, held_now, new_tasks = [], [], {}, None, []   # for the echo
         status_before = meta.get("status")
 
         writes = []          # (card before, after, fields the block set) of each write to this card
@@ -411,6 +419,7 @@ def _hook_main():
                     refused.update(change.get("refused") or ())
                     for k, n in (change.get("wrote") or {}).items():
                         wrote[k] = wrote.get(k, 0) + n
+                    new_tasks += change.get("tasks") or ()
                     status_said |= bool(change.get("status"))
                     me_ticked |= bool(change.get("me_ticked"))
                     after, held = change.get("to"), change.get("held")
@@ -526,7 +535,7 @@ def _hook_main():
             except Exception as e:  # noqa: BLE001 — must not cost the reply the rest
                 print(f"hq hook: drafts: {type(e).__name__}: {e}", file=sys.stderr)
         echo = dict(had_blocks=any(b["kind"] != "hq-update" or b["trailing"] for b in blocks), status=(status_before, parse_card(card).get("status")), wrote=wrote,
-                    held=held_now, asked=new_asks, answered=answered, problems=problems, unresolved=unresolved)
+                    held=held_now, asked=new_asks, answered=answered, tasks=new_tasks, problems=problems, unresolved=unresolved)
         if new_asks:
             # The session wrote these itself: its next prompt needn't repeat them.
             keys = [ask_key(a) for a in read_asks(meta["dir"]) if a["id"] in new_asks and a["state"] == "open"]
@@ -549,6 +558,8 @@ def _hook_main():
             later["update_problems"] = problems
         if unresolved:
             later["resolved_problems"] = unresolved
+        if new_tasks:
+            later["new_tasks"] = new_tasks
         if stale:
             later["stale_card"] = True
 
