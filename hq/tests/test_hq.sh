@@ -3257,7 +3257,7 @@ stop "$OAS" "$(printf 'ok\n```hq-update\ntask!: Bare one\n```')" >/dev/null
 hook '{"session_id":"'$OAS'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "a session starts on it at once" && ! ls "$T"/root/tasks | grep -q bare-one && [ ! -e "$STARTS" ] && ok "task!: without a background and a first step is refused" || fail "task! bare"
 again >/dev/null; [ -e "$STARTS" ] && ok "task!: after one that failed, it can be asked for again" || fail "task! after failed"
 "$HQ" starts --json take | grep -q "\"$QB\"" || fail "take after failed"
-QBS="$(uuidgen | tr A-Z a-z)"; "$HQ" bind "$QB" --session "$QBS" >/dev/null; "$HQ" unbind --unstarted --session "$QBS"; "$HQ" starts -- failed "$QB" "the tab did not open"; again >/dev/null
+QBS="22222222-0000-4000-8000-0000000002c1"; "$HQ" bind "$QB" --session "$QBS" >/dev/null; "$HQ" unbind --unstarted --session "$QBS"; "$HQ" starts -- failed "$QB" "the tab did not open"; again >/dev/null
 [ -e "$STARTS" ] && ok "task!: a session whose terminal didn't open is off the card, and one can be asked for again" || fail "task! unstarted"
 "$HQ" bind "$QB" --session "$QBS" >/dev/null; "$HQ" starts --json take | grep -q '"refused": "has-one"' && grep -q "it has got one since" "$T"/root/tasks/"$QB"-*/TASK.md && ok "hq starts: a card started by hand in the meantime gets no second session" || fail "starts by hand"
 "$HQ" unbind --unstarted --session "$QBS"; again >/dev/null; "$HQ" starts --json take >/dev/null
