@@ -4177,6 +4177,40 @@ for i in 0 1 2 3 4 5; do
 done; wait
 "$HQ" asks "$AID" --json | python3 -c 'import json,sys; a=json.load(sys.stdin); assert len(a)==6 and len({x["id"] for x in a})==6 and sorted(x["text"] for x in a)==[f"parallel question {i}?" for i in range(6)], a' \
   && ok "parallel Stop hooks asking on one card each get their own ask id" || fail "parallel asks collided"
+# Windows refuses to open a file at the moment another process replaces it. Read as "no such file", that made
+# a session look unbound, and its asks were lost.
+python3 - "$SRC" "$T/replaced.json" <<'PY' && ok "a state file read while others replace it is never taken for missing" || fail "load_json during replaces"
+import subprocess, sys, time
+src, path = sys.argv[1:]
+sys.path.insert(0, src)
+from hqlib.core import atomic_write, load_json
+writer = "import sys, time; sys.path.insert(0, sys.argv[1])\nfrom hqlib.core import atomic_write\nend = time.time() + 3\nwhile time.time() < end: atomic_write(sys.argv[2], '{\"a\": 1}'); time.sleep(0.001)"
+atomic_write(path, '{"a": 1}')
+ps = [subprocess.Popen([sys.executable, "-c", writer, src, path]) for _ in range(2)]
+reads = lost = refused = 0
+while any(p.poll() is None for p in ps):
+    reads += 1
+    lost += load_json(path, None) != {"a": 1}
+    try:
+        open(path, encoding="utf-8").close()
+    except OSError:
+        refused += 1
+print(f"  ({reads} reads, {lost} lost; {refused} plain opens refused)")
+assert reads and not lost and not any(p.returncode for p in ps), (reads, lost, [p.returncode for p in ps])
+PY
+python3 - "$SRC" <<'PY' && ok "bindings that can't be read are never written back as none" || fail "bindings wiped"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib import sessions
+def refused(*a, **k): raise PermissionError(13, "in use")
+wrote = []
+sessions.read_text, sessions.save_state = refused, wrote.append
+try:
+    sessions.update_session("sess-ask", lambda e: e.update(x=1))
+    raise SystemExit("no error")
+except PermissionError:
+    assert not wrote
+PY
 for i in 0 1 2 3 4 5; do "$HQ" ask resolve "$AID.$((i+1))" drop >/dev/null; done
 stop sess-ask "$(printf 'ok\n```hq-asks\n- Which index?\n  a) btree\n  b) hash\n- Ship it?\n```')" >/dev/null
 "$HQ" asks "$AID" --json | python3 -c 'import json,sys; a=json.load(sys.stdin); assert [x["text"] for x in a]==["Which index?\n  a) btree\n  b) hash", "Ship it?"], a' \

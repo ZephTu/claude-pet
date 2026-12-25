@@ -6,7 +6,7 @@ import re
 import sys
 
 from .core import (
-    atomic_write, card_lock, die, HOME_DIR, hq_root, load_json, ok_workdir, OPEN_STATUSES, snoozed, today,
+    atomic_write, card_lock, die, HOME_DIR, hq_root, load_json, ok_workdir, OPEN_STATUSES, read_text, snoozed, today,
     TODO_RE,
 )
 from .cards import (
@@ -289,7 +289,7 @@ def load_project(name):
     if not path or not os.path.isfile(path):
         return None
     try:   # read by every hook of every session on its tasks: a bad file must not break them
-        meta, body = parse_frontmatter(open(path, encoding="utf-8", errors="replace").read())
+        meta, body = parse_frontmatter(read_text(path, errors="replace"))
     except OSError:
         return None
     sec, raw = project_sections(body), project_sections(body, raw=True)
@@ -376,7 +376,7 @@ def project_icon(name):
             pass
     if os.path.isfile(path):
         try:
-            meta, _ = parse_frontmatter(open(path, encoding="utf-8", errors="replace").read())
+            meta, _ = parse_frontmatter(read_text(path, errors="replace"))
         except OSError:
             return None
         text = str(meta.get("icon") or "").strip()
@@ -602,7 +602,7 @@ def prefs_text(meta):
     from .cards import secretary_task_id
     path = os.path.join(hq_root(), "secretary", "profile.md")
     try:
-        text = open(path, encoding="utf-8").read()
+        text = read_text(path)
     except OSError:
         return ""
     if meta.get("id") and meta.get("id") == secretary_task_id():
