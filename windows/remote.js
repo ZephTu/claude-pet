@@ -342,7 +342,7 @@ const PHONE_OPS = new Set([
   "board", "sessions", "status", "peek", "seen", "commands", "peek-tool", "pet", "history",
   "agents", "prompt", "read-doc", "find-file", "files", "read-asset",
   "board-prefs", "phrases", "phrase-suggest", "card-seen",
-  "resolve", "reopen", "snooze", "delivered", "todo", "todo-date", "finish", "watch", "set", "log", "focus", "project", "ref",
+  "resolve", "reopen", "snooze", "delivered", "todo", "todo-date", "finish", "split", "watch", "set", "log", "focus", "project", "ref",
   "workdir", "continue", "addtodo", "bind", "unbind", "new",
   "worktrees", "worktrees-do",
   "note-add", "note-sort", "note-move", "note-drop", "note-restore",

@@ -110,8 +110,9 @@ def autoclose_has_after(text):
     """Whether the todo has a step after the one a link finishes (see AUTOCLOSE_AFTER). A part
     after a comma that names nothing is one ("合并 #7，重装"); one that names something is a list
     ("watch #12, #13")."""
+    from .together import todo_waits_on
     t = REF_URL_RE.sub(AUTOCLOSE_LINK_MARK, text)
-    if AUTOCLOSE_AFTER.search(t):
+    if AUTOCLOSE_AFTER.search(t) or todo_waits_on({"text": text}):
         return True
     named = lambda part: "\x00link\x00" in part or AUTOCLOSE_HASH_RE.search(part) or AUTOCLOSE_KEY_RE.search(part)
     return any(p.strip(" .。…)）") and not named(p) for p in re.split(r"[，,]", t)[1:])

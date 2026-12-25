@@ -440,6 +440,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             let index = (body["index"] as? Int).map(String.init) ?? str("index")
             let dates = ["due", "later"].filter { !str($0).isEmpty }.map { "--\($0)=\(str($0))" }
             return await hq(["todo", str("task"), index, "date", "--text=\(str("text"))"] + dates)
+        case "split":
+            // An open todo becomes a task of its own, and waits for it.
+            let index = (body["index"] as? Int).map(String.init) ?? str("index")
+            return await hq(["split", str("task"), index, "--json", "--text=\(str("text"))"])
         case "finish":
             // Closes a task with each open todo as the user chose: on a new card, dropped, or done.
             var args = ["finish", "--json", "--via=board"]
@@ -1255,8 +1259,36 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         var cmd = [claude, "--session-id", sid, "--name", name] + (skip ? [Self.skipFlag] : [])
         cmd.append(prompt)
         let opened = await openInTerminal(place: place, dir: dir, command: cmd, title: name, focus: focus)
-        if opened.1 != nil { _ = await hq(["unbind", "--session=\(sid)"]) }
+        if opened.1 != nil { _ = await hq(["unbind", "--unstarted", "--session=\(sid)"]) }
         return opened.1 == nil ? (["ok": true, "session": sid, "where": place], nil) : opened
+    }
+
+    /// Starts a session on a task a session was asked to open and start (StartsController), where the
+    /// board would open one, without taking the front. Nil once started, else why not.
+    func startAsked(task: String, title: String, dir: String, prompt: String) async -> String? {
+        let r = await launch(task: task, title: title, dir: dir, place: Self.launchPlace(), prompt: prompt,
+                             skip: BoardPrefs.skip ?? false, focus: false)
+        if let error = r.1 { return error }
+        if (r.0 as? [String: Any])?["untrusted"] as? Bool == true {
+            return L("Claude Code hasn't been told to trust its folder: start it from the board", "Claude Code 还没信任它的目录：请从看板上开")
+        }
+        return nil
+    }
+
+    /// A new tab takes the keys: not in the middle of your typing in a terminal. A minute at most.
+    static func waitWhileTyping() async {
+        for _ in 0..<20 where launchPlace() != "bg" && typingInTerminal() { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+    }
+
+    /// Where the board opens sessions (board.js, launchPlace): as set, else where most of them are.
+    private static func launchPlace() -> String {
+        if let saved = BoardPrefs.current["hq-launch"], ["orca", "iterm2", "terminal", "bg"].contains(saved) { return saved }
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/pet/sessions")
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let kinds = files.filter { $0.pathExtension == "json" }
+            .compactMap { (try? Data(contentsOf: $0)).flatMap { SessionState.decode(from: $0) }?.terminal?.kind }
+            .filter { $0 == "orca" || $0 == "iterm2" }
+        return Dictionary(grouping: kinds) { $0 }.max { $0.value.count < $1.value.count }?.key ?? "terminal"
     }
 
     /// `claude --bg` picks its own session id (it ignores --session-id), so a background session
@@ -1320,12 +1352,15 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             let script = place == "iterm2" ? """
             tell application "iTerm2"
               \(focus ? "activate" : "")
+              set was to missing value
               if (count of windows) = 0 then
                 create window with default profile
               else
+                set was to current tab of current window
                 tell current window to create tab with default profile
               end if
               tell current session of current window to write text "\(esc)"
+              \(focus ? "" : "try\n if was is not missing value then tell was to select\n end try")
             end tell
             """ : """
             tell application "Terminal"

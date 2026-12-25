@@ -307,7 +307,7 @@ function keepMemo(key, tag, result) {
 // did is read from the moment it is made (ownPatch), and recorded once the read after it is in
 // (absorbOwn). Only what the change itself names — not whatever else differs from the last read,
 // which may be old (a phone left locked) — so what someone else changed meanwhile stays marked.
-const OWN_OPS = new Set(["resolve", "reopen", "snooze", "delivered", "todo", "set", "log", "ref", "workdir", "addtodo", "todo-date", "finish", "watch"]);
+const OWN_OPS = new Set(["resolve", "reopen", "snooze", "delivered", "todo", "set", "log", "ref", "workdir", "addtodo", "todo-date", "finish", "watch", "split"]);
 function ownTask(op, args) {
   if (!OWN_OPS.has(op) || !args) return "";
   if (args.task) return String(args.task);
@@ -1580,6 +1580,33 @@ async function handOff(t, key, message, prompt, started) {
   } catch (e) { toast(String(e.message || e), true); }
   finally { ui.handing.delete(key); render(); }
   return got;
+}
+// "New session" / "▶ Start" on a task. `look`: it only reports, and waits.
+async function launchTask(id, look) {
+  ui.launchMenu = null;
+  const t = taskById(id);
+  // Locked from the click until the board has had time to show the new session: a second click
+  // would start another one on the task.
+  if (!t || ui.launching.has(t.id)) return;
+  ui.launching.add(t.id);
+  render();
+  const free = () => { ui.launching.delete(t.id); render(); };
+  let dir = "";
+  try { dir = await ensureLaunchDir(t); } catch (e) { free(); return toast(String(e.message || e), true); }
+  if (!dir) return free(), toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
+  const place = launchPlace();
+  const does = startsNow(t) && !look ? T("it reads the card and does the next step", "它会读任务卡，直接做下一步") : T("it reads the card and reports", "它会读任务卡并汇报");
+  try {
+    const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t, look), skip: skipPerms(), focus: !stayOnBoard() });
+    if (r.cancelled) return free();
+    toast(r.answerIn ? ANSWER_THERE(r) : place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
+      : stayOnBoard() ? T(`Started on ${t.id} — ${does}`, `已为 ${t.id} 开了 session——${does}`) : T(`Started in ${PLACES[place]} on ${t.id} — ${does}`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——${does}`));
+    stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
+  } catch (e) {
+    if (!e.lost) { free(); setTimeout(() => refresh(), 2500); return toast(String(e.message || e), true); }
+    toast(T(`A session may have started: ${e.message || e}`, `session 可能已经开了：${e.message || e}`), true);
+  }
+  setTimeout(async () => { try { await refresh(); } finally { free(); } }, 2500);
 }
 function doTodo(taskId, text) {
   const t = taskById(taskId);
@@ -3032,7 +3059,9 @@ const WAIT_OWN = String.raw`我(?!的)|你|咱|有空|方便|看|读|跑|做|写
 const WAIT_ON = String.raw`合并|合入|通过|跑完|修完|结束|出来|回来|回复|答复|回信|同意|批准|发布|上线|部署|到货|到账|寄到|变绿|恢复|(?:构建|编译|测试|部署|迁移|重算|同步|发布|审批|评审|训练|CI)\s*完成?|(?:要求|通知|提出)[^，,。；]{0,16}?`;
 const WAIT_RES = [String.raw`^(?:once|after|when|as soon as)\s+(?!(?:i|you|we|my|your|there|\w+ing\s+(?:the|an?|it|this|that|these|with|on|to|up|pr|your))\b|\w+ing\s+#)([^,，]{1,60}?\s(?:merges?|merged|lands?|landed|passes|passed|finish(?:es|ed)|complete[sd]|ends|ended|repl(?:y|ies|ied)|answers|answered|approves|approved|returns|returned|ships|shipped|deploys|deployed|closes|closed|arrives|arrived|confirms|confirmed|comes|came|asks|asked|is|are|gets|goes)(?:\s[^,，]{1,40}?)?)[,，]\s*\S`,
   String.raw`^(?:等\s*)?((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:(?:以后|之后|后)(?![的续端台面果])[，,]?|(?:的时候|时)[，,])\s*\S`,
-  String.raw`^等\s*((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:[，,]\s*|再|就)\S`]
+  String.raw`^等\s*((?!OWN)(?:[（(][^）)]*[）)]|[^，,。；：（(）)])+?\s*(?:ON))(?:[，,]\s*|再|就)\S`,
+  String.raw`^(?:等\s*)?(T-\d+(?:\s*[、和]\s*T-\d+)*\s*(?:完成|做完|结束))(?:以后|之后|后)(?![的续端台面果])[，,]?\s*\S`,
+  String.raw`^等\s*(T-\d+(?:\s*[、和]\s*T-\d+)*\s*(?:完成|做完|结束))(?:[，,]\s*|再|就)\S`]
   .map((s) => new RegExp(s.replace("OWN", WAIT_OWN).replace("ON", WAIT_ON), "i"));
 const WAIT_URLS = [String.raw`https?://github\.com/[A-Za-z0-9_./-]+/(?:pull|issues)/(\d+)[A-Za-z0-9_./#?=&%-]*`, String.raw`https?://[A-Za-z0-9_.:/#?=&%~+-]*?([A-Za-z0-9_-]+)/?(?![A-Za-z0-9_.:/#?=&%~+-])`].map((s) => new RegExp(s, "g"));
 function waitsFor(x) {
@@ -3845,7 +3874,7 @@ function renderTaskBody(t) {
     return `<div class="todo ${x.state}${chg.todos.includes(todoKey(x)) ? " chg" : ""}">
       <span class="box ${x.state}" title="${x.state === "open" ? T("Mark done", "标为完成") : T("Reopen", "恢复")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="${next}" data-from="${x.state}" data-text="${esc(x.text)}">${mark}</span>
       ${who}<span class="t">${esc(x.text)}</span>
-      ${x.state === "open" && x.owner === "me" ? dateButton(t, x, "win") : ""}${doItButton(t, x)}
+      ${x.state === "open" && x.owner === "me" ? dateButton(t, x, "win") : ""}${doItButton(t, x)}${splitButton(t, x)}
       ${x.state === "open" ? `<button class="icon x" title="${T("Won't do", "不做")}" data-confirm="${T("Won't do?", "不做？")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="drop" data-from="open" data-text="${esc(x.text)}">✕</button>` : ""}</div>`;
   };
   const claudeChg = !claudeShown && openTodos.some((x) => x.owner === "claude" && chg.todos.includes(todoKey(x)));
@@ -6687,6 +6716,7 @@ document.addEventListener("click", async (ev) => {
     case "wt-open": case "wt-look": case "wt-fold": case "wt-back": case "wt-list": case "wt-sure": case "wt-go": case "wt-keep": case "wt-unkeep":
     case "wt-fine-ask": case "wt-fine": case "wt-restore": case "wt-ask-keep": case "wt-ask-go": return wtClick(d);
     case "date-pick": return pickDate(d);
+    case "split-todo": return splitTodo(d);
     case "wait-todos": ui.waitTodos = !ui.waitTodos; return render();
     case "chose-ok": return choseSet(d.key, true);
     case "chose-edit": {
@@ -7151,33 +7181,7 @@ document.addEventListener("click", async (ev) => {
       } catch (e) { toast(String(e.message || e), true); }
       return refresh();
     }
-    case "launch": {
-      ui.launchMenu = null;
-      const t = taskById(d.task);
-      // Locked from the click until the board has had time to show the new session: a second click
-      // would start another one on the task.
-      if (!t || ui.launching.has(t.id)) return;
-      ui.launching.add(t.id);
-      render();
-      const free = () => { ui.launching.delete(t.id); render(); };
-      let dir = "";
-      try { dir = await ensureLaunchDir(t); } catch (e) { free(); return toast(String(e.message || e), true); }
-      if (!dir) return free(), toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
-      const place = launchPlace(), look = d.look === "1";
-      const does = startsNow(t) && !look ? T("it reads the card and does the next step", "它会读任务卡，直接做下一步") : T("it reads the card and reports", "它会读任务卡并汇报");
-      try {
-        const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t, look), skip: skipPerms(), focus: !stayOnBoard() });
-        if (r.cancelled) return free();
-        toast(r.answerIn ? ANSWER_THERE(r) : place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
-          : stayOnBoard() ? T(`Started on ${t.id} — ${does}`, `已为 ${t.id} 开了 session——${does}`) : T(`Started in ${PLACES[place]} on ${t.id} — ${does}`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——${does}`));
-        stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
-      } catch (e) {
-        if (!e.lost) { free(); setTimeout(() => refresh(), 2500); return toast(String(e.message || e), true); }
-        toast(T(`A session may have started: ${e.message || e}`, `session 可能已经开了：${e.message || e}`), true);
-      }
-      setTimeout(async () => { try { await refresh(); } finally { free(); } }, 2500);
-      return;
-    }
+    case "launch": return launchTask(d.task, d.look === "1");
     case "attach": {
       const place = launchPlace() === "bg" ? "terminal" : launchPlace();
       try { await api("attach", { session: d.session, where: place }); toast(T(`Opening it in ${PLACES[place]}…`, `正在 ${PLACES[place]} 里打开…`)); }

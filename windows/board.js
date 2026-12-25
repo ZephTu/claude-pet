@@ -310,7 +310,7 @@ async function launch(body, win) {
   if (bound.error) return bound;
   const opened = await openInTerminal(str(body, "where"), dir, [claude, "--session-id", sid, "--name", name].concat(skip, [str(body, "prompt")]),
     name, body.focus !== false, win);
-  if (opened.error) { await hq(["unbind", `--session=${sid}`]); return opened; }
+  if (opened.error) { await hq(["unbind", "--unstarted", `--session=${sid}`]); return opened; }
   return { result: { ok: true, session: sid, where: str(body, "where") } };
 }
 
@@ -712,6 +712,7 @@ async function perform(body, win) {
       return hq(["todo", str(body, "task"), index, "date", `--text=${str(body, "text")}`]
         .concat(["due", "later"].filter((k) => str(body, k)).map((k) => `--${k}=${str(body, k)}`)));
     }
+    case "split": return hq(["split", str(body, "task"), String(body.index === undefined ? "" : body.index), "--json", `--text=${str(body, "text")}`]);
     case "finish": {
       const args = ["finish", "--json", "--via=board"];
       for (const k of ["status", "title"]) if (str(body, k)) args.push(`--${k}=${str(body, k)}`);
@@ -963,6 +964,42 @@ async function tellSession(sid, text) {
   // Ended at its timeout: the words may be in — sending again could double them.
   return !r.error || r.timedOut === true;
 }
+// ---- Sessions asked for from a session (`task!:`): hq keeps the requests in a file, looked at whenever
+// hq's files change (StartsController.swift). Each is handed out once; one that can't start is said
+// on its card and by the pet.
+let starting = false;
+const startsFile = () => path.join(hqRootDir(), "secretary", "starts.json");
+/** Where the board opens sessions (board.js, launchPlace): as set, else Orca when some run there. */
+function launchPlace(prefs) {
+  if (["orca", "terminal", "bg"].includes(prefs["hq-launch"])) return prefs["hq-launch"];
+  const dir = path.join(HOME, ".claude", "pet", "sessions");
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")); } catch (_) { /* none */ }
+  return files.some((f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")).terminal.kind === "orca"; } catch (_) { return false; } }) ? "orca" : "terminal";
+}
+async function startAsked(say) {
+  if (starting || !fs.existsSync(startsFile())) return;
+  starting = true;
+  let any = false;
+  try {
+    while (fs.existsSync(startsFile())) {
+      const prefs = ((await board({ op: "store" })).result || {}).prefs || {}, where = launchPlace(prefs);
+      // A new tab takes the keys: not in the middle of your typing. Taken only when it can be started
+      // at once: hq checks then that nobody has started it by hand.
+      for (let i = 0; i < 20 && where !== "bg" && typing(); i++) await new Promise((res) => setTimeout(res, 3000));
+      const r = await hq(["starts", "--json", "--", "take"]);
+      const x = r.error ? null : JSON.parse(r.result)[0];
+      if (!x) break;
+      any = true;
+      const s = await launch({ task: x.task, title: x.title, dir: x.dir, prompt: x.prompt, skip: prefs["hq-skip-perms"] === "1", where, focus: false }, null);
+      const why = s.error || ((s.result || {}).untrusted ? L("Claude Code hasn't been told to trust its folder: start it from the board", "Claude Code 还没信任它的目录：请从看板上开") : "");
+      if (why) await hq(["starts", "--", "failed", x.task, why]);
+      if (say) say(why ? L(`No session on ${x.task}: ${why}`, `${x.task} 没开成 session：${why}`) : L(`Started a session on ${x.task} ${x.title}`, `已在 ${x.task} ${x.title} 上开了 session`), x.task);
+    }
+  } catch (_) { /* hq missing, or one without it */ }
+  finally { starting = false; }
+  if (any) { dropReads(); onChanged(); }
+}
 // ---- hq worktrees: hq looks once a day, and soon after a task is closed, for worktrees finished work
 // left behind (WorktreesController.swift). Only looks: removing is the user's click on the board.
 async function lookWorktrees() {
@@ -981,5 +1018,5 @@ function startWorktrees(delay) {
 }
 const dropReads = () => { for (const k of ["board", "sessions", "status"]) kept.delete(k); };
 
-module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startWatch: () => { checkWatch(20000); startWorktrees(120000); },
+module.exports = { configure, handle, hqCommand, taskBySession, tabCommand, openInTerminal, watchRoots, hqRootDir, dropReads, startAsked, startWatch: () => { checkWatch(20000); startWorktrees(120000); },
   HQ_CONFIG: path.join(HQ_DIR, "config.json") };

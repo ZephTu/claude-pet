@@ -302,6 +302,8 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         // The board's window and phones are told when its files change, rather than polling.
         BoardEvents.shared.start()
         WatchController.shared.start()
+        StartsController.shared.say = { [weak self] text, task in self?.bridge?.notify(text, hold: 25, emphasis: task) }
+        StartsController.shared.start()
         WorktreesController.shared.start()
         MessagesController.shared.start()
         // Phone access to the board, if it was left on (Settings → Phone access).

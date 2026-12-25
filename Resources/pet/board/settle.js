@@ -31,6 +31,31 @@ function dateButton(t, x, place) {
       title="${T("When you want to do it, or see it again", "什么时候做，或者什么时候再提醒")}">${esc(label)}</button>${open ? `<div class="menu" role="menu">${picks.map(([k, day, w]) =>
       `<button class="mitem" role="menuitem" data-action="date-pick" data-task="${esc(t.id)}" data-i="${x.i}" data-text="${esc(x.text)}" data-k="${k}" data-day="${day}"><span class="tick">${(k ? x[k] === day : !x.due && !x.later) ? "✓" : ""}</span>${w}</button>`).join("")}</div>` : ""}</span>`;
 }
+// "⋯" on an open todo: make it a task of its own. The todo stays, waiting for that task.
+function splitButton(t, x) {
+  if (x.state !== "open" || !isOpen(t)) return "";
+  const key = `split|${t.id}|${x.i}`, open = ui.dateMenu === key, busy = splitting.has(`${t.id}|${x.text}`);
+  const item = (start, word, tip) => `<button class="mitem" role="menuitem" data-action="split-todo" data-task="${esc(t.id)}" data-i="${x.i}" data-text="${esc(x.text)}" data-start="${start}" title="${esc(tip)}">${word}</button>`;
+  return `<span class="dsplit"><button class="icon more" ${busy ? "disabled" : ""} data-action="date-menu" data-key="${esc(key)}" aria-haspopup="menu" aria-expanded="${open}" title="${T("More", "更多")}">⋯</button>${open ? `<div class="menu" role="menu">
+    ${item("", T("Make it its own task", "拆成单独任务"), T("A new card with this as its next step; the todo here waits for it", "建一张新卡，下一步就是这条；这里的待办改成等它完成"))}
+    ${item("1", T("…and start it now", "拆出来，现在就开始"), T("The same, and a session starts on the new card", "同上，并在新卡上开一个 session"))}</div>` : ""}</span>`;
+}
+const splitting = new Set();
+async function splitTodo(d) {
+  ui.dateMenu = null;
+  const key = `${d.task}|${d.text}`;
+  if (splitting.has(key)) return;
+  splitting.add(key);
+  render();
+  let id = "";
+  try {
+    id = JSON.parse(await api("split", { task: d.task, index: Number(d.i), text: d.text })).task;
+    toast(T(`Made ${id}; the todo waits for it`, `已建 ${id}，这条待办改成等它完成`));
+  } catch (e) { toast(String(e.message || e), true); }
+  finally { splitting.delete(key); }
+  await refresh();
+  if (id && d.start) return launchTask(id, false);
+}
 async function pickDate(d) {
   ui.dateMenu = null;
   const t = taskById(d.task), x = t && t.todos.find((y) => y.i === Number(d.i) && y.text === d.text);

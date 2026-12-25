@@ -472,7 +472,7 @@ public enum RemoteAccess {
         // Settings every board shares.
         "board-prefs", "phrases", "phrase-suggest", "card-seen",
         // Asks, todos and the cards themselves.
-        "resolve", "reopen", "snooze", "delivered", "todo", "todo-date", "finish", "watch", "set", "log", "focus", "project", "ref",
+        "resolve", "reopen", "snooze", "delivered", "todo", "todo-date", "finish", "split", "watch", "set", "log", "focus", "project", "ref",
         "workdir", "continue", "addtodo", "bind", "unbind", "new",
         // Worktrees finished work left behind: what there is, and removing the ones picked.
         "worktrees", "worktrees-do",

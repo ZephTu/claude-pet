@@ -2293,6 +2293,7 @@ button.df-st:hover { text-decoration: underline; }
 .kc-wait { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsplit { position: relative; flex: none; }
 .dsplit .menu { width: 170px; }
+.todo .more { align-self: flex-start; }
 .due { border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--faint); font: 500 12px/1.5 var(--round); padding: 1px 8px; white-space: nowrap; cursor: pointer; }
 .due:not(.set):not(.now):not(.over):not(:hover):not([aria-expanded=true]) { border-color: transparent; }
 .due:hover, .due[aria-expanded=true] { color: var(--text); border-color: var(--faint); }

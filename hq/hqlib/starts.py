@@ -1,0 +1,118 @@
+"""Sessions asked for from a session (`task!: …`): hq writes the request down, the pet — which knows
+where the user's sessions open — takes it and starts one (StartsController.swift, windows/board.js)."""
+from .compat import fcntl
+import json
+import os
+import time
+
+from .core import atomic_write, card_lock, die, hq_root, load_json, LOCK_DIR, now_iso, OPEN_STATUSES, ts_seconds
+from .cards import append_log, find_card, parse_card, set_fields
+from .focus import focus_add
+from .projects import load_projects
+
+START_WITHIN = 30 * 60      # seconds: older than this, nobody is waiting for it any more
+OPENING = 10 * 60           # seconds a request handed to the pet counts as a session still opening
+
+
+def _change(fn):
+    """Runs fn(requests, taken) under their lock and writes what it leaves. `starts.json`: the requests
+    (no file for none: the pet looks only when there is one). `starts-taken.json`: {task: when} for
+    those the pet has, until their session is on the card or OPENING is over."""
+    folder = os.path.join(hq_root(), "secretary")
+    ask_file, taken_file = os.path.join(folder, "starts.json"), os.path.join(folder, "starts-taken.json")
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(os.path.join(LOCK_DIR, "starts.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            asks, taken = load_json(ask_file, []), load_json(taken_file, {})
+            asks = [a for a in asks if isinstance(a, dict) and a.get("task")] if isinstance(asks, list) else []
+            taken = {k: v for k, v in taken.items() if time.time() - (ts_seconds(v) or 0) < OPENING} if isinstance(taken, dict) else {}
+            out = fn(asks, taken)
+            os.makedirs(folder, exist_ok=True)
+            for path, what in ((taken_file, taken), (ask_file, asks)):
+                if what:
+                    atomic_write(path, json.dumps(what, ensure_ascii=False, indent=1))
+                elif os.path.exists(path):
+                    os.remove(path)
+            return out
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def ask_start(path, src, next_=""):
+    """Asks the pet for a session on the card at `path`. Returns why not, or "" — also when one is on
+    its way: a line that comes twice (a reply sent back and written again) must not start a second."""
+    with card_lock(path):
+        meta = parse_card(path)
+        tid = meta["id"]
+        if meta.get("sessions"):
+            return f"{tid} has had a session already: the user can go on in it, or press Start on the board"
+
+        def add(asks, taken):
+            if tid in taken or any(a["task"] == tid for a in asks):
+                return False
+            asks.append({"task": tid, "from": src, "at": now_iso()})
+            return True
+        if next_ and not meta.get("next"):
+            set_fields(path, {"next": next_})       # an older card with a title only
+        if not _change(add):
+            return ""
+        append_log(path, f"a session was asked for by {src}", touch=False)
+    focus_add([tid])                # to be worked on now: where its session shows
+    return ""
+
+
+def start_prompt(meta, src):
+    # The board's LAUNCH_PROMPT for a task with a next step (board.js), and who asked.
+    return (f"This session works on HQ task {meta['id']}: {meta.get('title') or ''}. The user asked for it to be started while "
+            f"working on {src}, whose session wrote the card. Read the task card, say in one line what you are starting on, then "
+            "do its next step without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is "
+            "outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and "
+            "anything waiting on me — and wait for my instructions.")
+
+
+def start_failed(tid, why):
+    _change(lambda asks, taken: taken.pop(tid, None))       # it may be asked for again
+    append_log(find_card(tid), f"no session started: {why}", touch=False)
+
+
+def take_start(now=None):
+    """The next request, handed out once: a session costs money, so one the pet fails to start is said
+    on the card and not tried again. One at a time, right before it is started, so what is checked
+    here still holds then. {task, title, dir, prompt, from}, or None."""
+    now = now or time.time()
+
+    def take(asks, taken):
+        if not asks:
+            return None
+        a = asks.pop(0)
+        taken[a["task"]] = now_iso()
+        return a
+    while a := _change(take):
+        try:
+            meta = parse_card(find_card(a["task"]))
+        except SystemExit:
+            continue
+        dirs = meta.get("workdirs") if isinstance(meta.get("workdirs"), list) else []
+        pr = next((p for p in load_projects() if p["name"] == meta.get("project")), None)
+        folder = next(iter(dirs or (pr or {}).get("paths") or []), "")
+        why = (f"the task is {meta.get('status')}" if meta.get("status") not in OPEN_STATUSES else
+               "it has got one since it was asked for" if meta.get("sessions") else
+               "the pet wasn't running when it was asked for" if now - (ts_seconds(a.get("at")) or 0) > START_WITHIN else
+               "" if folder else "the task has no folder to start in")
+        if why:
+            start_failed(meta["id"], why)
+            continue
+        return {"task": meta["id"], "title": meta.get("title") or "", "dir": folder,
+                "prompt": start_prompt(meta, a.get("from") or "another task"), "from": a.get("from") or ""}
+    return None
+
+
+def cmd_starts(args):
+    if args.action == "failed":
+        if not args.rest:
+            die("which task? hq starts failed T-1 WHY")
+        start_failed(parse_card(find_card(args.rest[0]))["id"], " ".join(" ".join(args.rest[1:]).split()) or "unknown reason")
+        return
+    x = take_start()
+    print(json.dumps([x] if x else [], ensure_ascii=False) if args.json else f"{x['task']} {x['dir']}" if x else "")

@@ -205,6 +205,7 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    watch: https://jenkins.example.com/job/perf/4821/ ~12h => collect the numbers
    task: fix the chart colours => two series look alike => pick a palette
    to: T-034 => give the export button the new colours too
+   task!: repair the daily report => it did not go out today => read last night's log
    ```
    ````
 
@@ -467,6 +468,18 @@ too. An open card from the same task (or from the cards it was continued from) w
 not made again; one reply makes at most
 three. A card from a `task:` line isn't put in Focus and no session starts on it; both cards get a
 log line, the user sees the new id in the echo line, and the session is told it at its next prompt.
+
+`task!:` also has a session started on it; the background and the first step are then required, and
+the card goes in Focus. hq writes the request to `secretary/starts.json`; the pet, which looks when
+hq's files change, runs `hq starts take --json` (the next request, handed out once; one older than 30 minutes, without a
+folder, or whose card has had a session since is only logged on the card), opens a session where the
+board would, and runs `hq starts failed T-034 WHY` when it can't. `secretary/starts-taken.json` keeps
+what was handed out for 10 minutes, so that a repeated line doesn't ask for a second session.
+`hq unbind --unstarted` takes a session that never opened off its card as well.
+
+`hq split T-012 2 [--text TEXT]` (the board's **⋯** on a todo) makes todo #2 a task from this one, with
+its words as `next:`, and rewrites the todo as `once T-034 is done, check: …`. Any open todo that opens
+by waiting for a task (`once T-034 is done, …`, `T-034 完成后，…`) is watched like one that names a PR; a PR it names as well isn't waited for.
 
 ### One task and another: `to:` and `watch: T-034`
 
@@ -1333,7 +1346,8 @@ and reaches a later one with an import inside the function that needs it.
 | `focus` | the Focus list, new cards |
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
-| `together` | tasks waiting for each other, handing a todo to another task |
+| `together` | tasks waiting for each other, handing a todo to another task, `hq split` |
+| `starts` | sessions asked for with `task!:` |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |

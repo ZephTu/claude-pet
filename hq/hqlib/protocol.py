@@ -121,7 +121,9 @@ to: <T-n> => <what that task is to do>
 4. Work that belongs in a task of its own: when the user asks for one ("open a task for …", "另开一个
    任务：…"), write a `task:` line and carry on here. HQ makes the card in this project, linked to
    this one, with what you know from the conversation; no session starts on it. When you notice such
-   work yourself, offer it in a sentence and write the line once they agree. This session stays on
+   work yourself, offer it in a sentence and write the line once they agree. When the user also wants
+   it started now ("现在就开始做"), write `task!:`, with the background and the first step: HQ opens a
+   session on it, which has only the card to go by. Never on your own idea: it costs money. This session stays on
    {meta['id']}{elsewhere}; `/task` is only for moving it to another task. To see how another task stands, run
    `~/.claude/hq/bin/hq show T-n`. When the user gives work to an existing task ("hand this to
    T-n", "这个交给 T-n"), write `to:`: it becomes a todo there and a session running on it is

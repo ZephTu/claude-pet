@@ -8,8 +8,8 @@ import time
 from .core import card_lock, die, now_iso, ok_workdir, snoozed, STATUS_ALIASES, STATUSES
 from .sessions import bound_task, load_state, save_state, session_id, state_lock
 from .cards import (
-    _set_fields, add_todo, append_log, card_paths, card_todos, category_usage, check_category, date_todo, ensure_listed,
-    find_card, load_categories, mark_todo, parse_card, recategorize, save_categories, set_fields, todo_owner,
+    _set_fields, add_todo, append_log, card_paths, category_usage, check_category, date_todo, ensure_listed,
+    find_card, load_categories, mark_todo, parse_card, pick_todo, recategorize, save_categories, set_fields, todo_owner,
 )
 from .refs import KEY_MARK, merge_refs, ref_key, unmarked
 from .history import history_add, history_drop_links, process_ref
@@ -194,9 +194,16 @@ def cmd_unbind(args):
     sid = session_id(args.session)
     with state_lock():
         state = load_state()
-        if state.pop(sid, None) is None:
+        was = state.pop(sid, None)
+        if was is None:
             print("this session was not bound")
         save_state(state)
+    if args.unstarted and isinstance(was, dict) and was.get("task"):
+        card = find_card(was["task"])
+        with card_lock(card):
+            on = parse_card(card).get("sessions")
+            if isinstance(on, list) and sid[:8] in on:
+                set_fields(card, {"sessions": [x for x in on if x != sid[:8]]})
 
 
 def cmd_whoami(args):
@@ -248,18 +255,7 @@ def cmd_todo(args):
 
 def _cmd_todo(args, card):
     lines = open(card, encoding="utf-8").read().split("\n")
-    todos = card_todos(lines)
-    pick = next((x for x in todos if x[1] == args.index), None)
-    if args.text is not None:
-        # The caller saw this text at #index; the card may have changed since (a session added
-        # or removed a todo). Trust the text, not the position.
-        want = " ".join(args.text.split())
-        if not pick or pick[3] != want:
-            pick = next((x for x in todos if x[3] == want), None)
-            if not pick:
-                die(f"{args.task} no longer has the todo {args.text!r} — refresh and try again")
-    if not pick:
-        die(f"{args.task} has no todo #{args.index}")
+    pick = pick_todo(lines, args)
     if args.state == "date":
         # When you want to see it: by a day (--due), not before one (--later), or no date (neither).
         key, day = ("due", args.due) if args.due else ("later", args.later) if args.later else (None, None)

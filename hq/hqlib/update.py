@@ -228,14 +228,14 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if hold:     # `hold`: a close over open asks is held (hold_close) — the Stop hook's case
             block, held = hold_close(card, block)
             entries = update_lines(block)
-        wrote, bad, tasks, hands, failed = {}, set(), [], [], []
-        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room, hands=hands, failed=failed)
+        wrote, bad, tasks, hands, failed, starts = {}, set(), [], [], [], []
+        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts)
         applied = [] if problems else entries
         refused = sorted({entries[i][0] or "?" for i in bad}) if problems else []
         if problems and partial:
             # Every problem is pinned to its line (bad); the rest is applied without them.
             rest = [e for i, e in enumerate(entries) if i not in bad]
-            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks, room=room, hands=hands, failed=failed) if rest else []
+            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts) if rest else []
             if more:      # a line that only fails beside others' absence: nothing written, say so
                 problems += [p for p in more if p not in problems]
                 refused = sorted({k or "?" for k, _ in entries})
@@ -250,11 +250,11 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if change is not None:
             change.update({"from": before, "to": parse_card(card).get("status"),
                            "status": said, "me_ticked": me_ticked, "held": held if said else None,
-                           "wrote": wrote if applied else {}, "refused": refused, "tasks": tasks, "hands": hands, "failed": failed})
+                           "wrote": wrote if applied else {}, "refused": refused, "tasks": tasks, "hands": hands, "failed": failed, "starts": starts})
         return problems
 
 
-def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None, room=NEW_TASKS_MAX, hands=None, failed=None):
+def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None, room=NEW_TASKS_MAX, hands=None, failed=None, starts=None):
     """`wrote`, a dict, gets a count for each kind of change actually made — next, state, todo,
     done, drop, change, log, ref, workdir, project — for the Stop hook's echo to the user. What
     was already there (a todo or log line repeated, the same next) is not counted. `bad`, a set,
@@ -356,12 +356,15 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                 flag(f"`to: {v}` — {h}")
             else:
                 over.append(h)
-        elif k == "task":
+        elif k in ("task", "task!"):
             # "<title> => <why it came up, what done looks like> => <its first step>"
             title, goal, first = ([unquoted(x) for x in re.split(r"\s*(?:=>|⇒)\s*", v, maxsplit=2)] + ["", ""])[:3]
             goal, first = ("" if is_placeholder(x) else x for x in (goal, first))
             if not title or is_placeholder(title):
-                flag(f"`task: {v}` — it needs a title before the =>")
+                flag(f"`{k}: {v}` — it needs a title before the =>")
+            elif k == "task!" and not (goal and first):
+                # Its session has the card and nothing else to go by.
+                flag(f"`task!: {v}` — a session starts on it at once: write `=> <why it came up, what done looks like> => <its first step>`")
             else:
                 from .focus import _title_key, spun_from
                 spun = spun_from(parse_card(card)) if spun is None else spun
@@ -372,7 +375,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                     if new:
                         room -= 1
                         spun[_title_key(title)] = ("", "")
-                    spins.append((title, plain_state(goal), first))
+                    spins.append((title, plain_state(goal), first, k == "task!"))
         elif k == "project":
             # Moves the task to another project — an existing one only: projects are the user's to make.
             known = {x["name"] for x in load_projects()}
@@ -470,10 +473,17 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         hands += over
     if spins:
         from .focus import spin_off
-        for title, goal, first in spins:
+        for title, goal, first, go in spins:
             try:       # one that fails must cost neither the rest of the reply nor the word on the others
                 with contextlib.redirect_stderr(io.StringIO()) as err:
-                    tid, _, made = spin_off(card, title, goal, first)
+                    tid, path, made = spin_off(card, title, goal, first)
+                    if go:
+                        from .starts import ask_start
+                        why = ask_start(path, parse_card(card)["id"], first)
+                        if not why and starts is not None:
+                            starts.append(tid)
+                        elif why and failed is not None:
+                            failed.append(f"`task!: {title}` — no session started: {why}")
             except (SystemExit, OSError, ValueError) as e:
                 tid, made = "", err.getvalue().strip().removeprefix("hq: ") or f"{type(e).__name__}: {e}"
             if tasks is not None:

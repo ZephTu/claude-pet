@@ -12,7 +12,7 @@ from .refs import canonical_url, JENKINS_BUILD_RE, JIRA_BROWSE_RE, REF_URL_RE, U
 from .sessions import load_state, session_alive, PET_SESSIONS
 from .feeds import site_setting
 from .protocol import todo_key
-from .together import all_cards, goes_on_as, hand_text, task_result, TASK_ID_RE, wait_problem
+from .together import all_cards, goes_on_as, hand_text, task_result, TASK_ID_RE, todo_waits_on, wait_problem
 from .autoclose import (
     AUTOCLOSE_GH_PR_RE, autoclose_apply, autoclose_has_after, autoclose_links, autoclose_lookup, autoclose_closed,
     autoclose_verdict, jenkins_name, on_site, save_autoclose,
@@ -179,6 +179,11 @@ def _epoch(iso):
         return 0
 
 
+def _task_item(tid, cards):
+    title, r = (cards.get(tid) or {}).get("title"), task_result(tid, cards)
+    return {"kind": "task", "key": tid, "name": tid + (f' "{title}"' if title else ""), "found": r, "on": r.get("on")}
+
+
 def wanted_items():
     """What every open task watches now: {"T-1 <key>": item}. A link both written and named by todos,
     or by several todos, is one item with all of them in `todos`."""
@@ -190,20 +195,23 @@ def wanted_items():
             w = parse_watch(line, sites)
             if isinstance(w, dict):
                 if w["kind"] == "task":
-                    w["found"] = task_result(w["key"], cards)
-                    w["on"] = w["found"].get("on")
-                    title = (cards.get(w["key"]) or {}).get("title")
-                    w["name"] += f' "{title}"' if title else ""
+                    w.update(_task_item(w["key"], cards))
                 out[f"{tid} {w['key']}"] = dict(w, task=tid, explicit=True, todos=[])
         for t in meta["todos"]:
             if t["state"] != "open":
                 continue
-            text = " ".join(t["text"].split())
-            for x in autoclose_links(t["text"], meta, sites, remotes, after=True):
+            text, waits = " ".join(t["text"].split()), todo_waits_on(t)
+            # One that waits for a task waits for that alone: a PR it names is part of the work after it.
+            for x in [] if waits else autoclose_links(t["text"], meta, sites, remotes, after=True):
                 if x["kind"] == "jira":
                     continue
                 w = out.setdefault(f"{tid} {x['key']}", dict(x, task=tid, explicit=False, then=text, todos=[], expect=None))
                 if not any(y["text"] == text and y["owner"] == t["owner"] for y in w["todos"]):
+                    w["todos"].append({"text": text, "owner": t["owner"], "created": t.get("created")})
+            for on in waits:
+                if on != tid:
+                    w = out.setdefault(f"{tid} {on}", dict(_task_item(on, cards), url=on, then=text, expect=None,
+                                                           task=tid, explicit=False, todos=[]))
                     w["todos"].append({"text": text, "owner": t["owner"], "created": t.get("created")})
     return out
 

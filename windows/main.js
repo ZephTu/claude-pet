@@ -915,6 +915,9 @@ boardEvents.on((n) => {
   if (!boardWin) return;
   boardWin.webContents.executeJavaScript(`window.hqPush && window.hqPush(${Number(n) || 0});`).catch(() => {});
 });
+// Sessions asked for with `task!:` start as soon as hq writes the request.
+const startAsked = () => hqBoard.startAsked((text, task) => notify({ kind: "ask", text, emphasis: task, sessionId: "" }));
+boardEvents.on(startAsked);
 // Phone access (remote.js): the board served to paired phones, off until turned on in the
 // board's settings.
 const phoneAccess = new BoardServer({
@@ -1395,6 +1398,7 @@ if (!app.requestSingleInstanceLock()) {
     boardEvents.start();
     phoneAccess.startIfEnabled();
     hqBoard.startWatch();
+    startAsked();
     setInterval(() => checkProblem(), PROBLEM_EVERY);
   });
   app.on("window-all-closed", () => app.quit());
