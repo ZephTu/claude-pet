@@ -1,4 +1,4 @@
-"""`hq watch`: builds, PRs and issues a task waits on, and telling its session once one has a result."""
+"""`hq watch`: builds, PRs, issues and other tasks a task waits on, and telling its session once one has a result."""
 import datetime as dt
 from .compat import fcntl
 import json
@@ -6,11 +6,13 @@ import os
 import re
 import time
 
-from .core import atomic_write, card_lock, die, hq_root, load_json, local_dt, LOCK_DIR, now_iso, OPEN_STATUSES, SITE_SERVICES
+from .core import HQ_BIN, atomic_write, card_lock, die, hq_root, load_json, local_dt, LOCK_DIR, now_iso, OPEN_STATUSES, SITE_SERVICES
 from .cards import _set_fields, append_log, card_paths, card_todos, date_todo, find_card, parse_card, todo_fields, waits_for
 from .refs import canonical_url, JENKINS_BUILD_RE, JIRA_BROWSE_RE, REF_URL_RE, URL_SPLIT_RE
 from .sessions import load_state, session_alive, PET_SESSIONS
 from .feeds import site_setting
+from .protocol import todo_key
+from .together import all_cards, goes_on_as, hand_text, task_result, TASK_ID_RE, wait_problem
 from .autoclose import (
     AUTOCLOSE_GH_PR_RE, autoclose_apply, autoclose_has_after, autoclose_links, autoclose_lookup, autoclose_closed,
     autoclose_verdict, jenkins_name, on_site, save_autoclose,
@@ -81,9 +83,12 @@ def parse_watch(text, sites=None):
     sites = sites or watch_sites()
     head, _, then = re.sub(r"\s*⇒\s*", " => ", " ".join(str(text).split())).partition("=>")
     urls = REF_URL_RE.findall(head)
-    if len(urls) != 1:
-        return "name one link: a GitHub PR, a Jenkins build or a Jira issue"
-    c = canonical_url(urls[0])
+    task = None if urls else TASK_ID_RE.match(head)
+    if len(urls) != 1 and not task:
+        return "name one link (a GitHub PR, a Jenkins build or a Jira issue) or a task (T-034)"
+    if task:
+        urls = [task.group(1)]
+    c = task.group(1).upper() if task else canonical_url(urls[0])
     parts = URL_SPLIT_RE.match(c)
     rest = parts.group(3) if parts else ""
     m = AUTOCLOSE_GH_PR_RE.match(c)
@@ -93,6 +98,8 @@ def parse_watch(text, sites=None):
         return "write how long it should take as ~30m, ~12h or ~2d"
     expect = float(e.group(1)) * (60 if e.group(2) else 3600 if e.group(3) else 86400) if e else None
     out = {"url": c, "then": then.strip(), "expect": expect}
+    if task:
+        return dict(out, kind="task", key=c, name=c)
     if m:
         return dict(out, kind="pr", key=c.lower(), name=f"PR {m.group(1)}#{m.group(2)}")
     if JENKINS_BUILD_RE.match(rest) and on_site(c, sites["jenkins"]):
@@ -122,12 +129,17 @@ def add_watch(card, text):
         have = card_watches(parse_card(card))
         if line in have:
             return None, False
-        same = lambda x: (lambda p: isinstance(p, dict) and p["key"] == w["key"])(parse_watch(x, sites))
-        _set_fields(card, {"watch": [x for x in have if not same(x)] + [line]})
-    tid = parse_card(card)["id"]
-    with watch_state() as st:
-        # Watched again after its result was told (or it was dropped): from the start.
-        st["items"].pop(f"{tid} {w['key']}", None)
+        # The check and the write under watch.json's lock too: two tasks taking on a wait for each
+        # other at once would both pass otherwise. (Always a card's lock first, then this one.)
+        with watch_state() as st:
+            tid = parse_card(card)["id"]
+            problem = wait_problem(tid, w["key"]) if w["kind"] == "task" else None
+            if problem:
+                return problem, False
+            # Watched again after its result was told (or it was dropped): from the start.
+            st["items"].pop(f"{tid} {w['key']}", None)
+            same = lambda x: (lambda p: isinstance(p, dict) and p["key"] == w["key"])(parse_watch(x, sites))
+            _set_fields(card, {"watch": [x for x in have if not same(x)] + [line]})
     return None, True
 
 
@@ -170,15 +182,18 @@ def _epoch(iso):
 def wanted_items():
     """What every open task watches now: {"T-1 <key>": item}. A link both written and named by todos,
     or by several todos, is one item with all of them in `todos`."""
-    sites, remotes, out = watch_sites(), {}, {}
-    for p in card_paths():
-        meta = parse_card(p)
-        tid = meta.get("id")
-        if not tid or meta.get("status") not in OPEN_STATUSES:
+    sites, remotes, out, cards = watch_sites(), {}, {}, all_cards()
+    for tid, meta in cards.items():
+        if meta.get("status") not in OPEN_STATUSES:
             continue
         for line in card_watches(meta):
             w = parse_watch(line, sites)
             if isinstance(w, dict):
+                if w["kind"] == "task":
+                    w["found"] = task_result(w["key"], cards)
+                    w["on"] = w["found"].get("on")
+                    title = (cards.get(w["key"]) or {}).get("title")
+                    w["name"] += f' "{title}"' if title else ""
                 out[f"{tid} {w['key']}"] = dict(w, task=tid, explicit=True, todos=[])
         for t in meta["todos"]:
             if t["state"] != "open":
@@ -259,15 +274,16 @@ def watch_run(now=None):
 
 def _watch_run(now):
     want, before = wanted_items(), load_watch()["items"]
+    tasks = {k: w.pop("found") for k, w in want.items() if w["kind"] == "task"}      # read off the cards: nothing to look up
     # A result that can't change isn't asked again.
     known = {k: it["result"] for k, it in before.items() if k in want and isinstance(it.get("result"), dict)}
-    ask = {w["key"]: w for k, w in want.items() if k not in known and not (before.get(k) or {}).get("muted")}
+    ask = {w["key"]: w for k, w in want.items() if k not in known and k not in tasks and not (before.get(k) or {}).get("muted")}
     errors = []
     found = autoclose_lookup(list(ask.values()), errors, checks=True) if ask else {}
     stamp = dt.datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
     fresh, back = [], []
     # What each says now: one not found for the first times is still waited for.
-    says = {k: known.get(k) or found.get(w["key"]) for k, w in want.items()}
+    says = {k: tasks.get(k) or known.get(k) or found.get(w["key"]) for k, w in want.items()}
     gone = {k: _gone(before.get(k) or {}, r, now) for k, r in says.items() if r}
     says.update({k: {"outcome": "open", "why": says[k]["why"]} for k, g in gone.items() if g})
     answer = lambda w: says.get(f"{w['task']} {w['key']}") or {"outcome": "open"}
@@ -303,6 +319,9 @@ def _watch_run(now):
             if it["state"] == "done":
                 back += [(w["task"], t["text"]) for t in ready if t["owner"] == "me" and waits_for(t)]
             e = it.get("event") or {}
+            if k in tasks and e.get("state") in FINAL and e["state"] != it["state"] and e.get("status") == "new":
+                e = {}                              # reopened, or settled otherwise, before it was told
+                it.pop("event")
             if e.get("state") in FINAL and e["state"] == it["state"]:
                 if e.get("status") == "new":        # still to be told: with the todos as they are now
                     ticked = [t for t in list(e.get("todos") or []) if t.get("ticked")]
@@ -337,6 +356,8 @@ def _watch_run(now):
             if not (e.get("status") == "sent" and _epoch(e.get("sent")) > old_day
                     or e.get("status") == "new" and any(t.get("ticked") for t in e.get("todos") or []) and _open_task(it["task"])):
                 del items[k]
+        # A todo handed over is told to the session that was running then, within the day.
+        st["handed"] = [h for h in st.get("handed") or [] if not h.get("sent") and _epoch(h.get("at")) > now - 86400]
         st["at"], st["errors"] = stamp, errors
     ticks = [it for it in fresh if it["event"]["todos"]]
     if ticks:
@@ -370,13 +391,26 @@ def watch_text(events, lang="en"):
     lines, said = [], set()
     for it in events:
         e, name = it["event"], it["name"]
-        what = {"done": {"pr": ("已合并", "merged"), "jenkins": ("跑完了，通过", "passed"), "jira": ("已完成", "is done")}[it["kind"]],
-                "failed": ("失败了", "failed"), "drop": ("没有合并就关闭了", "was closed unmerged"),
+        what = {"done": {"pr": ("已合并", "merged"), "jenkins": ("跑完了，通过", "passed"), "jira": ("已完成", "is done"),
+                         "task": ("已完成", "is done")}[it["kind"]],
+                "failed": ("失败了", "failed"), "drop": ("放弃了，不做了", "was abandoned") if it["kind"] == "task" else ("没有合并就关闭了", "was closed unmerged"),
                 "none": ("查不到了：链接不对，或已经被清理", "can't be found: a wrong link, or it was cleaned up"),
                 "late": ("还没跑完，已超过预计时间，看看是不是卡住了", "is still going, past the time expected: check whether it is stuck")}[e["state"]]
         if e["state"] == "failed" and it.get("result_name") not in (None, "FAILURE"):
             what = (f"没有通过（{it['result_name']}）", f"did not pass ({it['result_name']})")
-        s = f"{name} {what[0] if zh else what[1]}{'。' if zh else '.'} {it['url']}"
+        on = it.get("on") or it["key"]
+        if it["kind"] == "task":
+            if e["state"] == "late":
+                what = ("还没完成，已超过预计时间", "isn't done yet, past the time expected")
+            elif e["state"] == "none":
+                what = ("找不到了：任务卡已经不在", "can't be found: its card is gone")
+            if on != it["key"]:
+                name += f"（现在是 {on}）" if zh else f" (now {on})"
+        s = f"{name} {what[0] if zh else what[1]}{'。' if zh else '.'}"
+        if it["kind"] != "task":
+            s += f" {it['url']}"
+        elif e["state"] != "none":
+            s += f"看它的卡：`{HQ_BIN} show {on}`" if zh else f" See its card: `{HQ_BIN} show {on}`"
         if it.get("explicit") and it.get("then"):
             s += (f"\n你要做的：{it['then']}" if zh else f"\nWhat you were to do: {it['then']}")
         for t in e.get("todos") or []:
@@ -408,11 +442,28 @@ def task_session(tid, state=None):
     return (live, True) if live else (mine[0][0] if mine else None, False)
 
 
+def _outdated(it, cards):
+    """A task's result not told yet that no longer holds: reopened since, or done where it was late.
+    The next look settles it (`_watch_run`); until then it isn't news."""
+    e = it.get("event") or {}
+    if it.get("kind") != "task" or e.get("status") != "new":
+        return False
+    now = task_result(it["key"], cards)["outcome"]
+    return now != ("open" if e["state"] == "late" else e["state"])
+
+
+def _cards_for(st):
+    """All cards, when something in watch.json is about a task; reading them for nothing else."""
+    return all_cards() if st.get("handed") or any(
+        it.get("kind") == "task" and (it.get("event") or {}).get("status") == "new" for it in st["items"].values()) else {}
+
+
 def to_tell(lang="en"):
     """The results not told yet, one entry a task: {task, session, live, keys, text}."""
-    by, state = {}, load_state()
-    for k, it in load_watch()["items"].items():
-        if (it.get("event") or {}).get("status") == "new" and not it.get("muted"):
+    by, state, st = {}, load_state(), load_watch()
+    cards = _cards_for(st)
+    for k, it in st["items"].items():
+        if (it.get("event") or {}).get("status") == "new" and not it.get("muted") and not _outdated(it, cards):
             by.setdefault(it["task"], []).append((k, it))
     out = []
     for tid, xs in by.items():
@@ -420,18 +471,49 @@ def to_tell(lang="en"):
         # `ids`: with the event's own time, so telling one result can't mark a later one told.
         out.append({"task": tid, "session": sid, "live": live, "ids": [f"{k} {it['event']['at']}" for k, it in xs],
                     "text": watch_text([it for _, it in xs], lang)})
+    for h in st.get("handed") or []:
+        # To the session that was on the task when it was handed over: a later one read it on the card.
+        # A task continued since goes on there, with its session.
+        card = goes_on_as(h["task"], cards)
+        if h.get("sent") or not card or not any(t["state"] == "open" and t["text"] == h["text"] for t in card["todos"]):
+            continue
+        sid, live = task_session(card["id"], state)
+        if not live or sid != h["session"]:
+            continue
+        # The user wrote to it in the meantime: that prompt told it of the new todo.
+        if todo_key({"owner": "claude", "text": h["text"]}) in ((state.get(sid) or {}).get("card_seen") or {}).get("todos", []):
+            continue
+        t = next((t for t in out if t["session"] == sid), None)
+        if not t:
+            t = {"task": card["id"], "session": sid, "live": True, "ids": [], "text": ""}
+            out.append(t)
+        t["ids"].append(_hand_id(h))
+        t["text"] += ("\n\n" if t["text"] else "") + hand_text(dict(h, task=card["id"]), lang)
     return out
+
+
+def _hand_id(h):
+    return f"hand:{h['task']}:{h['n']}:{h['at']}"
 
 
 def mark_told(ids, session=None):
     """The session was told these: a written watch with a final result leaves the card, logged."""
-    told = []
+    told, handed = [], 0
+    cards = _cards_for(load_watch())
     with watch_state() as st:
+        for h in st.get("handed") or []:
+            if _hand_id(h) in ids and not h.get("sent"):
+                h["sent"] = now_iso()
+                handed += 1
         for i in ids:
             k, _, at = i.rpartition(" ")
             it = st["items"].get(k)
             e = (it or {}).get("event") or {}
             if e.get("at") == at and e.get("status") == "new":
+                if e["state"] in FINAL and _outdated(it, cards):
+                    it.pop("event")                 # reopened as it was being told: still waited for
+                    it["state"] = "running"
+                    continue
                 e.update(status="sent", sent=now_iso(), session=session)
                 told.append(it)
     for it in told:
@@ -440,7 +522,7 @@ def mark_told(ids, session=None):
                 _drop_line(find_card(it["task"]), it["key"], f"watched {it['name']}: {it['event']['why']} — session told")
             except SystemExit:
                 pass            # the card is gone
-    return len(told)
+    return len(told) + handed
 
 
 def carry_watch(old_id, new_id):
@@ -461,9 +543,11 @@ def watch_view(metas):
     """{task: [items]} for the board: what each watches, and results told in the last days. Nothing is
     looked up here."""
     st = load_watch()
-    out, sites = {}, None
+    out, sites, cards = {}, None, _cards_for(st)
     for it in st["items"].values():
         e = it.get("event") or {}
+        if _outdated(it, cards):
+            it, e = dict(it, state="running" if e["state"] != "late" else it["state"]), {}
         if it.get("muted") or e.get("status") == "quiet":
             continue
         x = {k: it[k] for k in WATCH_SHOW if it.get(k) is not None}

@@ -2319,6 +2319,7 @@ button.df-st:hover { text-decoration: underline; }
 .sec-h .w-add { margin-left: auto; color: var(--blue); }
 .kc-rel { color: var(--faint); font-size: 12px; margin-top: 4px; }
 .kc-rel .tid { display: inline; font-size: 12px; }
+.wrow .tid { display: inline; font-size: inherit; }
 .relrow { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; font-size: 13px; line-height: 1.45; }
 .relrow .r-k, .relrow .r-s { flex: none; color: var(--faint); font-size: 12px; }
 .relrow .r-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }

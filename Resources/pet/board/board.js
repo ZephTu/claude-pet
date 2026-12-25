@@ -4347,7 +4347,7 @@ function renderSessionSettings() {
       `<input type="checkbox" data-action="stay-board" ${stayOnBoard() ? "checked" : ""}>`)}
     ${ui.clickTarget && !REMOTE ? row(T("Clicking a session on the pet opens", "在宠物上点击 session 时打开"), T("A finish bubble, a row in the pet's list, or the jump-to-waiting shortcut. Its task's drawer opens here, with the session picked out and its conversation open; a session bound to no task still goes to its terminal. Also in the pet's right-click menu → Settings", "完成气泡、宠物列表里的一行，或“跳到等待中的 session”快捷键。打开看板上它的任务时，打开这个任务的详情侧栏，并把这个 session 高亮、打开它的对话；没绑定任务的 session 照旧跳终端。宠物右键菜单 → 设置 里也能改"),
       `<select class="bind" data-action="click-target">${[["terminal", T("Its terminal", "它的终端")], ["board", T("Its task on the board", "看板上它的任务")]].map(([k, v]) => `<option value="${k}" ${ui.clickTarget === k ? "selected" : ""}>${v}</option>`).join("")}</select>`) : ""}
-    ${row(T("Watch builds and PRs", "自动盯构建和 PR"), T("Every few minutes, look at the PRs, Jenkins builds and Jira issues your tasks wait for, and tell the task's session when one has a result, fails or runs far too long. A session that has ended is not resumed by itself: its card gets a button", "每隔几分钟看一次任务在等的 PR、Jenkins 构建和 Jira 单，有结果、失败或跑得太久时告诉它的 session。已结束的 session 不会自动恢复，卡片上会出现按钮"),
+    ${row(T("Watch builds and PRs", "自动盯构建和 PR"), T("Every few minutes, look at the PRs, Jenkins builds, Jira issues and other tasks your tasks wait for, and tell the task's session when one has a result, fails or runs far too long. Work another task hands over is passed on this way too. A session that has ended is not resumed by itself: its card gets a button", "每隔几分钟看一次任务在等的 PR、Jenkins 构建、Jira 单和别的任务，有结果、失败或跑得太久时告诉它的 session；别的任务交来的事也这样转告。已结束的 session 不会自动恢复，卡片上会出现按钮"),
       `<input type="checkbox" data-action="watch-pref" ${pref("hq-watch", "1") !== "0" ? "checked" : ""}>`)}
     ${typeof messagesSetting === "function" ? messagesSetting(row) : ""}
     ${wtSetting(row)}
@@ -6258,7 +6258,8 @@ function outboxAct(action, sid, id) {
     const key = "msg:" + sid, cur = (ui.drafts[key] || "").trim();
     ui.drafts[key] = [...back.map((y) => y.text), cur].filter(Boolean).join("\n\n");
     const atts = back.flatMap((y) => y.atts || []);
-    const w = back.find((y) => y.watch), link = w && (w.text.match(/https?:\/\/[^\s，。)）]+/) || [])[0];
+    // (Another task's result has no link: its id stands for it.)
+    const w = back.find((y) => y.watch), link = w && ((/^T-\d+ (T-\d+) /.exec(w.watch[0]) || [])[1] || (w.text.match(/https?:\/\/[^\s，。)）]+/) || [])[0]);
     if (link) ui.wakeDraft[sid] = { ids: w.watch, url: link };
     if (atts.length) ui.atts[sid] = [...atts, ...(ui.atts[sid] || [])];
     if (back.length > 1) toast(T(`Back in the box, with the ${back.length - 1} after it (in order)`, `已放回输入框，后面 ${back.length - 1} 条也一起放回（顺序不变）`));

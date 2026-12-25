@@ -216,7 +216,8 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
     same lock as the write, so a status set elsewhere at the same moment is never taken for this one;
     "status" when the block's status line was applied, "refused" the keys of the lines that were not, "me_ticked" when it ticked off or
     dropped an @me todo, "wrote" what it changed on the card (_apply_update's `wrote`), "tasks" the new tasks it asked for,
-    (id, title, made) each, or ("", title, why not). `room`: how many new tasks it may still make. `settle`: let such a tick take the task out of waiting-on-me (the Stop
+    (id, title, made) each, or ("", title, why not), "hands" the (task, text) its `to:` lines hand to other tasks — for the caller to
+    do (together.hand_over), once it holds no card's lock. `room`: how many new tasks it may still make. `settle`: let such a tick take the task out of waiting-on-me (the Stop
     hook passes False and decides once for the whole reply)."""
     entries = update_lines(block)
     if entries and all(v and is_placeholder(v) for _, v in entries):
@@ -227,14 +228,14 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if hold:     # `hold`: a close over open asks is held (hold_close) — the Stop hook's case
             block, held = hold_close(card, block)
             entries = update_lines(block)
-        wrote, bad, tasks = {}, set(), []
-        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room)
+        wrote, bad, tasks, hands, failed = {}, set(), [], [], []
+        problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room, hands=hands, failed=failed)
         applied = [] if problems else entries
         refused = sorted({entries[i][0] or "?" for i in bad}) if problems else []
         if problems and partial:
             # Every problem is pinned to its line (bad); the rest is applied without them.
             rest = [e for i, e in enumerate(entries) if i not in bad]
-            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks, room=room) if rest else []
+            more = _apply_update(card, rest, via, closing=held, wrote=wrote, tasks=tasks, room=room, hands=hands, failed=failed) if rest else []
             if more:      # a line that only fails beside others' absence: nothing written, say so
                 problems += [p for p in more if p not in problems]
                 refused = sorted({k or "?" for k, _ in entries})
@@ -249,11 +250,11 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         if change is not None:
             change.update({"from": before, "to": parse_card(card).get("status"),
                            "status": said, "me_ticked": me_ticked, "held": held if said else None,
-                           "wrote": wrote if applied else {}, "refused": refused, "tasks": tasks})
+                           "wrote": wrote if applied else {}, "refused": refused, "tasks": tasks, "hands": hands, "failed": failed})
         return problems
 
 
-def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None, room=NEW_TASKS_MAX):
+def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=None, room=NEW_TASKS_MAX, hands=None, failed=None):
     """`wrote`, a dict, gets a count for each kind of change actually made — next, state, todo,
     done, drop, change, log, ref, workdir, project — for the Stop hook's echo to the user. What
     was already there (a todo or log line repeated, the same next) is not counted. `bad`, a set,
@@ -264,7 +265,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
-    watches, unwatches, spins, spun = [], [], [], None
+    watches, unwatches, spins, spun, over = [], [], [], None, []
     unowned = set()        # `todo:` lines that named no owner, by index
     auto_logs = set()      # log lines HQ adds itself (a project move): not the session's, not counted
     text = open(card, encoding="utf-8").read()
@@ -341,10 +342,20 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         elif k in ("watch", "unwatch"):
             from .watch import parse_watch
             w = parse_watch(v)
+            if k == "watch" and isinstance(w, dict) and w["kind"] == "task":
+                from .together import wait_problem
+                w = wait_problem(parse_card(card)["id"], w["key"]) or w
             if isinstance(w, str):
                 flag(f"`{k}: {v}` — {w}")
             else:
                 (watches if k == "watch" else unwatches).append(v)
+        elif k == "to":
+            from .together import parse_hand
+            h = parse_hand(v, parse_card(card)["id"])
+            if isinstance(h, str):
+                flag(f"`to: {v}` — {h}")
+            else:
+                over.append(h)
         elif k == "task":
             # "<title> => <why it came up, what done looks like> => <its first step>"
             title, goal, first = ([unquoted(x) for x in re.split(r"\s*(?:=>|⇒)\s*", v, maxsplit=2)] + ["", ""])[:3]
@@ -439,7 +450,11 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     if watches or unwatches:
         from .watch import add_watch, drop_watch
         count("unwatch", sum(drop_watch(card, v) for v in unwatches))
-        count("watch", sum(add_watch(card, v)[1] for v in watches))
+        for v in watches:
+            problem, added = add_watch(card, v)
+            count("watch", added)
+            if problem and failed is not None:      # another session's line came in between
+                failed.append(f"`watch: {v}` — {problem}")
     if fields.get("next") is not None and fields["next"] != str(meta.get("next") or ""):
         count("next")
     if "status" in fields:
@@ -451,6 +466,8 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         if not re.search(r"^- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d: " + re.escape(msg) + r"\s*$", logged, re.M):
             append_log(card, msg)
             count("log", msg not in auto_logs)
+    if hands is not None:
+        hands += over
     if spins:
         from .focus import spin_off
         for title, goal, first in spins:

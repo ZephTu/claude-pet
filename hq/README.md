@@ -204,11 +204,12 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    workdir: /abs/path/it/started/working/in
    watch: https://jenkins.example.com/job/perf/4821/ ~12h => collect the numbers
    task: fix the chart colours => two series look alike => pick a palette
+   to: T-034 => give the export button the new colours too
    ```
    ````
 
    Only the lines that changed. `todo` / `done` / `drop` / `log` / `chose` / `ref` / `workdir` /
-   `watch` / `unwatch` / `task` may repeat; `chose` (what the session settled without asking) is a log line
+   `watch` / `unwatch` / `task` / `to` may repeat; `chose` (what the session settled without asking) is a log line
    written `[chose] …`, which the board lists for three days; `task: <title> => <background> => <first step>` makes a
    new card out of this one (below); `state` lines replace the card's Status (当前状态) section; `done` / `drop` match an
    open todo by its text (exactly — a todo already ticked is then a no-op — or else a substring
@@ -466,6 +467,20 @@ too. An open card from the same task (or from the cards it was continued from) w
 not made again; one reply makes at most
 three. A card from a `task:` line isn't put in Focus and no session starts on it; both cards get a
 log line, the user sees the new id in the echo line, and the session is told it at its next prompt.
+
+### One task and another: `to:` and `watch: T-034`
+
+`to: T-034 => [@owner] text` adds `- [ ] @claude text (from T-012)` to that card (（来自 T-012） for
+CJK text) and a log line to this one. Refused: a task that isn't there, is closed, or is this one; a
+card continued elsewhere leads to the new one; the same open todo isn't added twice. When a live
+session is on T-034, `watch.json`'s `handed` list holds the message, and `hq watch run` / `pending`
+give it to the pet along with watch results, for a day, to that session only. It says another
+session wrote it, and that this is no go-ahead from the user. Only `@claude` todos are told.
+
+`watch: T-034 [~2d] [=> what to do then]` (or `hq watch add T-012 "T-034 => …"`) waits for a task: its
+card is read at each look, `done` and `abandoned` are results, and a task continued on a new card is
+followed there. One reopened before the result was told isn't told, and the wait goes on. Refused when
+T-034 waits, directly or through others, for this task.
 
 ### Closing a task with todos open: `hq finish`
 
@@ -1205,7 +1220,7 @@ are asked every run, since a wrong site or account says 404 too) and `last`. The
 
 ### Watching PRs, builds and issues: `hq watch`
 
-A task can watch a GitHub PR, a Jenkins build (a link with its number) or a Jira issue. Written ones
+A task can watch a GitHub PR, a Jenkins build (a link with its number), a Jira issue or another task (its id). Written ones
 are the card's `watch:` list, `"URL [~12h] [=> what to do then]"`, from a session's `watch:` line, the
 board or `hq watch add T-012 "…"`; `unwatch:` / `hq watch drop T-012 URL` ends one. PRs and builds
 that an open todo waits for (as `hq autoclose` reads them, a step after them included) are watched
@@ -1318,6 +1333,7 @@ and reaches a later one with an import inside the function that needs it.
 | `focus` | the Focus list, new cards |
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
+| `together` | tasks waiting for each other, handing a todo to another task |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |

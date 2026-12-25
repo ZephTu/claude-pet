@@ -40,7 +40,7 @@ async function pickDate(d) {
     d.k === "later" ? T(`Back ${dayWord(d.day)}`, `${dayWord(d.day)}再提`) : d.k ? T(`Due ${dayWord(d.day)}`, `定在${dayWord(d.day)}`) : T("Date removed", "已去掉日期"));
 }
 
-// ---- what HQ watches for a task: PRs, Jenkins builds, Jira issues (WatchController looks every
+// ---- what HQ watches for a task: PRs, Jenkins builds, Jira issues, other tasks (WatchController looks every
 // few minutes and tells the task's session; one that has ended is only told when you say so)
 const watchLen = (sec) => {
   const m = Math.max(1, Math.round(sec / 60)), h = Math.floor(m / 60), r = m % 60;
@@ -52,9 +52,15 @@ const watchLen = (sec) => {
 function watchWords(w) {
   const ran = w.started ? ((w.finished ? Date.parse(w.finished) : Date.now()) - Date.parse(w.started)) / 1000 : 0;
   const took = ran > 0 ? T(` after ${watchLen(ran)}`, `，跑了 ${watchLen(ran)}`) : "";
+  if (w.kind === "task" && w.state === "drop") return ["late", T("Abandoned", "放弃了，不做了")];
+  if (w.kind === "task" && w.state === "none") return ["late", T("No such task any more", "找不到这个任务了")];
+  if (w.kind === "task" && w.state !== "done") {
+    const x = taskById(w.key);
+    return [w.late ? "late" : "run", T("Not done yet", "还没完成") + (x && isOpen(x) ? T(` (${LANE_NAME[lane(x)]})`, `（${LANE_NAME[lane(x)]}）`) : "") + (w.late ? T(", past the time expected", "，超过预计时间") : "")];
+  }
   if (w.state === "failed") return ["bad", T("Failed", "失败") + took];
   if (w.state === "drop") return ["late", T("Closed without merging", "没有合并就关闭了")];
-  if (w.state === "done") return ["ok", w.kind === "pr" ? T("Merged", "已合并") : w.kind === "jira" ? T("Done", "已完成") : T("Passed", "通过") + took];
+  if (w.state === "done") return ["ok", w.kind === "pr" ? T("Merged", "已合并") : w.kind === "jira" || w.kind === "task" ? T("Done", "已完成") : T("Passed", "通过") + took];
   if (w.state === "none") return ["late", T("Can't look it up", "查不到") + (w.why ? T(`: ${w.why}`, `：${w.why}`) : "")];
   if (w.state === "new" || !w.state) return ["run", T("Just added — not looked at yet", "刚开始盯")];
   const plan = w.expect || w.est;
@@ -82,7 +88,8 @@ function watchRow(t, w, full) {
       title="${esc(T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background with this result`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这个结果告诉它`))}">${busy ? T("Resuming…", "正在恢复…") : T("Resume and tell it", "恢复并告诉它")}</button>` : "";
   const told = !full || !w.event ? "" : w.event.status === "sent" ? T("Its session was told", "已告诉 session")
     : liveFor(t.id).length ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
-  return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t"><a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name)}</a><small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${told ? ` · ${told}` : ""}${full && w.then && !(w.event && w.event.status === "sent") ? `<br>${T("Then: ", "有结果后：")}${esc(w.then)}` : ""}</small></div>
+  return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t">${w.kind === "task" ? `${relId(w.key)} ${esc((taskById(w.key) || {}).title || "")}`
+      : `<a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name)}</a>`}<small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${told ? ` · ${told}` : ""}${full && w.then && !(w.event && w.event.status === "sent") ? `<br>${T("Then: ", "有结果后：")}${esc(w.then)}` : ""}</small></div>
     ${wake}${full ? `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(w.url)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;
 }
 // "Running for 3h" moves on between rebuilds (paintLive).
@@ -105,11 +112,11 @@ function watchSection(t) {
   const xs = list(t.watch), on = ui.adding.has(`${t.id}:watch`), k = `addwatch:${t.id}`;
   if (!isOpen(t) && !xs.length) return "";
   return `<div class="sec-h"><h3>${T("Watching", "盯着")} ${xs.length ? `<span class="meta">${xs.length}</span>` : ""}</h3>
-      ${isOpen(t) ? `<button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="watch" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ Add a link", "＋ 加一个链接")}</button>` : ""}</div>
-    ${on ? `<div class="row nowrap addbox"><input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="addwatch" placeholder="${T("A PR, Jenkins or Jira link", "PR、Jenkins 或 Jira 链接")}" value="${esc(draft(k))}"
+      ${isOpen(t) ? `<button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="watch" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ Add one", "＋ 加一个")}</button>` : ""}</div>
+    ${on ? `<div class="row nowrap addbox"><input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="addwatch" placeholder="${T("A PR, Jenkins or Jira link, or a task: T-12", "PR、Jenkins 或 Jira 链接，或任务编号 T-12")}" value="${esc(draft(k))}"
         title="${T("Optional after the link: how long it should take, and what to do then — ~12h => collect the numbers", "链接后面可以再写预计时长，和有结果后做什么，如 ~12h => 收数据")}">
       <button class="btn small primary" data-action="watch-add" data-task="${esc(t.id)}">${T("Watch", "盯着")}</button></div>` : ""}
-    ${xs.map((w) => watchRow(t, w, true)).join("") || `<div class="empty">${T("Nothing watched. Claude adds a build or a PR by itself when it waits for one.", "没有在盯的东西。Claude 等构建或 PR 时会自己加上。")}</div>`}`;
+    ${xs.map((w) => watchRow(t, w, true)).join("") || `<div class="empty">${T("Nothing watched. Claude adds a build, a PR or another task by itself when it waits for one.", "没有在盯的东西。Claude 等构建、PR 或别的任务时会自己加上。")}</div>`}`;
 }
 async function watchAdd(task) {
   const k = `addwatch:${task}`, text = (ui.drafts[k] || "").trim();
@@ -124,10 +131,19 @@ async function watchAdd(task) {
 
 // ---- tasks that came out of one another: `from: T-…` on the newer card is the only record
 // A task continued on a new card is still that task: what came out of its earlier cards counts.
-function spunFrom(t) {
+function lineOf(t) {
   const line = [t.id];
   for (let x = t, was; (was = x.from && taskById(x.from)) && !line.includes(was.id) && was.next === `continued in ${x.id}`; x = was) line.push(was.id);
+  return line;
+}
+function spunFrom(t) {
+  const line = lineOf(t);
   return tasks().filter((x) => line.includes(x.from) && !line.includes(x.id)).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+}
+// The open tasks that watch this one.
+function waitingFor(t) {
+  const line = lineOf(t);
+  return tasks().filter((x) => x.id !== t.id && isOpen(x) && list(x.watch).some((w) => w.kind === "task" && line.includes(w.key) && !(w.event && w.event.status === "sent")));
 }
 function relId(id) {
   const t = taskById(id);
@@ -153,8 +169,8 @@ function relSection(t) {
       <textarea class="note grow" rows="2" data-key="${esc(bg)}" placeholder="${T("Background (optional)", "背景（可不填）")}">${esc(draft(bg))}</textarea>
       <div class="row nowrap"><label class="meta"><input type="checkbox" data-key="${esc(fo)}" ${ui.drafts[fo] === true ? "checked" : ""}> ${T("Add it to Focus too", "同时放进「今天」")}</label><span class="spacer"></span>
         <button class="btn small primary" data-action="spin-off" data-task="${esc(t.id)}">${T("Create", "建卡")}</button></div></div>` : ""}
-    ${t.from ? row(T("From", "来自"), t.from) : ""}${spunFrom(t).map((x) => row(T("Led to", "衍生了"), x.id)).join("")}
-    ${t.from || spunFrom(t).length || on ? "" : `<div class="empty">${T("None. A session makes one when you ask it to open a task for something.", "还没有。跟 session 说「另开一个任务：…」，它也会建。")}</div>`}`;
+    ${t.from ? row(T("From", "来自"), t.from) : ""}${spunFrom(t).map((x) => row(T("Led to", "衍生了"), x.id)).join("")}${waitingFor(t).map((x) => row(T("Waits for this", "在等它"), x.id)).join("")}
+    ${t.from || spunFrom(t).length || waitingFor(t).length || on ? "" : `<div class="empty">${T("None. A session makes one when you ask it to open a task for something.", "还没有。跟 session 说「另开一个任务：…」，它也会建。")}</div>`}`;
 }
 const spinning = new Set();
 async function spinOff(task) {
