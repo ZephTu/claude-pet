@@ -67,6 +67,22 @@ def put_off(t):
     return str(t.get("later") or "") > dt.date.today().isoformat()
 
 
+_WAITS_RES = (
+    re.compile(r"^(?:once|after|when|as soon as)\s+(?!you\b|your\b|\w+ing\b)([^,:]{3,80}),\s+\S", re.I),
+    re.compile(r"^(?!我|你|有空|方便|看|读|跑|做|写|改|试|装|跟|问|联系|确认|核对|检查|评审)(?:等\s*)?([^，,。；：:]{2,40}?)(?:以后|之后|后|的时候|时)[，,]\s*\S"),
+    re.compile(r"^等\s*([^，,。；：:]{2,40})[，,]\s*\S"),
+)
+
+
+def waits_for(t):
+    """What a parsed todo opens by waiting for ("once the PR merges, …"), or "". It can't be started
+    yet, so it isn't owed; a date from the user makes it one to do. The board's waitsFor (board.js)."""
+    if t.get("due"):
+        return ""
+    text = re.sub(r"^[（(][^）)]{1,12}[）)]\s*", "", str(t.get("text") or ""))
+    return next((m.group(1).strip() for m in (r.match(text) for r in _WAITS_RES) if m), "")
+
+
 def todo_fields(t):
     """A TODO_RE match as {"state", "owner", "text", "created"}, and "due" or "later" when it has one."""
     txt = t.group(3).strip()

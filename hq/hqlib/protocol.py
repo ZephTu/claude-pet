@@ -46,7 +46,7 @@ The card, not this conversation, is the source of truth. Rules:
 1. {read} Keep it current by ending your reply with an hq-update block;
    the Stop hook writes it to the card. Don't run `hq log/set/ref/addtodo/todo` or edit the card
    for this: each tool call is one more round trip over the whole conversation. Write only the
-   lines that changed; todo / done / drop / log / ref / workdir may repeat:
+   lines that changed; todo / done / drop / log / chose / ref / workdir may repeat:
 ```hq-update
 status: active | waiting-on-me | blocked | done | abandoned
 next: <the next concrete action>
@@ -56,6 +56,7 @@ done: <text of an open todo>
 drop: <text of an open todo>
 change: <text of an open todo> => <its new text>
 log: <a decision and why>
+chose: <what you settled without asking, why, and what else it could have been>
 ref: <short title> <full URL>
 watch: <PR, Jenkins build or Jira link> ~12h => <what to do once it has a result>
 workdir: <absolute path you started working in>
@@ -64,7 +65,8 @@ project: <an existing project's name — only to move the task to it>
    owner: me = the user, claude (also when left out), or a person's name. Anything the user has to DO (send, review,
    decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
    block (rule 2). An @me todo is one step the user can do in one go: PRs to review and merge are
-   one todo, installing is another. When it moves on (another PR joins, the wording is stale),
+   one todo, installing is another. One they can't start yet opens with what it waits for (`once
+   the PR merges, …`, `PR 合并后，…`): the board keeps it apart until then. When it moves on (another PR joins, the wording is stale),
    rewrite it with `change:` instead of adding a near-copy: a new @me todo that repeats an open one
    is refused. Tick any todo, the user's too, with `done:` as soon as you see it done. An @claude
    todo is only for work this turn won't finish (waiting on CI, a merge, the user), never for what
@@ -100,8 +102,8 @@ project: <an existing project's name — only to move the task to it>
    - "Does it feel right? Any feedback?" once something is built: the same — an `@me` todo.
    - A go-ahead for the next step of work the user already asked for, when it is local and easy
      to undo (a build, a test or simulation run, the next part of the agreed plan): do it.
-   - A choice you can make a sensible default for: take it, say so in your reply and a `log:`
-     line; the user changes it if they disagree.
+   - A choice you can make a sensible default for: take it, say so in your reply and in a
+     `chose:` line; the board lists those for the user, who changes one if they disagree.
 3. When the user answers tracked asks in chat, record each one (an answer given on the board,
    "[HQ board] …", is already recorded: don't write it again):
 ```hq-resolved

@@ -29,6 +29,9 @@ DUP_MAIN_RE = re.compile(r"(?<![A-Za-z])main(?![A-Za-z])|install\.sh", re.I)
 DUP_PULL_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/pull/([0-9]+)", re.I)
 
 
+CHOSE_MARK = "[chose] "       # opens the log line of a `chose:`
+
+
 def todo_names(text):
     """The PRs, builds and issues a todo names: `#12` (a PR link counts as its number), `ABC-12`."""
     return ({"#" + n for n in AUTOCLOSE_HASH_RE.findall(text)} | {"#" + n for n in DUP_PULL_RE.findall(text)}
@@ -305,6 +308,9 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None):
                 flag(change_problem)
         elif k == "log":
             logs.append(v)
+        elif k == "chose":
+            # A log line the board also lists under "Decided for you" (board.js, CHOSE_RE).
+            logs.append(CHOSE_MARK + re.sub(r"^\[chose\]\s*", "", v))
         elif k == "ref":
             refs.append(v)
         elif k == "ref!":

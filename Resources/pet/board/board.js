@@ -18,7 +18,7 @@ const ORDER = ["waiting-on-me", "blocked", "active", "done", "abandoned"];
 // A status is named after the Focus column it puts a task in (see lane()): active is Ready,
 // waiting-on-me is Needs you. Only the names: the stored values (and hq's) stay as they are.
 const LABEL = {
-  "waiting-on-me": T("Needs you", "等你"), blocked: T("Blocked", "卡住"), active: T("Ready", "待推进"),
+  "waiting-on-me": T("Needs you", "等你"), blocked: T("Blocked", "等别人"), active: T("Ready", "待推进"),
   done: T("Done", "已完成"), abandoned: T("Abandoned", "已放弃"),
 };
 // How an ask can be answered. An ask is answered in words: you write in its box and send it
@@ -31,7 +31,7 @@ const RESOLUTIONS = [
   ["do", T("Yes", "可以"), T("Yes — go ahead, or as you suggested. With a note, the note is your answer (\"A+C\", \"run it once\")", "可以——去做，或按你的建议来。写了说明，说明就是你的回答（如“A+C”“跑一次”）")],
   ["drop", T("No", "不要"), T("No — don't do it. A note can say why, or what instead", "不要——别做。说明里可以写原因，或者换成什么")],
   ["todo", T("To todo", "转待办"), T("Something I'll do myself — make it an @me todo on this task and close the ask", "这是我自己要去做的事——在这个任务里加一条 @me 待办，并关掉这个问题")],
-  ["snooze", T("Later", "稍后"), T("Not now — keep the question, but hide it until tomorrow: it leaves Needs you and the cat's badge, and the session is told you'll answer later", "先不答——问题留着，但藏到明天：它会离开 Needs you 和小猫的角标，session 会被告知你稍后再答")],
+  ["snooze", T("Later", "稍后"), T("Not now — keep the question, but hide it until tomorrow: it leaves Needs you and the cat's badge, and the session is told you'll answer later", "先不答——问题留着，但藏到明天：它会离开「等你」和小猫的角标，session 会被告知你稍后再答")],
 ];
 const MORE_RESOLUTIONS = [["archive", T("No context", "不了解背景"), T("I can't answer this — park it", "我答不了——先归档")]];
 const ASK_MENU = ["snooze", "todo", "archive"];   // the answers behind an ask's ⋯
@@ -504,10 +504,10 @@ document.addEventListener("copy", (ev) => {
 if (LANG === "zh") {
   $("#search").placeholder = "筛选任务";
   $("#capture").placeholder = "记一笔…（回车）";
-  $(".capture").title = "记一句话、一个链接或粘贴一张截图；回车后自动分拣（新任务、某个任务的待办或记录、更新某个任务、你的待办），去向在 Needs you 里看";
+  $(".capture").title = "记一句话、一个链接或粘贴一张截图；回车后自动分拣（新任务、某个任务的待办或记录、更新某个任务、你的待办），去向在「等你」里看";
   $("#search").title = "每个页面都筛选：任务按编号、标题、关联、项目；问题和待办也按自己的文字。在项目与职责页，匹配的任务（包括已结束的）列在最上面";
   $("#new-task").textContent = "＋ 新建";
-  $("#secretary-btn").title = "秘书：问它各个任务怎么样了、什么在等你；它的建议出现在 Needs you";
+  $("#secretary-btn").title = "秘书：问它各个任务怎么样了、什么在等你；它的建议出现在「等你」";
   $('[data-action="open-settings"]').title = "设置：session 怎么开";
   $("#guide").title = "使用说明：HQ 怎么用";
   $("#needs .vhead h1").textContent = "等你处理";
@@ -1639,9 +1639,16 @@ function tidyTodos(taskId) {
 // title alone is not a brief, and a session left to guess raised several asks about what it
 // imagined the task to be. It asks one thing — what to work on — and waits.
 const emptyCard = (t) => !t.next && !t.todos.length && !logEntries(t).length && !pendingAsks(t).length;
-const LAUNCH_PROMPT = (t) => emptyCard(t)
+const LAUNCH_PROMPT = (t, look) => emptyCard(t)
   ? `This session works on HQ task ${t.id}: ${t.title}. The task card is new and empty. Don't guess what the task is from its title and don't plan anything yet. Reply in one short line, ending with an hq-asks block holding exactly one ask — what should we work on first in ${t.id}? (in the language the task card is written in) — and wait for my answer.`
+  : startsNow(t) && !look
+  ? `This session works on HQ task ${t.id}: ${t.title}. Read the task card, say in one line what you are starting on, then do its next step without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions.`
   : `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then reply in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions before doing the work.`;
+// Whether a new session has a next step to start on, not one that waits on someone else (of 102 opened on the board in a month, 42 were
+// only ever told "go ahead").
+const startsNow = (t) => isOpen(t) && t.status !== "blocked" && Boolean(t.next);
+const launchWord = (t) => (ui.launching.has(t.id) ? T("Starting…", "正在开…") : startsNow(t) ? T("▶ Start", "▶ 开始") : T("New session", "新 session"));
+const launchLook = (t) => (startsNow(t) ? `<button class="mitem" role="menuitem" data-action="launch" data-look="1" data-task="${esc(t.id)}" title="${T("It reads the card, tells you where things stand and waits", "它读任务卡、汇报情况，然后等你发话")}"><span class="tick"></span>${T("Look first, wait for me", "先看看再说")}</button>` : "");
 
 function render() {
   saveDrafts();
@@ -1688,7 +1695,7 @@ function render() {
   // (Scheduled has none: its jobs are only read while that page is showing.)
   // Projects & duties counts the open tasks, as All did.
   const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0 };
-  $("#mode").innerHTML = [["today", "Focus"], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", "Needs you"], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
+  $("#mode").innerHTML = [["today", T("Focus", "今天")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", typeof jt === "function" ? jt("tab") : "Scheduled"]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
   $("#needs").hidden = ui.mode !== "needs";
@@ -1704,7 +1711,7 @@ function render() {
   if (ui.mode === "projects" && typeof renderProjectsView === "function") renderProjectsView();   // see projects.js
   // Needs you as well: drawn only while it shows (its count on the tab comes from the data).
   if (ui.mode === "needs") renderNeeds();
-  else for (const id of ["needs-calm", "asks-h", "mytodos-h", "notes-h", "asks", "mytodos", "notes"]) { const el = $("#" + id); if (el && el.firstChild) el.innerHTML = ""; }
+  else for (const id of ["needs-calm", "asks-h", "mytodos-h", "chose-h", "notes-h", "asks", "mytodos", "chose", "notes"]) { const el = $("#" + id); if (el && el.firstChild) el.innerHTML = ""; }
   renderCaptureAtts();
   renderSettings();
   keepConvScroll(renderDrawer);
@@ -1745,14 +1752,14 @@ function render() {
   if (ui.closeAsk) drawCloseAsk();   // its todos as they are now
 }
 
-// Every task id on the page — chips, row ids — takes its task's status colour.
+// Every task id on the page — chips, row ids — takes the colour of the lane its task is in.
 function paintTaskIds() {
-  const st = Object.fromEntries(tasks().map((t) => [t.id, t.status]));
+  const st = Object.fromEntries(tasks().map((t) => { const ln = lane(t); return [t.id, ln === "done" ? t.status : ln]; }));
   document.querySelectorAll(".chip[data-task], .tid[data-task]").forEach((el) => {
     const s = st[el.dataset.task];
     if (!s) return;
     el.dataset.st = s;
-    if (!el.title) el.title = STATUS_SHORT[s] || s;
+    if (!el.title) el.title = LANE_NAME[s] || STATUS_SHORT[s] || s;
   });
 }
 
@@ -1782,7 +1789,7 @@ function renderCounts() {
     (chg ? `<span class="sgroup jump chg-chip ${ui.unreadPop === "cards" ? "on" : ""}" data-action="chg-pop" title="${T("Cards that changed since you last opened them — click for the list", "上次打开之后变过的卡——点击看列表")}"><span class="udot"></span>${np(chg, T(`updated card${chg === 1 ? "" : "s"}`, "张卡有更新"))}</span>` : "") +
     `<span class="sgroup jump" data-action="open-sessions" title="${T("Live Claude Code sessions — click for the list", "正在运行的 Claude Code session——点击看列表")}">${np(ui.sessions.length, T(`session${ui.sessions.length === 1 ? "" : "s"}`, "个 session"))}` +
       `${part(by("busy"), T("working", "在干活"))}${part(by("waiting"), T("waiting on you", "等你"), "warn")}</span>` +
-    (asks || mine || later || loose ? `<span class="sgroup jump" data-action="mode" data-m="needs" title="${T("Open Needs you", "打开 Needs you")}">` +
+    (asks || mine || later || loose ? `<span class="sgroup jump" data-action="mode" data-m="needs" title="${T("Open Needs you", "打开「等你」")}">` +
       [asks ? np(asks, T(`ask${asks === 1 ? "" : "s"}`, "个问题")) : "", mine ? np(mine, T(`todo${mine === 1 ? "" : "s"}`, "条待办")) : "",
        loose ? np(loose, T(`unsorted note${loose === 1 ? "" : "s"}`, "条未分拣")) : ""].filter(Boolean).join(" · ") +
       `${later ? `<span class="sp">${T(`${later} for later`, `${later} 条稍后再答`)}</span>` : ""}</span>` : "") + wtChip();
@@ -2475,7 +2482,7 @@ function renderMyTodos() {
   const items = [];
   let total = 0;
   for (const t of tasks().filter(isOpen))
-    for (const x of myTodos(t).concat(laterTodos(t))) { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
+    for (const x of myTodos(t).concat(waitTodos(t), laterTodos(t))) { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
   // A card may still carry the old free-text "waiting on you" field (written before it was
   // folded into @me todos). Show it here as a todo rather than lose it; ticking clears it.
   const waiting = tasks().filter((t) => isOpen(t) && t.waiting_on_me);
@@ -2501,10 +2508,11 @@ function renderMyTodos() {
     return x && x.state !== "open" && taskMatches(t, r.text);
   });
   // By date first, the overdue on top; then the ones with none; what you put off folds at the end.
+  const held = items.filter(([, x]) => !putOff(x) && waitsFor(x));
   const dated = items.filter(([, x]) => !putOff(x) && x.due).sort((a, b) => a[1].due.localeCompare(b[1].due));
-  const undated = items.filter(([, x]) => !putOff(x) && !x.due);
+  const undated = items.filter(([, x]) => !putOff(x) && !x.due && !waitsFor(x));
   const off = items.filter(([, x]) => putOff(x)).sort((a, b) => a[1].later.localeCompare(b[1].later));
-  const src = (t) => `<div class="meta src"><span class="tid link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span> ${esc(t.title)}${t.status === "blocked" ? T(" · blocked", " · 卡住") : ""}</div>`;
+  const src = (t) => `<div class="meta src"><span class="tid link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span> ${esc(t.title)}</div>`;
   const note = filterNote(items.length + legacy.length, total);
   if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
   const grp = (name, n) => `<div class="tgrp">${name} <span>${n}</span></div>`;
@@ -2515,8 +2523,10 @@ function renderMyTodos() {
       ${age(x.created)}${dateButton(t, x, "needs")}
       <button class="icon x" title="${T("Won't do (you can undo)", "不做（可以撤销）")}" data-confirm="${T("Won't do?", "不做？")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="drop" data-from="open" data-text="${esc(x.text)}">✕</button>
     </div>`;
-  return `${note}<div class="inbox-list">` + (dated.length ? grp(T("With a date", "有日期"), dated.length) + dated.map(row).join("") : "") +
-    (legacy.length + undated.length ? grp(T("No date", "没定日期"), legacy.length + undated.length) : "") + legacy.map((t) => `
+  // What waits, folded with what it waits for in sight: one filed there wrongly is seen, not lost.
+  const conds = [...new Set(held.map(([, x]) => waitsFor(x)))];
+  const now = dated.length + legacy.length + undated.length;
+  return `${note}<div class="inbox-list">` + (now && (held.length || off.length) ? grp(T("You can do now", "现在能做"), now) : "") + dated.map(row).join("") + legacy.map((t) => `
     <div class="todo it">
       <span class="box" title="${T("Handled (you can undo)", "处理好了（可以撤销）")}" data-action="clear-waiting" data-task="${esc(t.id)}"></span>
       <div class="it-t"><span class="t clickable" title="${T("Show context", "查看上下文")}" data-action="ctx" data-kind="waiting" data-task="${esc(t.id)}">${esc(t.waiting_on_me)}</span>${src(t)}</div>
@@ -2527,7 +2537,7 @@ function renderMyTodos() {
       <div class="it-t"><span class="t">${esc(r.text)}</span>
         <div class="meta src">${r.to === "drop" ? T("won't do", "不做") : T("done", "已完成")} ${ago(new Date(r.at).toISOString())} · ${T("undo available for an hour", "1 小时内可以撤销")} · <span class="tid link" data-action="goto" data-task="${esc(r.task)}">${esc(r.task)}</span></div></div>
       <button class="btn small" data-action="undo-todo" data-task="${esc(r.task)}" data-i="${r.i}">${T("Undo", "撤销")}</button>
-    </div>`).join("") + (off.length ? `<button class="tgrp fold" data-action="later-todos" aria-expanded="${Boolean(ui.laterTodos)}">${ui.laterTodos ? "▾" : "▸"} ${T(`${off.length} for later, not counted`, `以后再提 ${off.length}，不计入角标`)}</button>${ui.laterTodos ? off.map(row).join("") : ""}` : "") + `</div>`;
+    </div>`).join("") + (held.length ? `<button class="tgrp fold" data-action="wait-todos" aria-expanded="${Boolean(ui.waitTodos)}" title="${T("They can't be started yet, so they aren't counted. Give one a day and it moves up", "还不能开始，所以不计入角标。给它定个日期就会移到上面")}">${ui.waitTodos ? "▾" : "▸"} ${T(`Waiting for something ${held.length}`, `等条件 ${held.length}`)}<span class="conds">${esc(conds.join(T(" · ", "、")))}</span></button>${ui.waitTodos ? held.map(row).join("") : ""}` : "") + (off.length ? `<button class="tgrp fold" data-action="later-todos" aria-expanded="${Boolean(ui.laterTodos)}">${ui.laterTodos ? "▾" : "▸"} ${T(`${off.length} for later, not counted`, `以后再提 ${off.length}，不计入角标`)}</button>${ui.laterTodos ? off.map(row).join("") : ""}` : "") + `</div>`;
 }
 
 // The scrolling boxes render() rebuilds (Needs you's columns are drawn once): in Focus a lane's card list and the lanes' grid where it scrolls as a
@@ -2565,7 +2575,7 @@ function renderNeeds() {
   const rec = recAll(), recN = rec.asks.length + rec.prompts.reduce((n, x) => n + x.n, 0);
   $("#asks-h").innerHTML = h("you", T("Answer", "回答"), asks, T("Claude is asking", "Claude 在问")) + (recN ? `<button class="btn small all-rec" data-action="all-rec"
     title="${T("Send every choice as it stands — untouched ones as Claude recommended — and every question menu waiting in a terminal that has an answer for each question. Yes/No questions are left for you", "把每道选择题按现在的样子发出——没动过的按 Claude 的推荐；终端在等的提问，每题都有答案的也一起交回。只回答可以/不要的问题不动，留给你")}">${T(`All as recommended (${recN})`, `全部按推荐（${recN}）`)}</button>` : "");
-  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos, T("what is due comes first", "到期的在前"));
+  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos, T("what is due comes first", "有日期的在前"));
   $("#notes-h").innerHTML = h("run", T("Jotted", "记下的"), unsorted, T("unsorted, and the last two days", "未分拣的，和最近两天的"));
   $("#asks").innerHTML = asks ? renderAsks() : "";
   $("#asks-lane").hidden = !asks;
@@ -2573,7 +2583,60 @@ function renderNeeds() {
   $("#needs-calm").innerHTML = asks ? "" : renderAsks();
   $("#needs-cols").classList.toggle("noask", !asks);
   $("#mytodos").innerHTML = renderMyTodos();
+  const chose = choseItems();
+  $("#chose-lane").hidden = !chose.length;
+  $("#chose-h").innerHTML = h("done", T("Decided for you", "替你定的"), chose.length, T("settled without asking", "没问你、直接定的"));
+  $("#chose").innerHTML = renderChose(chose);
   $("#notes").innerHTML = renderNotes();
+}
+
+// ---- "Decided for you": what sessions settled without asking (`chose:` in an hq-update, a log line
+// that opens with [chose]), for three days or until you say it is fine.
+const CHOSE_RE = /^\[chose\]\s+/, CHOSE_DAYS = 3, CHOSE_SHOWN = 5;
+// What you have dealt with is in the card's seen record (`ch`: its last 20), so a phone and the Mac agree.
+const choseSeen = (t) => { const r = ui.seenCards && ui.seenCards[t.id]; return list(r && r.ch); };
+function choseItems() {
+  const since = Date.now() - CHOSE_DAYS * 86400000, out = [];
+  for (const t of tasks()) {
+    if (!String(t.body).includes("[chose]") && !list(t.history && t.history.log).join().includes("[chose]")) continue;
+    const seen = choseSeen(t);
+    for (const e of logEntries(t)) {
+      if (!CHOSE_RE.test(e.text) || !(Date.parse(e.date.replace(" ", "T")) >= since)) continue;
+      const text = e.text.replace(CHOSE_RE, ""), id = String(hashText(e.date + text)), key = `${t.id}|${id}`;
+      if (!seen.includes(id) && taskMatches(t, text)) out.push({ t, key, text, date: e.date });
+    }
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date));
+}
+function choseSet(key, off, quiet) {
+  const [tid, id] = key.split("|"), t = taskById(tid);
+  if (!t || !ui.seenCards) return;
+  const rest = choseSeen(t).filter((x) => x !== id);
+  putSeen({ [tid]: { ch: off ? rest.concat(id).slice(-20) : rest } });
+  if (off && !quiet) toast(T("Fine as it is", "就这样"), false, () => choseSet(key, false));
+  render();
+}
+async function choseSend(key) {
+  const x = choseItems().find((y) => y.key === key), k = "chose:" + key, words = draft(k).trim();
+  if (!x || !words) return;
+  const what = `without asking me: "${x.text}". Change it: ${words}`;
+  const got = await handOff(x.t, "chose|" + key, `[HQ board] On ${x.t.id} you settled this ${what}`,
+    `This session works on HQ task ${x.t.id}: ${x.t.title}. Read the task card. An earlier session on it settled this ${what}`,
+    (place) => T(`Started a session on ${x.t.id} (${place}) to change it`, `已在 ${x.t.id} 上新开一个 session（${place}）去改`));
+  if (!got) return;                  // nobody took it: what you wrote stays
+  delete ui.drafts[k]; saveDrafts();
+  ui.choseEdit = null;
+  choseSet(key, true, true);
+}
+function renderChose(items) {
+  const shown = ui.choseAll ? items : items.slice(0, CHOSE_SHOWN);
+  return shown.map(({ t, key, text, date }) => {
+    const open = ui.choseEdit === key, busy = ui.handing.has("chose|" + key), k = "chose:" + key;
+    return `<div class="chose"><div class="c-t">${inline(text)}<div class="meta src"><span class="tid link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span> ${esc(t.title)} · ${ago(date.replace(" ", "T"))}</div></div>
+      <button class="btn small ghost" data-action="chose-ok" data-key="${esc(key)}" title="${T("Fine: take it off this list", "没问题，从这里拿掉")}">${T("OK", "知道了")}</button>
+      <button class="btn small ${open ? "on" : ""}" data-action="chose-edit" data-key="${esc(key)}" title="${T("Tell its session what to do instead", "告诉它的 session 改成什么")}">${T("Change", "改")}</button>
+      ${open ? `<div class="row nowrap"><input class="note" data-key="${esc(k)}" data-enter="chose" data-ckey="${esc(key)}" placeholder="${T("What it should be instead", "改成什么")}" value="${esc(draft(k))}"><button class="btn small primary" data-action="chose-send" data-key="${esc(key)}" ${busy ? "disabled" : ""}>${busy ? T("Sending…", "发送中…") : T("Send", "发送")}</button></div>` : ""}</div>`;
+  }).join("") + (items.length > CHOSE_SHOWN ? `<button class="btn small ghost" data-action="chose-all">${ui.choseAll ? T("Show fewer", "收起") : T(`${items.length - CHOSE_SHOWN} more`, `还有 ${items.length - CHOSE_SHOWN} 条`)}</button>` : "");
 }
 
 // ---- quick notes (`hq inbox`): a line, link or screenshot jotted in the header box or with the
@@ -2590,7 +2653,7 @@ function destLabel(d) {
   if (d.kind === "update") return `${d.task} ${T("update", "更新")}${updateDetail(d)}`;
   return T("your todo", "我的待办");
 }
-const STATUS_WORD = { active: T("ready", "待推进"), blocked: T("blocked", "卡住"), "waiting-on-me": T("needs you", "等你"), done: T("done", "完成"), abandoned: T("abandoned", "放弃") };
+const STATUS_WORD = { active: T("ready", "待推进"), blocked: T("blocked", "等别人"), "waiting-on-me": T("needs you", "等你"), done: T("done", "完成"), abandoned: T("abandoned", "放弃") };
 // What an update changes beyond its log line — so its buttons (close the task, tick this todo or
 // that one) read apart. A single todo is named; AppMain.updateDetail says it the same way.
 function updateDetail(d) {
@@ -2695,8 +2758,8 @@ function renderNotes() {
       chips = (isOpen ? others : waiting).map((g) => destChip(x, g)).join("");
       side = `<button class="btn small ${isOpen ? "" : "ghost"}" data-action="note-change" data-id="${esc(x.id)}" title="${T("Put it somewhere else", "放到别处")}">${T("Move", "改")}</button>`;
     }
-    return `<div class="qnote it ${x.state}">
-      <div class="it-t">${["zulip", "jira"].includes(x.via) ? feedText(x, isOpen) : `<span class="t">${esc(x.text)}</span>`} ${imgs(x)}
+    return `<div class="qnote it ${x.state} ${isOpen ? "open" : ""}">
+      <div class="it-t">${["zulip", "jira"].includes(x.via) ? feedText(x, isOpen) : `<span class="t" title="${esc(x.text)}">${esc(x.text)}</span>`} ${imgs(x)}
         <div class="meta src">${meta}</div>
         ${chips ? `<div class="dests">${chips}</div>` : ""}
         ${isOpen && ["unsorted", "sorted"].includes(x.state) ? picker(x) : ""}
@@ -2749,7 +2812,7 @@ async function captureSubmit() {
   try {
     const r = await apiObj("note-sort", { id: x.id });
     if (r.state === "sorted") toast(`${T("Filed", "已放到")}: ${destLabel(r.dest)}`, false, () => noteMove(r.id, { kind: "unsorted" }, true));
-    else toast(T("Not sure where it goes — it's waiting in Needs you", "没把握放哪——在 Needs you 里等你挑"));
+    else toast(T("Not sure where it goes — it's waiting in Needs you", "没把握放哪——在「等你」里等你挑"));
   } catch (e) { toast(String(e.message || e), true); }
   refresh();
 }
@@ -2938,17 +3001,16 @@ function filterNote(shown, total) {
 
 // ------------------------------------------------------------------ lanes
 // Focus and a project's page are boards of four columns, worked out from what the card and its sessions say —
-// never stored: a session stopped on you (a prompt to answer) puts a task in Needs you; else a
-// session working or something it started still running in the background puts it in Running —
-// its asks and todos still show on the card, and it is nothing you can pick up yet; else an open
-// ask, your todo or status waiting-on-me puts it in Needs you; else Blocked is its status; the
+// never stored: anything you can do now (an open ask, a todo of yours, a session stopped on you) puts a
+// task in Needs you; else a session working, or something it started still running in the background, in
+// Running; else a status of blocked, or of needs-you with only todos that wait for something, in Blocked; the
 // rest is Ready to push on.
 // Dragging a card into another column sets the status that belongs there (Running is the
 // sessions' to decide). Recently done is a fifth, optional column.
 const LANES = ["you", "run", "ready", "blocked"];
-const LANE_NAME = { you: T("Needs you", "等你"), run: T("Running", "在跑"), ready: T("Ready", "待推进"), blocked: T("Blocked", "卡住"), done: T("Recently done", "最近完成") };
+const LANE_NAME = { you: T("Needs you", "等你"), run: T("Running", "在跑"), ready: T("Ready", "待推进"), blocked: T("Blocked", "等别人"), done: T("Recently done", "最近完成") };
 const LANE_HINT = {
-  you: T("A question or a todo of yours, or a session waiting on you", "有问题等你答、有你的待办，或 session 停下来等你"),
+  you: T("Something you can do now, running or not", "你现在能动手的，不管是不是在跑"),
   run: T("A session is working on it, or something it started runs in the background", "有 session 在干活，或它起的东西还在后台跑"),
   ready: T("Nothing running — start or resume a session", "没在跑——开一个或接上 session"),
   blocked: T("Waiting on someone or something else", "在等别人或别的事"),
@@ -2959,17 +3021,30 @@ const DONE_DAYS = 3;
 // Yours to do now; the ones put off (`later`, a day still to come) wait out of the counts and lanes.
 const putOff = (x) => Boolean(x.later) && x.later > dayIn(0);
 const myOpen = (t) => t.todos.filter((x) => x.state === "open" && x.owner === "me");
-const myTodos = (t) => myOpen(t).filter((x) => !putOff(x));
+// A todo that opens with what it waits for ("once the PR merges, …", "PR 合并后，…"; sessions are told
+// to write it so) can't be started yet: it stays out of the counts and lanes too, until you give it a
+// day. Not one that waits on your own doing ("看完后，…"). hq reads them the same (cards.py, waits_for).
+const WAIT_RES = [/^(?:once|after|when|as soon as)\s+(?!you\b|your\b|\w+ing\b)([^,:]{3,80}),\s+\S/i,
+  /^(?!我|你|有空|方便|看|读|跑|做|写|改|试|装|跟|问|联系|确认|核对|检查|评审)(?:等\s*)?([^，,。；：:]{2,40}?)(?:以后|之后|后|的时候|时)[，,]\s*\S/, /^等\s*([^，,。；：:]{2,40})[，,]\s*\S/];
+function waitsFor(x) {
+  if (x.due) return "";
+  const text = String(x.text).replace(/^[（(][^）)]{1,12}[）)]\s*/, "");
+  for (const re of WAIT_RES) { const m = text.match(re); if (m) return m[1].trim(); }
+  return "";
+}
+const myTodos = (t) => myOpen(t).filter((x) => !putOff(x) && !waitsFor(x));
+const waitTodos = (t) => myOpen(t).filter((x) => !putOff(x) && waitsFor(x));
 const laterTodos = (t) => myOpen(t).filter(putOff);
+const isRunning = (t) => liveFor(t.id).some((s) => liveState(s) === "busy" || bgRunning(s));
 function lane(t) {
   if (!isOpen(t)) return "done";
   const live = liveFor(t.id);
   if (live.some((s) => liveState(s) === "waiting")) return "you";
-  if (live.some((s) => liveState(s) === "busy" || bgRunning(s))) return "run";
-  // Blocked (waiting on someone else) wins over its asks and @me todos: they still show on the
-  // card and in Needs you. A new ask moves it back to waiting-on-me (hq does that).
-  if (t.status === "blocked") return "blocked";
+  // Whatever you can do now, as Needs you counts it: a session at work beside it (the card says so)
+  // or a status of blocked doesn't hide it.
   if (openAsks(t).length || myTodos(t).length || t.waiting_on_me) return "you";
+  if (isRunning(t)) return "run";
+  if (t.status === "blocked" || (t.status === "waiting-on-me" && waitTodos(t).length)) return "blocked";
   // Waiting on you only for what you put off: not yet.
   if (t.status === "waiting-on-me" && !laterTodos(t).length) return "you";
   return "ready";
@@ -3010,7 +3085,7 @@ function cardTag(a) {
   const words = (ui.drafts["note:" + a.id] || "").trim(), imgs = (ui.atts["ask:" + a.id] || []).length;
   const label = pick && (askOpts(a) || pick !== "drop") ? resInfo(pick)[1]
     : words || imgs ? (askOpts(a) && !optOwn(a.id) ? T("＋ note", "＋ 补充") : T("✎ your words", "✎ 你写的")) : "";
-  return label ? `<span class="qa-tag" title="${esc(words || T("Given in Needs you — opens the task to see it", "在 Needs you 里给的——打开任务看"))}">${esc(label)}</span>` : "";
+  return label ? `<span class="qa-tag" title="${esc(words || T("Given in Needs you — opens the task to see it", "在「等你」里给的——打开任务看"))}">${esc(label)}</span>` : "";
 }
 // Whether a card's ask has an answer to send: a choice with a pick (or its recommendation), a
 // Yes / No picked, words written for it, or an answer from ⋯.
@@ -3042,6 +3117,8 @@ function kcard(t, opt = {}) {
   const send = asks.length && sendable ? cardSend(t, asks) : "";
   const you = rows.length ? `<div class="kc-you">${rows.slice(0, max).join("")}${send}${rows.length > max ? `<span class="more" data-action="ask-answer" data-task="${esc(t.id)}">${T(`${rows.length - max} more →`, `还有 ${rows.length - max} 件 →`)}</span>` : ""}</div>` : "";
   const next = t.next && ln !== "done" ? `<div class="kc-next"><b>${ln === "blocked" ? T("Waiting on", "在等") : T("Next", "下一步")}</b>${esc(t.next)}</div>` : "";
+  const held = ln === "done" ? [] : waitTodos(t);
+  const wait = held.length ? `<div class="kc-wait" title="${esc(held.map((x) => x.text).join("\n"))}">${T(`${held.length} todo${held.length === 1 ? "" : "s"} of yours waiting: ${esc(waitsFor(held[0]))}`, `你有 ${held.length} 条待办在等：${esc(waitsFor(held[0]))}`)}</div>` : "";
   const flags = list(ui.flags[t.id]);
   const chg = ui.drawer === t.id ? "" : chgTag(t);
   // Its project: the icon by its id (the name in its tooltip) and the project's color down its left
@@ -3054,17 +3131,24 @@ function kcard(t, opt = {}) {
       title="${T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
     <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
+      ${ln === "you" && isRunning(t) ? `<span class="stag running" title="${T("A session is working on it as well", "同时有 session 在干活")}">● ${T("running", "同时在跑")}</span>` : ""}
       ${t.stale && isOpen(t) ? `<span class="stag stale" title="${esc(T(`Nobody has updated this card since ${t.updated}: move it on, close it, or turn a recurring todo into a scheduled job`, `这张卡从 ${t.updated} 起没人更新：推进它、关掉它，或者把周期性的待办改成定时任务`))}">${T(`${t.stale}d untouched`, `${t.stale} 天没动`)}</span>` : ""}
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
-      ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在 Focus 里——点击拿掉") : T("Add to Focus", "加进 Focus")}">${star ? "★" : "☆"}</button>` : ""}</div>
+      ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>
-    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 2)}${next}
+    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 2)}${wait}${next}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
 
 // The card's last line: its live sessions (dots, the latest words of the one that matters, Peek),
 // or, with none, Resume and New.
+function cardLaunch(t) {
+  const off = ui.launching.has(t.id) ? "disabled" : "", where = PLACES[launchPlace()], key = `card|${t.id}`, open = ui.launchMenu === key;
+  if (!startsNow(t)) return `<button class="go" data-action="launch" data-task="${esc(t.id)}" ${off} title="${T(`Start a session on this task (${where})`, `为这个任务新开 session（${where}）`)}">${off ? launchWord(t) : T("New", "新开")}</button>`;
+  return `<span class="rsplit launch"><button class="go start" data-action="launch" data-task="${esc(t.id)}" ${off} title="${esc(T(`Start a session (${where}) that does the next step: ${t.next}`, `新开 session（${where}），直接做下一步：${t.next}`))}">${launchWord(t)}</button><button class="go start caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(key)}" title="${T("Another way to start", "换个开始方式")}" aria-haspopup="menu" aria-expanded="${open}" ${off}>▾</button>
+    ${open ? `<div class="menu" role="menu">${launchLook(t)}</div>` : ""}</span>`;
+}
 function kcardSessions(t, opt) {
   const live = liveFor(t.id);
   if (!live.length) {
@@ -3072,7 +3156,7 @@ function kcardSessions(t, opt) {
     const r = earlierSessions(t)[0];
     return `<div class="kc-sess"><span class="line idle">${T("No session", "没有 session")}</span>
       ${r ? resumeSplit(t, r, "go", " · " + (r.title || r.sessionId.slice(0, 8)) + ", " + ago(r.lastAt)) : ""}
-      <button class="go" data-action="launch" data-task="${esc(t.id)}" ${ui.launching.has(t.id) ? "disabled" : ""} title="${T(`Start a session on this task (${PLACES[launchPlace()]})`, `为这个任务新开 session（${PLACES[launchPlace()]}）`)}">${ui.launching.has(t.id) ? T("Starting…", "正在开…") : T("New", "新开")}</button></div>`;
+      ${cardLaunch(t)}</div>`;
   }
   const order = { waiting: 0, busy: 1 };
   const rank = (s) => order[liveState(s)] ?? (bgRunning(s) ? 2 : 3);
@@ -3132,7 +3216,7 @@ function laneHead(ln, n) {
   return `<div class="lane-h l-${ln}" title="${esc(LANE_HINT[ln])}"><span class="ld"></span><span class="name">${LANE_NAME[ln]}</span><span class="cnt">${n}</span></div>`;
 }
 function laneCol(ln, items, opt = {}) {
-  return `<section class="lane l-${ln}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items.length)}
+  return `<section class="lane l-${ln}${opt.fold && !items.length ? " slim" : ""}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items.length)}
     <div class="lane-hint">${esc(LANE_HINT[ln])}</div>
     <div class="lane-body">${items.length ? items.map((t) => kcard(t, opt)).join("") : `<div class="lane-empty">${ln === "you" ? T("Nothing waiting on you", "没有在等你的") : "—"}</div>`}</div></section>`;
 }
@@ -3151,13 +3235,14 @@ const STATUS_SHORT = LABEL;
 // Running is no status (its sessions decide), so it shows as a marker; abandoning sits behind ⋯.
 const DRAWER_STATUS = [["active", "ready"], ["waiting-on-me", "you"], ["blocked", "blocked"], ["done", "done"]];
 const LANE_OF_STATUS = { active: "ready", "waiting-on-me": "you", blocked: "blocked", done: "done", abandoned: "done" };
-// Why a task sits in another column than its status's: only Needs you and Running can pull it away.
+// Why a task sits in another column than its status's.
 function laneWhy(t, ln) {
   if (ln === "run") return T("a session is working on it", "有 session 在干活");
+  if (ln === "blocked") return T("your todos on it wait for something else first", "它的待办要先等别的事");
   if (ln === "ready" && t.status === "waiting-on-me" && laterTodos(t).length) return T("your todos on it are put off until later", "它的待办你推到以后了");
   if (ln !== "you") return "";
   if (liveFor(t.id).some((s) => liveState(s) === "waiting")) return T("a session stopped to wait on you (a permission or a question)", "有 session 停下来等你（授权或提问）");
-  if (openAsks(t).length || myTodos(t).length) return T("it has an open ask or a todo of yours", "它有没答的问题或你的待办");
+  if (openAsks(t).length || myTodos(t).length) return T("it has an open ask or a todo you can do now", "它有没答的问题，或你现在能做的待办");
   return T("its card says it waits on you", "任务卡上写着在等你");
 }
 function drawerStatus(t, ln) {
@@ -3232,7 +3317,7 @@ function renderDrawer() {
   const seg = `<span class="seg tw-seg">${[["conv", T("Conversation", "对话")], ["info", T("Task", "任务信息")]].map(([k, w]) => `<button class="${ui.twView === k ? "on" : ""}" data-action="tw-view" data-v="${k}">${w}</button>`).join("")}</span>`;
   el.querySelector(".dr-head").innerHTML = `<div class="r1"><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
         ${t.project ? `<span class="chip link" data-action="project-panel" data-p="${esc(t.project)}">${projIcon(t.project, "", false)}${kindIcon(pr)}${esc(pr && pr.title && pr.title !== t.project ? pr.title : t.project)}</span>` : ""}<span class="spacer"></span>
-        ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在 Focus 里——点击拿掉") : T("Add to Focus", "加进 Focus")}">${star ? "★" : "☆"}</button>` : ""}${close}</div>
+        ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}${close}</div>
       <h2>${esc(t.title)}</h2>
       <div class="tw-st">${drawerStatus(t, ln)}${seg}</div>
       ${focusFlags(t)}`;
@@ -3449,13 +3534,13 @@ function renderToday() {
   const picked = focusIds().filter((id) => id !== secId()).map(taskById).filter(Boolean);
   const shown = picked.filter((t) => taskMatches(t));
   const pickable = listed().filter((t) => isOpen(t) && !focusIds().includes(t.id));
-  const head = `<div class="vhead"><h1>Focus</h1><span class="meta">${T(`${picked.length} task${picked.length === 1 ? "" : "s"}`, `${picked.length} 个任务`)}</span>
+  const head = `<div class="vhead"><h1>${T("Focus", "今天")}</h1><span class="meta">${T(`${picked.length} task${picked.length === 1 ? "" : "s"}`, `${picked.length} 个任务`)}</span>
       <span class="spacer"></span>${showDoneToggle()}
-      <input class="note pick" list="today-pick" data-key="todaypick" placeholder="${T("Add a task to Focus…", "把任务加进 Focus…")}" value="${esc(draft("todaypick"))}">
+      <input class="note pick" list="today-pick" data-key="todaypick" placeholder="${T("Add a task to Focus…", "加一个任务…")}" value="${esc(draft("todaypick"))}">
       <datalist id="today-pick">${pickable.map((t) => `<option value="${esc(t.id + " · " + t.title)}">`).join("")}</datalist>
       <button class="btn small" data-action="today-add">${T("Add", "添加")}</button></div>`;
   if (!picked.length) return head + `<div class="card empty-today">
-      <b>${T("Nothing in Focus yet.", "Focus 里还没有任务。")}</b>
+      <b>${T("Nothing in Focus yet.", "这里还没有任务。")}</b>
       <div class="meta" style="margin-top:4px">${T("Add the tasks you want in view with the box above, or star ☆ them in a task's drawer. New tasks join automatically; they stay until you take them off.", "用上面的输入框把想盯着的任务加进来，或者在任务详情侧栏里点 ☆。新建的任务会自动加入；一直留着，直到你把它拿掉。")}</div></div>`;
   const by = Object.fromEntries(LANES.concat("done").map((l) => [l, []]));
   for (const t of shown) by[lane(t)].push(t);
@@ -3471,8 +3556,9 @@ function renderToday() {
     .sort((a, b) => doneAt(b).localeCompare(doneAt(a)));
   const cols = laneCols();
   const dim = focusDim(picked);
+  const fold = cols.some((l) => by[l].length);   // an empty column is a strip, still there to drop a card on
   return head + focusProjBar(picked) + filterNote(shown.length, picked.length) +
-    `<div class="board c${cols.length}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim })).join("")}</div>`;
+    `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : l === "you" ? "minmax(0, 1.25fr)" : "minmax(0, 1fr)")).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim, fold })).join("")}</div>`;
 }
 
 // What `hq status` found off about the task — the card behind its session, idle while the card says
@@ -3678,9 +3764,9 @@ function launchSplit(t) {
   // The same task can be drawn twice (a board, and the drawer over it): each menu gets its own radio group.
   const group = `place-${t.id}-${(launchSplit.n = (launchSplit.n || 0) + 1)}`;
   return `<span class="launch">
-    <button class="btn small primary" data-action="launch" data-task="${esc(t.id)}" ${ui.launching.has(t.id) ? "disabled" : ""} title="${esc(T(`Start a Claude Code session on this task in ${launchDir(t) || "(no directory yet)"} (${PLACES[launchPlace()]}) — it starts bound, reads the card and reports`, `在 ${launchDir(t) || "（还没有目录）"} 里为这个任务新开一个 Claude Code session（${PLACES[launchPlace()]}）——一启动就绑定，读卡后汇报`))}">${ui.launching.has(t.id) ? T("Starting…", "正在开…") : T("New session", "新 session")}</button><button class="btn small primary caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(t.id)}" title="${T("Where new sessions open, and how", "新 session 开在哪里、怎么开")}" aria-expanded="${open}">▾</button>
+    <button class="btn small primary" data-action="launch" data-task="${esc(t.id)}" ${ui.launching.has(t.id) ? "disabled" : ""} title="${esc(T(`Start a Claude Code session on this task in ${launchDir(t) || "(no directory yet)"} (${PLACES[launchPlace()]}) — it starts bound, reads the card and ${startsNow(t) ? "does the next step" : "reports"}`, `在 ${launchDir(t) || "（还没有目录）"} 里为这个任务新开一个 Claude Code session（${PLACES[launchPlace()]}）——一启动就绑定，读卡后${startsNow(t) ? "直接做下一步" : "汇报"}`))}">${launchWord(t)}</button><button class="btn small primary caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(t.id)}" title="${T("Where new sessions open, and how", "新 session 开在哪里、怎么开")}" aria-expanded="${open}">▾</button>
     ${open ? `<div class="menu">
-      <div class="mh">${T("Open new sessions in", "新 session 开在")}</div>
+      ${launchLook(t) ? launchLook(t) + "<hr>" : ""}<div class="mh">${T("Open new sessions in", "新 session 开在")}</div>
       ${Object.entries(PLACES).map(([k, v]) => `<label><input type="radio" name="${esc(group)}" data-action="launch-place" value="${k}" ${launchPlace() === k ? "checked" : ""}> ${v}</label>`).join("")}
       <hr>${launchOptions()}
     </div>` : ""}
@@ -3782,7 +3868,7 @@ function renderTaskBody(t) {
     const day = logDay(l.date);
     const head = day !== lastDay ? `<li class="day">${esc(day)}</li>` : "";
     lastDay = day;
-    return `${head}<li class="e${chg.logs.includes(logKey(l)) ? " chg" : ""}"><time title="${esc(l.date)}">${esc(l.date.slice(11, 16))}</time><div>${inline(l.text)}</div></li>`;
+    return `${head}<li class="e${chg.logs.includes(logKey(l)) ? " chg" : ""}"><time title="${esc(l.date)}">${esc(l.date.slice(11, 16))}</time><div>${CHOSE_RE.test(l.text) ? `<span class="chip chose-c">${T("decided for you", "替你定的")}</span> ` : ""}${inline(l.text.replace(CHOSE_RE, ""))}</div></li>`;
   }).join("");
   // One entry per link, merged as hq merges them (a card may predate that): a PR and a comment on
   // it, or a build and its console, are one link.
@@ -4257,7 +4343,7 @@ function renderSessionSettings() {
     ${wtSetting(row)}
     ${row(T("Finishing a task", "结束任务时"), T("When you set a task to done or abandoned here and it still has live sessions", "在看板上把任务改成 done 或 abandoned、它还有 session 在跑时"),
       `<select class="bind" data-action="finish-stop-pref">${[["ask", T("Ask each time", "每次问")], ["stop", T("Stop its sessions", "停掉它的 session")], ["keep", T("Leave them running", "不停")]].map(([k, v]) => `<option value="${k}" ${finishStop() === k ? "selected" : ""}>${v}</option>`).join("")}</select>`)}
-    ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane (Focus and a project's page), the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；每一列里（Focus 和项目页），session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
+    ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane (Focus and a project's page), the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；每一列里（今天和项目页），session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
       `<input type="checkbox" data-action="active-first" ${ui.activeFirst ? "checked" : ""}>`)}
   </div>`;
 }
@@ -4731,7 +4817,7 @@ function drawSecretarySetup(busy) {
       <span style="flex:1"></span><button class="btn small ghost" data-action="close-modal" title="${T("Close (Esc)", "关闭 (Esc)")}">✕</button></div>
     <div class="sec-body">
       <p>${T("The secretary is a Claude session that knows this board. Ask it where things stand and what is waiting on you; it answers from the cards and sessions, and proposes changes (a new task, a note, a todo, closing a task) as questions in <b>Needs you</b>. It changes nothing until you say yes, and it doesn't do the work itself.",
-             "秘书是一个了解这个看板的 Claude session。问它各个任务怎么样了、什么在等你；它从任务卡和 session 里找答案，要改看板（建任务、记一笔、加待办、关任务）就作为问题放进 <b>Needs you</b>，你说同意它才动手。它自己不干活。")}</p>
+             "秘书是一个了解这个看板的 Claude session。问它各个任务怎么样了、什么在等你；它从任务卡和 session 里找答案，要改看板（建任务、记一笔、加待办、关任务）就作为问题放进 <b>等你</b>，你说同意它才动手。它自己不干活。")}</p>
       <p>${T("Setting it up creates:", "设置会创建：")}</p>
       <ul>
         ${file(st.agent || ".claude/agents/secretary.md", st.agentExists)}
@@ -6590,6 +6676,16 @@ document.addEventListener("click", async (ev) => {
     case "wt-open": case "wt-look": case "wt-fold": case "wt-back": case "wt-list": case "wt-sure": case "wt-go": case "wt-keep": case "wt-unkeep":
     case "wt-fine-ask": case "wt-fine": case "wt-restore": case "wt-ask-keep": case "wt-ask-go": return wtClick(d);
     case "date-pick": return pickDate(d);
+    case "wait-todos": ui.waitTodos = !ui.waitTodos; return render();
+    case "chose-ok": return choseSet(d.key, true);
+    case "chose-edit": {
+      ui.choseEdit = ui.choseEdit === d.key ? null : d.key;
+      render();
+      const box = document.querySelector(`[data-key="${CSS.escape("chose:" + d.key)}"]`);
+      return box && box.focus();
+    }
+    case "chose-send": return choseSend(d.key);
+    case "chose-all": ui.choseAll = !ui.choseAll; return render();
     case "later-todos": ui.laterTodos = !ui.laterTodos; return render();
     case "watch-add": return watchAdd(d.task);
     case "watch-drop": return act("watch", { action: "drop", task: d.task, url: d.url }, T("Not watched any more", "不盯了"));
@@ -7026,20 +7122,20 @@ document.addEventListener("click", async (ev) => {
       return d.m === "jobs" || d.m === "projects" ? refresh(true) : render();
     case "focus-toggle": {
       const on = focusIds().includes(d.task);
-      return act("focus", { action: on ? "remove" : "add", tasks: [d.task] }, on ? T(`${d.task} off Focus`, `${d.task} 已移出 Focus`) : T(`${d.task} added to Focus`, `${d.task} 已加入 Focus`));
+      return act("focus", { action: on ? "remove" : "add", tasks: [d.task] }, on ? T(`${d.task} off Focus`, `${d.task} 已移出「今天」`) : T(`${d.task} added to Focus`, `${d.task} 已加入「今天」`));
     }
     case "today-add": {
       const v = (ui.drafts["todaypick"] || "").trim();
       const id = (v.match(/T-\d+/i) || [])[0];
       if (!id || !taskById(id.toUpperCase())) return toast(T("Pick a task from the list (type its id or title)", "从列表里选一个任务（输入编号或标题）"), true);
       delete ui.drafts["todaypick"];
-      return act("focus", { action: "add", tasks: [id.toUpperCase()] }, T(`${id.toUpperCase()} added to Focus`, `${id.toUpperCase()} 已加入 Focus`));
+      return act("focus", { action: "add", tasks: [id.toUpperCase()] }, T(`${id.toUpperCase()} added to Focus`, `${id.toUpperCase()} 已加入「今天」`));
     }
     case "today-remove": {
       const id = d.task;
       try {
         await api("focus", { action: "remove", tasks: [id] });
-        toast(T(`${id} off Focus`, `${id} 已移出 Focus`), false, () => act("focus", { action: "add", tasks: [id] }, T(`${id} back in Focus`, `${id} 已放回 Focus`)));
+        toast(T(`${id} off Focus`, `${id} 已移出「今天」`), false, () => act("focus", { action: "add", tasks: [id] }, T(`${id} back in Focus`, `${id} 已放回「今天」`)));
       } catch (e) { toast(String(e.message || e), true); }
       return refresh();
     }
@@ -7055,12 +7151,13 @@ document.addEventListener("click", async (ev) => {
       let dir = "";
       try { dir = await ensureLaunchDir(t); } catch (e) { free(); return toast(String(e.message || e), true); }
       if (!dir) return free(), toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
-      const place = launchPlace();
+      const place = launchPlace(), look = d.look === "1";
+      const does = startsNow(t) && !look ? T("it reads the card and does the next step", "它会读任务卡，直接做下一步") : T("it reads the card and reports", "它会读任务卡并汇报");
       try {
-        const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t), skip: skipPerms(), focus: !stayOnBoard() });
+        const r = await startSession("launch", { task: t.id, title: t.title, dir, where: place, prompt: LAUNCH_PROMPT(t, look), skip: skipPerms(), focus: !stayOnBoard() });
         if (r.cancelled) return free();
         toast(r.answerIn ? ANSWER_THERE(r) : place === "bg" ? T(`Started in the background on ${t.id} — Peek or Attach from its card`, `已在后台为 ${t.id} 开了 session——可从任务卡上 Peek 或 Attach`)
-          : stayOnBoard() ? T(`Started on ${t.id} — it reads the card and reports here`, `已为 ${t.id} 开了 session——它会读任务卡，在这里汇报`) : T(`Started in ${PLACES[place]} on ${t.id} — it reads the card and reports`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——它会读任务卡并汇报`));
+          : stayOnBoard() ? T(`Started on ${t.id} — ${does}`, `已为 ${t.id} 开了 session——${does}`) : T(`Started in ${PLACES[place]} on ${t.id} — ${does}`, `已在 ${PLACES[place]} 里为 ${t.id} 开了 session——${does}`));
         stayWith(r && r.session, `${t.id} ${t.title}`, t.id);
       } catch (e) {
         if (!e.lost) { free(); setTimeout(() => refresh(), 2500); return toast(String(e.message || e), true); }
@@ -7717,6 +7814,7 @@ document.addEventListener("keydown", async (ev) => {
     delete ui.drafts[el.dataset.key];
     if (el.dataset.enter === "log") return act("log", { task: el.dataset.task, message: text }, T("Logged", "已记入日志"));
     if (el.dataset.enter === "addwatch") { ui.drafts[el.dataset.key] = text; return watchAdd(el.dataset.task); }
+    if (el.dataset.enter === "chose") { ui.drafts[el.dataset.key] = text; return choseSend(el.dataset.ckey); }
     if (el.dataset.enter === "addtodo") return act("addtodo", { task: el.dataset.task, text }, T("Todo added", "待办已添加"));
     if (el.dataset.enter === "addref") return act("ref", { action: "add", task: el.dataset.task, ref: text }, T("Added", "已添加"));
     if (el.dataset.enter === "phrase-add") { if (!addPhrase(text)) ui.drafts[el.dataset.key] = text; saveDrafts(); return render(); }
@@ -7883,8 +7981,7 @@ document.addEventListener("drop", async (ev) => {
   if (now && now !== at.lane && isOpen(taskById(id))) {
     const lead = changed ? T(`${id}: status saved, but`, `${id}：状态已改，但`)
       : T(`${id} is already ${STATUS_SHORT[status] || status}, but`, `${id} 本来就是「${STATUS_SHORT[status] || status}」，但`);
-    toast(now === "you" && at.lane === "blocked" ? T(`${lead} a session stopped to wait on you (a permission or a question), so it stays in Needs you`, `${lead}有 session 停下来等你（授权或提问），所以留在「等你」`)
-      : now === "you" ? T(`${lead} it stays in Needs you — it has an open ask or a todo of yours, or a session waiting on you`, `${lead}它还有没答的问题、你的待办，或有 session 停下来等你，所以留在「等你」`)
+    toast(now === "you" ? T(`${lead} it stays in Needs you — it has an open ask or a todo you can do now, or a session waiting on you`, `${lead}它还有没答的问题、你现在能做的待办，或有 session 停下来等你，所以留在「等你」`)
       : now === "run" ? T(`${lead} a session is working on it, so it stays in Running`, `${lead}有 session 在干活，所以留在「在跑」`)
       : T(`${lead} it stays in ${LANE_NAME[now]}`, `${lead}它留在「${LANE_NAME[now]}」`));
   }

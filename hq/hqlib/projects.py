@@ -10,7 +10,7 @@ from .core import (
     TODO_RE,
 )
 from .cards import (
-    append_log, card_paths, check_category, parse_card, parse_frontmatter, put_off, root_config_path, set_fields,
+    append_log, card_paths, check_category, parse_card, parse_frontmatter, put_off, root_config_path, set_fields, waits_for,
 )
 
 
@@ -683,7 +683,7 @@ def project_stats(name, metas, now=None):
         if s in OPEN_STATUSES:
             st["open"] += 1
             st["on_me"] += sum(1 for a in m.get("asks", []) if a["state"] == "open" and not snoozed(a))
-            st["on_me"] += sum(1 for t in m["todos"] if t["state"] == "open" and t["owner"] == "me" and not put_off(t))
+            st["on_me"] += sum(1 for t in m["todos"] if t["state"] == "open" and t["owner"] == "me" and not put_off(t) and not waits_for(t))
         elif s in ("done", "abandoned"):
             st[s] += 1
             try:

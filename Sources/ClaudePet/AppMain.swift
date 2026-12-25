@@ -1349,14 +1349,14 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             self?.bridge?.say(L("Noted — sorting…", "记下了，正在分拣…"), hold: 4)
             let sorted = await BoardBridge.noteSort(id)
             guard let note = Self.noteJSON(sorted.0) else {
-                self?.bridge?.say(L("Noted, but sorting failed — it's in Needs you", "记下了，但分拣出错——在 Needs you 里"), hold: 6)
+                self?.bridge?.say(L("Noted, but sorting failed — it's in Needs you", "记下了，但分拣出错——在「等你」里"), hold: 6)
                 return
             }
             if note["state"] as? String == "sorted", let dest = note["dest"] as? [String: Any] {
                 let label = Self.noteDestLabel(dest)
                 self?.bridge?.say(L("Filed: \(label)", "已放到：\(label)"), hold: 6, emphasis: label)
             } else {
-                self?.bridge?.say(L("Not sure where that goes — it's waiting in Needs you", "没把握放哪——在 Needs you 里等你挑"), hold: 6)
+                self?.bridge?.say(L("Not sure where that goes — it's waiting in Needs you", "没把握放哪——在「等你」里等你挑"), hold: 6)
             }
         }
     }
@@ -1399,7 +1399,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         return bits.isEmpty ? "" : " · " + bits.joined(separator: " · ")
     }
     private static let statusWord: [String: (String, String)] = [
-        "active": ("ready", "待推进"), "blocked": ("blocked", "卡住"), "waiting-on-me": ("needs you", "等你"),
+        "active": ("ready", "待推进"), "blocked": ("blocked", "等别人"), "waiting-on-me": ("needs you", "等你"),
         "done": ("done", "完成"), "abandoned": ("abandoned", "放弃")]
 
     /// Go to whatever has been waiting longest. Every outcome says what

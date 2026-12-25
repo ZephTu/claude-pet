@@ -603,7 +603,7 @@ function createTask() {
   const right = fld(T("Workdir", "工作目录"), tin("nt:dir", T("optional — a path; binding a session adds its directory", "可不填——一个路径；绑定 session 会加上它的目录"), `list="nt-dirs"`) + dirList("nt-dirs"))
     + fld(T("Bind a session", "绑定 session"), `<select data-key="nt:session"><option value="">—</option>${ui.sessions.filter((s) => !s.task).map((s) => `<option value="${esc(s.sessionId)}" ${s.sessionId === dv("nt:session") ? "selected" : ""}>${esc(s.title || s.project)}</option>`).join("")}</select>`,
       T("A live session with no task yet", "还没绑任务的、正在运行的 session"))
-    + `<label class="toggle cm-check"><input type="checkbox" data-key="nt:focus" ${dv("nt:focus", true) ? "checked" : ""}> ${T("Add it to Focus", "加进 Focus")}</label>`;
+    + `<label class="toggle cm-check"><input type="checkbox" data-key="nt:focus" ${dv("nt:focus", true) ? "checked" : ""}> ${T("Add it to Focus", "加进「今天」")}</label>`;
   return [left, right];
 }
 const dirField = (p) => fld(T("Default directory", "默认目录"), tin(p + "dir", T("a repo or folder its work happens in", "在哪个仓库或目录里干它的活"), `list="${p}dirs"`) + dirList(p + "dirs"),

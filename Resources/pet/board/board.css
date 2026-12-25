@@ -340,10 +340,11 @@ h2.big { font-size: 18px; letter-spacing: 0; text-transform: none; color: var(--
 .empty-today { color: var(--dim); }
 .star { background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 14px; padding: 0 2px; line-height: 1; }
 .star:hover, .star.on { color: var(--amber); }
-/* task ids coloured by status: the colour of the column of the same name (done is grey) */
-.chip[data-st="waiting-on-me"], .tid[data-st="waiting-on-me"] { color: var(--amber); border-color: transparent; }
+/* task ids take the colour of the lane the task is in (done is grey) */
+.chip[data-st="you"], .tid[data-st="you"] { color: var(--amber); border-color: transparent; }
 .chip[data-st="blocked"], .tid[data-st="blocked"] { color: var(--red); border-color: transparent; }
-.chip[data-st="active"], .tid[data-st="active"] { color: var(--blue); border-color: transparent; }
+.chip[data-st="run"], .tid[data-st="run"] { color: var(--teal); border-color: transparent; }
+.chip[data-st="ready"], .tid[data-st="ready"] { color: var(--blue); border-color: transparent; }
 .chip[data-st="done"], .tid[data-st="done"] { color: var(--dim); border-color: transparent; }
 .chip[data-st="abandoned"], .tid[data-st="abandoned"] { color: var(--faint); text-decoration: line-through; }
 /* projects */
@@ -395,7 +396,7 @@ select.place { max-width: 100px; }
 .stag { font-size: 10.5px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
 .stag.waiting-on-me { color: var(--amber); }
 .stag.blocked { color: var(--red); }
-.stag.active { color: var(--teal); }
+.stag.active, .stag.running { color: var(--teal); }
 /* task body */
 .row.nowrap { flex-wrap: nowrap; }
 .row.nowrap input { flex: 1; min-width: 0; }
@@ -1378,6 +1379,14 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 .board.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .board.c5 { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, .7fr); }
 @media (max-width: 900px) { .board.c4, .board.c5 { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-y: auto; } .board .lane { min-height: 240px; } }
+/* A column with nothing in it is a strip you can still drop a card on. */
+@media (min-width: 901px) {
+  .board.fit { grid-template-columns: var(--cols); }
+  .lane.slim .lane-h { flex-direction: column; padding: 12px 0; }
+  .lane.slim .lane-h .name { writing-mode: vertical-rl; }
+}
+.lane.slim .lane-h .hint, .lane.slim .lane-hint, .lane.slim .lane-body { display: none; }
+@media (max-width: 900px) { .board .lane.slim { min-height: 0; align-self: start; } .lane.slim .lane-h { padding-bottom: 10px; } }
 .lane { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: color-mix(in srgb, var(--panel) 45%, transparent);
   border: 1px solid var(--line); border-radius: 12px; }
 .lane.drop, .cell.drop { outline: 2px dashed var(--lc); outline-offset: -2px; }
@@ -1577,7 +1586,19 @@ main.kanban > .vhead, #today-focus > .vhead { flex: none; margin: 0; padding: 16
 #needs-calm .later-of { margin-top: 8px; max-width: 760px; }
 .ncols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .8fr); gap: 12px; padding: 0 18px 18px; }
 .ncols.noask { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
-.ncols > [hidden] { display: none; }
+.ncols > [hidden], .nside > [hidden] { display: none; }
+.nside { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.nside .lane { flex: 1 1 auto; }
+.nside #chose-lane { flex: 0 0 auto; max-height: 60%; }
+.chose { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; padding: 8px 0; }
+.chose + .chose { border-top: 1px solid var(--line); }
+.chose .c-t { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
+.chose > .row { flex: 1 0 100%; }
+.chose > .row input { flex: 1; min-width: 0; }
+.chip.chose-c { font-size: 11.5px; padding: 0 7px; }
+/* A note already filed is one line until you open it. */
+.ncols .qnote.it.sorted:not(.open) .src { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+.ncols .qnote.it.sorted:not(.open) .t { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) { .ncols, .ncols.noask { grid-template-columns: 1fr; overflow-y: auto; } .ncols .lane { min-height: 260px; } }
 .ncols .lane-h { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .ncols .lane-body { gap: 0; padding: 8px 12px 16px; display: block; }
@@ -2264,9 +2285,12 @@ button.df-st:hover { text-decoration: underline; }
 .inbox-list > .tgrp:first-child { margin-top: 2px; }
 .tgrp.fold { width: 100%; border: 0; background: none; padding: 6px 0; cursor: pointer; text-align: left; }
 .tgrp.fold:hover { color: var(--text); }
+.tgrp .conds { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kc-wait { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsplit { position: relative; flex: none; }
 .dsplit .menu { width: 170px; }
 .due { border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--faint); font: 500 12px/1.5 var(--round); padding: 1px 8px; white-space: nowrap; cursor: pointer; }
+.due:not(.set):not(.now):not(.over):not(:hover):not([aria-expanded=true]) { border-color: transparent; }
 .due:hover, .due[aria-expanded=true] { color: var(--text); border-color: var(--faint); }
 .due.set { color: var(--dim); }
 .due.now { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 55%, var(--line)); }
@@ -2305,6 +2329,7 @@ button.df-st:hover { text-decoration: underline; }
 .cl-pick .on { background: var(--wash-blue); color: var(--text); font-weight: 600; }
 .cl-panel .cf-btns { border-top: 1px solid var(--line); padding-top: 12px; }
 .cl-panel .cf-btns > :first-child { margin-right: auto; }
+@media (max-width: 900px) { .nside #chose-lane { max-height: none; } }
 @media (max-width: 640px) {
   .cl-row { grid-template-columns: minmax(0, 1fr); }
   .cl-pick button { flex: 1; padding: 8px 6px; }
