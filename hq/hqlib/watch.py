@@ -457,7 +457,8 @@ def session_there(tid):
     is still starting up, and isn't seen running yet."""
     state = load_state()
     sid, live = task_session(tid, state)
-    new = next((s for s, d in state.items() if isinstance(d, dict) and d.get("task") == tid and _epoch(d.get("bound_at")) > time.time() - 120), None)
+    new = next((s for s, d in state.items() if isinstance(d, dict) and d.get("task") == tid and _epoch(d.get("bound_at")) > time.time() - 120
+                and not d.get("continued_from")), None)       # (`hq continue` moved it: it runs, or ended long ago)
     return (new, True) if new and not live else (sid, live)
 
 

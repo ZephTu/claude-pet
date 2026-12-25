@@ -6,7 +6,6 @@ import time
 
 from .core import (
     card_lock, die, local_time, now_iso, OPEN_STATUSES, RESOLUTIONS, snoozed, STATUSES, strip_hq_blocks,
-    update_lines,
 )
 from .sessions import load_state, session_alive, update_session
 from .cards import _set_fields, append_log, find_card, parse_card
@@ -277,24 +276,20 @@ def restore_asks(card):
         append_log(card, f"reopened ask{'s' if len(ids) > 1 else ''} {', '.join(ids)} withdrawn when the task closed", touch=False)
 
 
-def hold_close(card, block):
-    """An hq-update block that would close an open card with asks still open, rewritten to keep it
-    waiting on the user: (block, the held status) — or (block, None) when there is nothing to hold.
+def hold_close(card, entries):
+    """The lines of an hq-update block (as update_lines gives them) that would close an open card
+    with asks still open, rewritten to keep it waiting on the user: (lines, the held status) — or (lines, None) when there is nothing to hold.
     Called under the card lock, so an answer can't slip in between the count and the write."""
     st = None
-    for k, v in update_lines(block):
+    for k, v in entries:
         if k == "status" and v and v.lower() in STATUSES:
             st = v.lower()
     # A task that came in by itself and waits for the user to close it isn't closed by a session at
     # all: the block goes on to apply_update, which turns the close away.
     if (st not in CLOSED_STATUSES or parse_card(card).get("status") not in OPEN_STATUSES
             or not open_ask_count(card) or intake_manual(card)):
-        return block, None
-
-    def closing(line):
-        kv = update_lines(line)
-        return bool(kv) and kv[0][0] == "status" and kv[0][1].lower() in CLOSED_STATUSES
-    return "\n".join("status: waiting-on-me" if closing(l) else l for l in block.splitlines()), st
+        return entries, None
+    return [("status", "waiting-on-me") if k == "status" and v.lower() in CLOSED_STATUSES else (k, v) for k, v in entries], st
 
 
 def close_ready(card, sid, held, turn_start):

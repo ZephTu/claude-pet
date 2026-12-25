@@ -227,8 +227,7 @@ def apply_update(card, block, via="session", change=None, settle=True, hold=Fals
         before, me_before = parse_card(card).get("status"), open_me_todos(card)
         held = None
         if hold:     # `hold`: a close over open asks is held (hold_close) — the Stop hook's case
-            block, held = hold_close(card, block)
-            entries = update_lines(block)
+            entries, held = hold_close(card, entries)
         wrote, bad, tasks, hands, failed, starts = {}, set(), [], [], [], []
         problems = _apply_update(card, entries, via, closing=held, wrote=wrote, bad=bad, tasks=tasks, room=room, hands=hands, failed=failed, starts=starts, going=going)
         applied = [] if problems else entries

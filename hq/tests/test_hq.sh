@@ -3438,10 +3438,16 @@ assert u("background:\n- a\n- b: c\n\n- log: d") == [("background", ""), ("backg
 assert u("- background: x\n- log: d") == [("background", "x"), ("log", "d")] and u("background: x\n  next: c") == [("background", "x"), ("next", "c")]
 PY
 printf -- '---\nid: T-000\ntitle: x\nstatus: active\n---\n\n## 目标 / 背景\n<x>\n\n## 当前状态\n<x>\n\n## 待办\n\n## 决策记录\n' > "$AC/combi.md"; mkdir -p "$T/root/templates"      # (none there: hq uses its own)
-OWX="$("$HQ" new "Own X" --goal "the goal stays" --no-focus | head -1)"; ownr "to: $OWX => y\nbackground: the story" >/dev/null; cp "$AC/combi.md" "$T/root/templates/TASK.md"
+OWX="$("$HQ" new "Own X" --goal "the goal stays" --workdir "$T/repo-a" --no-focus | head -1)"; ownr "to: $OWX => y\nbackground: the story" >/dev/null; cp "$AC/combi.md" "$T/root/templates/TASK.md"
 OWX2="$("$HQ" continue "$OWX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"
 grep -q "the goal stays" "$T"/root/tasks/"$OWX2"-*/TASK.md && grep -q "^- the story" "$T"/root/tasks/"$OWX2"-*/TASK.md && ok "hq continue: goal and background both, though the template has them in one section" || fail "continue combined: $(cat "$T"/root/tasks/"$OWX2"-*/TASK.md)"
-"$HQ" set "$OWX2" status=done >/dev/null
+"$HQ" bind "$OWX2" --session "$OWL" >/dev/null; OWX3="$("$HQ" continue "$OWX2" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"; rm -f "$STARTS"
+"$HQ" ask add "$OWP" "Close it?" >/dev/null
+ownr "to!: $OWX3 => go on\nbackground:\n- status: done\n- next: nothing\nstatus: done" >/dev/null; OWPC="$(ls "$T"/root/tasks/"$OWP"-*/TASK.md)"
+[ -e "$STARTS" ] && ok "to!: a session that ended before its task was continued isn't starting up" || fail "to! continued"
+grep -q '^- status: done$' "$T"/root/tasks/"$OWX3"-*/TASK.md && grep -q '^- next: nothing$' "$T"/root/tasks/"$OWX3"-*/TASK.md && grep -q '^status: waiting-on-me' "$OWPC" && ! grep -q '^next: "*nothing' "$OWPC" \
+  && ok "background: a list that reads like updates, beside a close that is held" || fail "background held: $(cat "$OWPC")"
+rm -f "$STARTS"; "$HQ" unbind --session "$OWL" >/dev/null; "$HQ" set "$OWX3" status=done >/dev/null; "$HQ" set "$OWP" status=active >/dev/null
 cp "$HOME/.claude/hq/template/TASK.md" "$T/root/templates/TASK.md"; printf '\n## Background\n<what to know>\n' >> "$T/root/templates/TASK.md"
 OWR="$("$HQ" continue "$OWQ" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])' | tr -d '\r')"; rm -rf "$T/root/templates"; OWRC="$(ls "$T"/root/tasks/"$OWR"-*/TASK.md)"
 [ "$(grep -c '^## Background' "$OWRC")" = 1 ] && grep -q '^- first thing$' "$OWRC" && ! grep -q "what to know" "$OWRC" && ok "hq continue: the background, though the template has a section for it" || fail "continue template: $(cat "$OWRC")"
