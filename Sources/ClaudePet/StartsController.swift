@@ -19,7 +19,21 @@ final class StartsController {
         Task { await check() }
     }
 
-    private struct Ask: Decodable { let task, title, dir, prompt: String }
+    private struct Ask: Decodable {
+        let task: String
+        let title, dir, prompt, refused: String?
+        /// Why hq wouldn't have it started (starts.py, REFUSED).
+        var no: String? {
+            switch refused {
+            case nil: return nil
+            case "closed": return L("the task is closed", "任务已经关了")
+            case "has-one": return L("it has a session already", "它已经有 session 了")
+            case "old": return L("it was asked for while the pet wasn't running", "要开的时候小猫没在运行")
+            case "no-folder": return L("the task has no folder to start in", "任务没有工作目录")
+            default: return refused
+            }
+        }
+    }
 
     private var waiting: Bool {
         guard BoardBridge.hqInstalled, let root = BoardEvents.hqRoot() else { return false }
@@ -36,11 +50,14 @@ final class StartsController {
             let r = await BoardBridge.hq(["starts", "--json", "--", "take"])
             guard let text = r.0 as? String, let a = (try? JSONDecoder().decode([Ask].self, from: Data(text.utf8)))?.first else { break }
             any = true
-            if let why = await bridge.startAsked(task: a.task, title: a.title, dir: a.dir, prompt: a.prompt) {
+            let title = a.title ?? ""
+            if let no = a.no {              // said on its card by hq
+                say?(L("No session on \(a.task): \(no)", "\(a.task) 没开成 session：\(no)"), a.task)
+            } else if let why = await bridge.startAsked(task: a.task, title: title, dir: a.dir ?? "", prompt: a.prompt ?? "") {
                 _ = await BoardBridge.hq(["starts", "--", "failed", a.task, why])
                 say?(L("No session on \(a.task): \(why)", "\(a.task) 没开成 session：\(why)"), a.task)
             } else {
-                say?(L("Started a session on \(a.task) \(a.title)", "已在 \(a.task) \(a.title) 上开了 session"), a.task)
+                say?(L("Started a session on \(a.task) \(title)", "已在 \(a.task) \(title) 上开了 session"), a.task)
             }
         }
         running = false

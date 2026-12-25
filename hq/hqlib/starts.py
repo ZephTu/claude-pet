@@ -11,6 +11,8 @@ from .focus import focus_add
 from .projects import load_projects
 
 START_WITHIN = 30 * 60      # seconds: older than this, nobody is waiting for it any more
+REFUSED = {"closed": "the task is closed", "has-one": "it has got one since it was asked for",
+           "old": "the pet wasn't running when it was asked for", "no-folder": "the task has no folder to start in"}
 OPENING = 10 * 60           # seconds a request handed to the pet counts as a session still opening
 
 
@@ -79,7 +81,8 @@ def start_failed(tid, why):
 def take_start(now=None):
     """The next request, handed out once: a session costs money, so one the pet fails to start is said
     on the card and not tried again. One at a time, right before it is started, so what is checked
-    here still holds then. {task, title, dir, prompt, from}, or None."""
+    here still holds then. {task, title, dir, prompt, from}; {task, refused} for one not to be started
+    (closed | has-one | old | no-folder), for the pet to say; None when there is none."""
     now = now or time.time()
 
     def take(asks, taken):
@@ -96,13 +99,11 @@ def take_start(now=None):
         dirs = meta.get("workdirs") if isinstance(meta.get("workdirs"), list) else []
         pr = next((p for p in load_projects() if p["name"] == meta.get("project")), None)
         folder = next(iter(dirs or (pr or {}).get("paths") or []), "")
-        why = (f"the task is {meta.get('status')}" if meta.get("status") not in OPEN_STATUSES else
-               "it has got one since it was asked for" if meta.get("sessions") else
-               "the pet wasn't running when it was asked for" if now - (ts_seconds(a.get("at")) or 0) > START_WITHIN else
-               "" if folder else "the task has no folder to start in")
-        if why:
-            start_failed(meta["id"], why)
-            continue
+        no = ("closed" if meta.get("status") not in OPEN_STATUSES else "has-one" if meta.get("sessions") else
+              "old" if now - (ts_seconds(a.get("at")) or 0) > START_WITHIN else "" if folder else "no-folder")
+        if no:
+            start_failed(meta["id"], REFUSED[no])
+            return {"task": meta["id"], "refused": no}
         return {"task": meta["id"], "title": meta.get("title") or "", "dir": folder,
                 "prompt": start_prompt(meta, a.get("from") or "another task"), "from": a.get("from") or ""}
     return None
@@ -115,4 +116,4 @@ def cmd_starts(args):
         start_failed(parse_card(find_card(args.rest[0]))["id"], " ".join(" ".join(args.rest[1:]).split()) or "unknown reason")
         return
     x = take_start()
-    print(json.dumps([x] if x else [], ensure_ascii=False) if args.json else f"{x['task']} {x['dir']}" if x else "")
+    print(json.dumps([x] if x else [], ensure_ascii=False) if args.json else f"{x['task']} {x.get('dir') or 'not started: ' + REFUSED[x['refused']]}" if x else "")

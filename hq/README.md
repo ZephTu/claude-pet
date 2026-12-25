@@ -472,14 +472,15 @@ log line, the user sees the new id in the echo line, and the session is told it 
 `task!:` also has a session started on it; the background and the first step are then required, and
 the card goes in Focus. hq writes the request to `secretary/starts.json`; the pet, which looks when
 hq's files change, runs `hq starts take --json` (the next request, handed out once; one older than 30 minutes, without a
-folder, or whose card has had a session since is only logged on the card), opens a session where the
+folder, or whose card has had a session since comes back as `refused` and is logged on the card), opens a session where the
 board would, and runs `hq starts failed T-034 WHY` when it can't. `secretary/starts-taken.json` keeps
 what was handed out for 10 minutes, so that a repeated line doesn't ask for a second session.
 `hq unbind --unstarted` takes a session that never opened off its card as well.
 
 `hq split T-012 2 [--text TEXT]` (the board's **⋯** on a todo) makes todo #2 a task from this one, with
 its words as `next:`, and rewrites the todo as `once T-034 is done, check: …`. Any open todo that opens
-by waiting for a task (`once T-034 is done, …`, `T-034 完成后，…`) is watched like one that names a PR; a PR it names as well isn't waited for.
+by waiting for a task (`once T-034 is done, …`, `T-034 完成后，…`) is watched like one that names a PR; a PR it names as well is
+watched once that task is done.
 
 ### One task and another: `to:` and `watch: T-034`
 

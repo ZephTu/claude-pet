@@ -201,8 +201,8 @@ def wanted_items():
             if t["state"] != "open":
                 continue
             text, waits = " ".join(t["text"].split()), todo_waits_on(t)
-            # One that waits for a task waits for that alone: a PR it names is part of the work after it.
-            for x in [] if waits else autoclose_links(t["text"], meta, sites, remotes, after=True):
+            # A PR named by one that waits for a task is part of the work after it: watched once that is done.
+            for x in [] if any(task_result(on, cards)["outcome"] == "open" for on in waits) else autoclose_links(t["text"], meta, sites, remotes, after=True):
                 if x["kind"] == "jira":
                     continue
                 w = out.setdefault(f"{tid} {x['key']}", dict(x, task=tid, explicit=False, then=text, todos=[], expect=None))
@@ -320,9 +320,9 @@ def _watch_run(now):
             items[k] = it
             if it.get("muted"):
                 continue
-            # A todo naming several waits for all of them, unless one went wrong.
+            # A todo naming several waits for all of them, unless one went wrong. (First its tasks, then its PRs.)
             ready = [t for t in w["todos"] if it["state"] != "done" or
-                     all(answer(o)["outcome"] != "open" for o in links[(w["task"], t["text"])])]
+                     all(answer(o)["outcome"] != "open" for o in links[(w["task"], t["text"])] if (o["kind"] == "task") == (w["kind"] == "task"))]
             ready = [{"text": t["text"], "owner": t["owner"]} for t in ready]
             if it["state"] == "done":
                 back += [(w["task"], t["text"]) for t in ready if t["owner"] == "me" and waits_for(t)]
@@ -339,8 +339,10 @@ def _watch_run(now):
                 if not ready and not w["explicit"]:
                     continue
                 # Finished before its todos were written, or before HQ watched anything: no news.
+                # (A task may have been closed just before a session, not knowing, wrote that it waits for it.)
+                slack = 3600 if w["kind"] == "task" else 0
                 stale = (not w["explicit"] and old.get("state") != "running" and
-                         _epoch(it.get("finished")) <= max(min(_epoch(t.get("created")) for t in w["todos"]), _epoch(since)))
+                         _epoch(it.get("finished")) <= max(min(_epoch(t.get("created")) for t in w["todos"]) - slack, _epoch(since)))
                 it["event"] = {"state": it["state"], "why": it["why"], "at": stamp, "todos": ready,
                                "status": "quiet" if stale else "new"}
                 if not stale:
