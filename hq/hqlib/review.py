@@ -12,13 +12,16 @@ from .refs import REF_URL_RE, canonical_url
 
 # secretary/intake/queue.json: {"at", "me", "prs": {"owner/repo#n": {what review_facts() returns}}}, as the last
 # scan that got through left it. In intake's state.json, beside its `items`: "held": {key: why its first look
-# did not start by itself}, "left": {key: {at, head}}, PRs the user wants no more said of until they move.
+# did not start by itself}, "left": {key: {at, head}}, PRs the user wants no more said of until they move;
+# "auto": [{at, key, duty}], the first looks that started by themselves today.
 REVIEW_SOURCE = "github-review"
 REVIEW_AT_ONCE = 2          # first looks at a time: each is a session with subagents of its own
 REVIEW_WEEK_PCT = 90        # of the week's quota used, no first look starts by itself (the job guards' default)
 REVIEW_STARTING = 600       # a session this new may not be seen running yet
 REVIEW_FRESH = 7200         # a queue older than this is not counted on the board's tab
 REVIEW_ASK_AFTER = 3 * 86400        # an author quiet for this long may be asked
+REVIEW_LEFT_DAYS = 30       # a PR gone from the queue (a draft for a while, say) is still left alone this long
+QUEUE_FIELDS = {"title", "url", "author", "name", "added", "deleted", "lines", "head", "commits", "replies"}
 REVIEW_KEY_RE = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
 
 AGAIN = {
@@ -39,7 +42,9 @@ def queue_path():
 
 def load_queue():
     d = load_json(queue_path(), {})
-    return d if isinstance(d, dict) and isinstance(d.get("prs"), dict) else {"at": None, "me": "", "prs": {}}
+    if not isinstance(d, dict) or not isinstance(d.get("prs"), dict):
+        return {"at": None, "me": "", "prs": {}}
+    return dict(d, prs={k: f for k, f in d["prs"].items() if REVIEW_KEY_RE.match(k) and isinstance(f, dict) and QUEUE_FIELDS <= f.keys()})
 
 
 def _secs(iso):
@@ -53,13 +58,14 @@ def iso_of(t):
 
 def review_facts(p, d, requested):
     """What the queue keeps of a PR: `p` as GitHub gives it, `d` its digest (waits.digest_pr)."""
-    # Asked through a team of theirs, the user isn't named.
-    team = [local_dt(x.get("createdAt")) for x in (p.get("timelineItems") or {}).get("nodes") or [] if requested and x and not (x.get("requestedReviewer") or {}).get("login")]
+    # Asked through a team of theirs, the user isn't named. (No reviewer at all: a team GitHub won't show.)
+    team = [local_dt(x.get("createdAt")) for x in (p.get("timelineItems") or {}).get("nodes") or []
+            if requested and x and (x.get("requestedReviewer") or {"__typename": "Team"}).get("__typename") == "Team"]
     asked = max([d["asked"]] + [t.timestamp() for t in team if t])
     return {"title": p.get("title") or "", "url": p.get("url") or "", "author": d["author"], "name": (p.get("author") or {}).get("name") or "",
             "lines": (p.get("additions") or 0) + (p.get("deletions") or 0), "added": p.get("additions") or 0, "deleted": p.get("deletions") or 0,
             "head": d["head"], "requested": requested, "asked": iso_of(asked), "verdict": d["verdict"],
-            "reviewed": d["reviewed"], "reviewed_at": iso_of(d["reviewed_at"]), "mine_at": iso_of(d["mine_at"]),
+            "reviewed": d["reviewed"], "reviewed_at": iso_of(d["reviewed_at"]), "mine_at": iso_of(max(d["mine_at"], d["reviewed_at"])),
             "commits": [[c["oid"], iso_of(c["at"])] for c in d["commits"] if not c["merge"]][-30:],
             "replies": [iso_of(a["at"]) for a in d["acts"] if a["by"] == d["author"]][-10:]}
 
@@ -85,6 +91,15 @@ def since_then(f, left=None):
     return {"commits": len(new), "at": max([c[1] for c in new] + replies + asked, key=_secs, default=None), "replied": len(replies), "reasked": bool(asked)}
 
 
+def news_in(news):
+    return any(news.get(k) for k in ("commits", "replied", "reasked", "builds"))
+
+
+def passed_over(f, left):
+    """Whether the user left this PR alone after it was last asked for: it doesn't start by itself."""
+    return bool(left) and _secs(left.get("at")) >= _secs((f or {}).get("asked"))
+
+
 def hold_reason(f, cfg, going, today, week):
     """Why the first look at a PR doesn't start by itself now, or "" when it may."""
     if not f:
@@ -104,9 +119,14 @@ def week_used():
     return int(v) if v.isdigit() else None
 
 
-def started_today(items):
+def auto_today(st):
+    """The first looks that started by themselves today (a log of its own: a PR may have had several)."""
     day = dt.date.today()
-    return sum(1 for x in items.values() if x.get("auto") and local_dt(x.get("at")) and local_dt(x["at"]).astimezone().date() == day)
+    return [x for x in st.get("auto") or [] if isinstance(x, dict) and local_dt(x.get("at")) and local_dt(x["at"]).astimezone().date() == day]
+
+
+def started_today(st, duty):
+    return sum(1 for x in auto_today(st) if x.get("duty") == duty)
 
 
 def being_looked_at(m, item):
@@ -149,29 +169,35 @@ def _asks_about(m, key):
     return any(re.search(rf"(?:#|pull/|\bPR ){key.rsplit('#', 1)[1]}(?!\d)", str(a.get("text") or ""), re.I) for a in asks)
 
 
-def place(f, key, card, wait, item, closed, held, left):
-    """(group, why, more) of one PR: whose move it is. Group None: nobody's that the user need know of."""
+def place(f, key, card, wait, item, closed, held, left, looked=None):
+    """(group, why, more) of one PR: whose move it is. Group None: nobody's that the user need know of.
+    `closed`: when its last card was; `looked`: the start of the last look, {at, head}, when its card is closed."""
     if card and _asks_about(card, key):
         return "yours", "answer", {}
     if being_looked_at(card, item):
         return "looking", "", {}
     if looked_before(f):
-        news = since_then(f, left)
+        # What was there when a look began that the user has closed is dealt with, posted on or not.
+        news = since_then(f, max(left or {}, looked or {}, key=lambda x: _secs(x.get("at"))))
         if card and wait and wait.get("looked") and not news["reasked"]:
             # Followed on its card, which may have dealt with commits GitHub has no word of the user's on.
             e = wait.get("event") or {}
             news = {"commits": e.get("commits") or 0, "at": e.get("at"), "replied": e.get("replies") or 0,
                     "builds": len(e.get("builds") or [])} if e.get("status") == "new" and e.get("calls") else {}
-        if any(news.get(k) for k in ("commits", "replied", "reasked", "builds")):
+        if news_in(news):
             return "yours", "again", news
         return ("left", "", {}) if left and _secs(left.get("at")) > _secs(f.get("mine_at")) else (None, "", {}) if f.get("verdict") == "APPROVED" else ("author", "", {})
     if not f.get("requested"):
         return None, "", {}
     if card:
-        return "yours", "card", {}
-    since = max(_secs((left or {}).get("at")), closed)
-    if since and _secs(f.get("asked")) <= since:
-        return ("left", "", {}) if left else (None, "", {})     # its card was closed: that was the answer
+        from .watch import session_there
+        at_it = not card.get("intake_key") and card.get("status") == "active" and session_there(card["id"])[1]
+        return ("looking", "", {}) if at_it else ("yours", "card", {})
+    if left and _secs(left.get("at")) >= closed:
+        if not news_in(since_then(f, left)):
+            return "left", "", {}
+    elif closed and _secs(f.get("asked")) <= closed:
+        return None, "", {}         # its card was closed: that was the answer
     return "yours", "first", {"held": held} if held else {}
 
 
@@ -201,7 +227,9 @@ def review_view(metas, watching):
         closed = max((card_closed_at(m).timestamp() for m in mine if m["id"] not in opened and card_closed_at(m)), default=0)
         wait = next((w for w in watching.get(card["id"], []) if w.get("kind") == "wait" and w.get("key") == url), None) if card else None
         run = next(c["run"] for _, c in duties if repo_matches(key.rsplit("#", 1)[0], c["repos"]))
-        group, why, more = place(f, key, card, wait, items.get(key), closed, run and held.get(key), left.get(key))
+        it = items.get(key) or {}
+        looked = it if it.get("task") in cards and cards[it["task"]].get("status") not in OPEN_STATUSES else None
+        group, why, more = place(f, key, card, wait, it, closed, run and held.get(key), left.get(key), looked)
         if not group:
             continue
         row = {"key": key, "url": f["url"], "title": f["title"], "author": f["name"] or f["author"], "added": f["added"], "deleted": f["deleted"],
@@ -211,10 +239,10 @@ def review_view(metas, watching):
     order = {"yours": 0, "looking": 1, "author": 2, "left": 3}
     rows.sort(key=lambda r: (order[r["group"]], ["answer", "card", "again", "first", ""].index(r.get("why", "")), -_secs(r.get("at") or r.get("mine") or r.get("asked"))))
     fresh = q["at"] and time.time() - _secs(q["at"]) < REVIEW_FRESH
-    return {"at": q["at"], "prs": rows, "today": started_today(items),
+    return {"at": q["at"], "prs": rows,
             # Those with a card show on it already; one that starts by itself needs nobody.
             "count": sum(1 for r in rows if r["group"] == "yours" and not r.get("task") and r.get("held") != "busy") if fresh else 0,
-            "duties": [{"name": d["name"], "repos": c["repos"], **{k: c[k] for k in ("run", "ask_over", "per_day")}} for d, c in duties]}
+            "duties": [{"name": d["name"], "repos": c["repos"], "today": started_today(st, d["name"]), **{k: c[k] for k in ("run", "ask_over", "per_day")}} for d, c in duties]}
 
 
 # ---------------------------------------------------------------- what the user does from it
@@ -235,7 +263,7 @@ def review_start(key, claude=None, lang="en", trust=""):
             return ""
         lang = "zh" if duty.get("lang") == "zh" else "en"
         old = [m for m in _by_url(all_cards(), key_url).get(f["url"].lower(), []) if m.get("status") not in OPEN_STATUSES]
-        last = max(old, key=lambda m: int(re.sub(r"\D", "", m["id"]) or 0), default=None)
+        last = max(old, key=lambda m: (str(m.get("intake_key") or "").lower() == key.lower(), int(re.sub(r"\D", "", m["id"]) or 0)), default=None)
         return (AGAIN[lang].replace("{when}", f["reviewed_at"][:10]).replace("{head}", (f.get("reviewed") or "?")[:9])
                 .replace("{card}", AGAIN_CARD[lang].replace("{id}", last["id"]).replace("{path}", last["path"]) if last else ""))
     return intake_start(repo, int(n), extra, claude=claude, lang=lang, trust=trust)
@@ -274,14 +302,14 @@ def review_nudge(key):
 
 def review_set(duty, pairs):
     """Changes the queue's settings in the duty's Auto intake section: run, ask_over, per_day."""
-    from .projects import load_project, project_file, set_intake_line, write_project_section
+    from .projects import INTAKE_NUMBER_RE, load_project, project_file, project_intake, set_intake_line, write_project_section
     p = load_project(duty)
     if not p or not p.get("intake", {}).get(REVIEW_SOURCE):
         die(f"{duty}: no {REVIEW_SOURCE} in its Auto intake section")
     new = {}
     for x in pairs:
         k, _, v = x.partition("=")
-        if not (k == "run" and v in ("yes", "no") or k == "ask_over" and v.isdigit() or k == "per_day" and v.isdigit() and int(v) > 0):
+        if not (k == "run" and v in ("yes", "no") or k in ("ask_over", "per_day") and INTAKE_NUMBER_RE.fullmatch(v) and (int(v) > 0 or k == "ask_over")):
             die(f"{x}: run=yes|no, ask_over=<lines, 0 for never>, per_day=<1 or more>")
         new[k] = v
     if not new:
@@ -291,6 +319,9 @@ def review_set(duty, pairs):
         text = load_project(duty)["raw"]["intake"]
         for k, v in new.items():
             text = set_intake_line(text, REVIEW_SOURCE, k, v)
+        now = project_intake(text).get(REVIEW_SOURCE) or {}
+        if any(now.get(k) != (v == "yes" if k == "run" else int(v)) for k, v in new.items()):
+            die(f"{duty}: couldn't write that into its Auto intake section; edit it on the duty's page")
         write_project_section(path, "intake", text, p["kind"])
     return {"duty": duty, **new}
 

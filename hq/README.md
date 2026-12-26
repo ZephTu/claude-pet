@@ -1242,12 +1242,13 @@ another request (`again`), or never reviewed (`first`, with `held` saying why it
 `big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it. `author`: reviewed, nothing new.
 `left`: left alone. New commits are those after the one you reviewed, merges not counted; for a PR that a
 card follows (`hq waits`), what that says is new. Left out: drafts, your own, approved with nothing new,
-and those whose card you closed since the request.
+and, of those you never reviewed, the ones whose card you closed since the request. What was there when a
+look began whose card is closed isn't new any more, posted on or not.
 
 - `hq intake start OWNER/REPO#N` looks at one now, whatever the limits; one you reviewed before gets
   the commit you saw and its last card in the prompt. An open card that has it is only named.
 - `hq intake leave` / `unleave OWNER/REPO#N` takes it off the list until its author does something,
-  or brings it back.
+  or brings it back. It starts by itself again only when your review is asked for after that.
 - `hq intake nudge OWNER/REPO#N` drafts a reminder to its author on the Messages page (Messages off:
   prints the text). Nothing is sent.
 - `hq intake set DUTY run=yes|no ask_over=N per_day=N` writes those lines of the section.
@@ -1257,7 +1258,7 @@ The last line sums it up (`github-review: 3 waiting, 1 new task (T-112)`); it ex
 or a task failed. `hq intake status [--json]` shows each duty's setup, the last scan, and `recent`:
 the tasks that came in by themselves, open or closed in the last 14 days. State is
 `<root>/secretary/intake/state.json` (per source: `items` {key: {task, head, at, duty,
-auto, session}}, `held`, `left`, `last_scan`, `last`), written under a lock; a second scan while one runs exits at once. Card ids
+session}}, `auto` (today's first looks), `held`, `left`, `last_scan`, `last`), written under a lock; a second scan while one runs exits at once. Card ids
 are picked under a lock too, since the board, feeds and scans make cards unattended. Claude
 Pet runs it as the "Auto intake: scan GitHub" shell job, every 10 minutes, turned on from a duty's
 page (switching GitHub on does it too).

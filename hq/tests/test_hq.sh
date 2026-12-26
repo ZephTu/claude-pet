@@ -3731,8 +3731,8 @@ ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 2 new t
 free
 "$HQ" intake queue --json | python3 -c '
 import json,sys; v=json.load(sys.stdin); rows={r["key"]: r for r in v["prs"]}
-assert len(rows)==5 and sum(r["why"]=="card" for r in rows.values())==4 and v["count"]==0 and v["duties"][0]["per_day"]==6, v
-assert [r["held"] for r in rows.values() if r["why"]=="first"]==["busy"], rows' && "$HQ" intake queue | grep -q "^Yours (5)" && "$HQ" board --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["reviews"]["prs"])==5' \
+assert len(rows)==5 and sum(r["why"]=="card" for r in rows.values())==4 and v["count"]==1 and v["duties"][0]["per_day"]==v["duties"][0]["today"]==6, v
+assert [r["held"] for r in rows.values() if r["why"]=="first"]==["cap"], rows' && "$HQ" intake queue | grep -q "^Yours (5)" && "$HQ" board --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["reviews"]["prs"])==5' \
   && ok "hq intake queue: the PRs by whose move it is, on the board too" || fail "intake queue: $("$HQ" intake queue --json)"
 "$HQ" intake set rev per_day=20 ask_over=0 >/dev/null && "$HQ" project show rev --json | python3 -c 'import json,sys; c=json.load(sys.stdin)["intake"]["github-review"]; assert c["per_day"]==20 and c["ask_over"]==0 and c["prompt"].endswith("Keep it short."), c' \
   && { "$HQ" intake set rev per_day=0 2>&1 || true; } | grep -q "1 or more" && ok "hq intake set: a setting of the queue, the rest of the section as it was" || fail "intake set"

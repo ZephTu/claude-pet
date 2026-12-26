@@ -993,6 +993,7 @@ GRANT_SUGGEST_RE = re.compile(r"\s*\[(?:grant|授权)[:：][^\[\]]*\]\s*$", re.I
 # A duty's Auto intake section (intake.py says what it holds), read here with the rest of PROJECT.md.
 INTAKE_SOURCES = ("github-review",)         # the auto sources that make tasks so far
 INTAKE_KEYS = ("repos", "workdir", "run", "ask_over", "per_day", "permissions", "done", "focus", "title", "goal", "prompt")
+INTAKE_NUMBER_RE = re.compile(r"[0-9]{1,9}")
 INTAKE_NUMBERS = {"ask_over": 1000, "per_day": 6}     # what they are when not written
 INTAKE_YES = ("yes", "on", "true", "1", "是", "开")
 INTAKE_NO = ("no", "off", "false", "0", "否", "关")
@@ -1048,7 +1049,7 @@ def project_intake(text):
             c[k] = (v in INTAKE_YES) if v else default
         for k, default in INTAKE_NUMBERS.items():
             v = str(c.get(k, "")).strip()
-            good = v.isdigit() and (int(v) > 0 or k == "ask_over")
+            good = INTAKE_NUMBER_RE.fullmatch(v) and (int(v) > 0 or k == "ask_over")
             if v and not good:
                 c["problems"].append(f"{k}: a number (got {v!r})")
             c[k] = int(v) if good else default
@@ -1076,8 +1077,8 @@ def project_intake(text):
 
 def set_intake_line(text, source, key, value):
     """An Auto intake section, as written, with `key: value` in its `### <source>` block: over the line
-    that says it now, else after the block's `repos:` (or its heading). The rest stays as it is."""
-    lines, at, after, inc = text.split("\n"), None, None, False
+    that says it now (the last one, which counts), else after the block's `repos:` (or its heading). The rest stays as it is."""
+    lines, at, after, now, inc = text.split("\n"), None, None, None, False
     for i, line in enumerate(lines):
         h = re.match(r"^###\s+(.+?)\s*$", line)
         if h:
@@ -1088,17 +1089,21 @@ def set_intake_line(text, source, key, value):
             continue
         if at is None:
             continue
+        if inc and after == i - 1:
+            after = i                   # in a comment opened there: the new line goes after its end
         vis, inc = visible_text(line, inc)
         m = re.match(r"^\s*([A-Za-z_]+)\s*[:：]", vis)
         word = m.group(1).lower() if m else ""
         if word == key:
-            note = re.search(r"\s*<!--.*-->\s*$", line)
-            lines[i] = f"{key}: {value}" + (note.group(0) if note else "")
-            return "\n".join(lines)
+            now = i
         if word == "prompt":
             break                       # it takes the rest of the block
         if word == "repos":
             after = i
+    if now is not None:
+        note = re.search(r"\s*<!--.*$", lines[now])         # (it may go on over the next lines)
+        lines[now] = f"{key}: {value}" + (note.group(0) if note else "")
+        return "\n".join(lines)
     if after is None:
         die(f"no `### {source}` in the Auto intake section")
     return "\n".join(lines[:after + 1] + [f"{key}: {value}"] + lines[after + 1:])

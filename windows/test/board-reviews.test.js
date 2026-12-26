@@ -16,7 +16,7 @@ function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, wait
   const sent = [], toasts = [], copied = [];
   const g = {
     LANG: "en", T: (en) => en, esc: (s) => String(s).replace(/</g, "&lt;").replace(/"/g, "&quot;"), list: (x) => (Array.isArray(x) ? x : []),
-    ui: { board: { reviews: { at: "2026-01-01T00:00:00Z", prs, count: 2, today: 1, duties: [{ name: "team", repos: ["o/r"], run: true, ask_over: 1000, per_day: 6, ...duty }] } } },
+    ui: { board: { reviews: { at: "2026-01-01T00:00:00Z", prs, count: 2, duties: [{ name: "team", today: 1, repos: ["o/r"], run: true, ask_over: 1000, per_day: 6, ...duty }] } } },
     jui: { data: { runner } }, intakeJob: () => ({ enabled, runs: [] }), lastReal: () => null, isFail: () => false, ago: () => "1m ago", dayWord: (d) => d, localDate: (d) => d,
     taskById: (id) => ({ id }), watched: () => waits, wakeButton: (t, w) => `<wake ${t.id}>`, relId: (id) => id, webHref: (u) => u,
     projectByName: () => ({ name: "team", title: "Team", intake: {} }), hpHead: (t, n) => `<h>${t} ${n ?? ""}</h>`, hpNote: (t) => `<note>${t}</note>`, hpRow: (a, b, c) => `<row>${a}|${b}|${c}</row>`,
@@ -82,7 +82,8 @@ test("without a job runner: scans go straight to hq, and there is no switch; a p
   const b = make([], { runner: false });
   await b.act({ action: "rv-scan" });
   assert.deepStrictEqual(b.sent, [["review-do", { action: "scan" }]]);
-  assert.doesNotMatch(b.html(), /p-intake-job/);
+  assert.doesNotMatch(b.html(), /p-intake-job|week's quota/);
+  assert.match(make([]).html(), /1 today.*week's quota/s);
   assert.strictEqual(make([]).count(), 2);
   assert.strictEqual(make([], { enabled: false }).count(), 0);
 });

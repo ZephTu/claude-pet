@@ -59,7 +59,7 @@ commits(last:50){nodes{commit{oid committedDate parents{totalCount}}}}
 comments(last:30){nodes{author{login __typename} createdAt publishedAt url}}
 reviews(last:30){nodes{author{login __typename} state submittedAt url body}}
 reviewThreads(last:50){nodes{comments(last:5){nodes{author{login __typename} createdAt publishedAt url}}}}
-timelineItems(last:10,itemTypes:[REVIEW_REQUESTED_EVENT]){nodes{... on ReviewRequestedEvent{createdAt requestedReviewer{... on User{login}}}}}"""
+timelineItems(last:10,itemTypes:[REVIEW_REQUESTED_EVENT]){nodes{... on ReviewRequestedEvent{createdAt requestedReviewer{__typename ... on User{login}}}}}"""
 
 
 # ---------------------------------------------------------------- the lines on a card

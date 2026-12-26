@@ -71,10 +71,10 @@ function reviewPanel() {
     ${part("looking", T("Being looked at", "它在看"))}
     ${part("author", T("Waiting for the author", "等作者"))}
     ${left.length ? `<div class="hp-row"><button class="lnk" data-action="rv-left">${rq.left ? T("Hide those left alone", "收起不用管的") : T(`${left.length} left alone`, `不用管的 ${left.length} 个`)}</button></div>${rq.left ? left.map((r) => rqRow(r, dutyOf(r))).join("") : ""}` : ""}` : ""}
-    ${q.duties.map((d) => rqSettings(d, q)).join("")}`;
+    ${q.duties.map(rqSettings).join("")}`;
 }
 
-function rqSettings(d, q) {
+function rqSettings(d) {
   const p = projectByName(d.name), set = (label, on, k, v) => hpSwitch(label, on, `data-action="rv-set" data-p="${esc(d.name)}" data-k="${k}" data-v="${v}"`);
   const auto = T("Have a first look by itself", "新的请求，自动先看一遍"), big = T(`Ask first about more than ${d.ask_over || 1000} lines`, `超过 ${d.ask_over || 1000} 行的，先问我`);
   const step = (n, sign, label) => `<button class="btn small" aria-label="${label}" data-action="rv-set" data-p="${esc(d.name)}" data-k="per_day" data-v="${n}" ${n < 1 ? "disabled" : ""}>${sign}</button>`;
@@ -83,7 +83,7 @@ function rqSettings(d, q) {
     <div class="hp-row"><div class="hp-t">${esc((p || {}).title || d.name)}<small>${T("The duty whose cards these become; the prompt and the folder are set there", "建的卡归在这项职责；提示词和工作目录在那里改")}</small>${problems.map((x) => `<small class="hp-bad">${esc(x)}</small>`).join("")}</div><button class="btn small" data-action="p-open" data-p="${esc(d.name)}">${T("Open", "打开")}</button></div>
     ${hpRow(auto, T("A card and a session for each new PR. Off: they are only listed, and you start each", "每个新 PR 建一张卡，开一个 session。关掉就只列出来，由你一个个点"), set(auto, d.run, "run", d.run ? "no" : "yes"))}
     ${d.run ? hpRow(big, T("They wait under Your move", "留在「该你动」里等你点"), set(big, Boolean(d.ask_over), "ask_over", d.ask_over ? 0 : 1000))
-      + hpRow(T("At most this many a day by itself", "一天最多自动看几个"), T(`${q.today || 0} today. Two at a time; none once 90% of the week's quota is used`, `今天已经看了 ${q.today || 0} 个。同时最多 2 个；本周额度用到 90% 就停`), `<span class="hp-ctl rv-step">${step(d.per_day - 1, "−", T("One fewer", "少一个"))}<b>${d.per_day}</b>${step(d.per_day + 1, "＋", T("One more", "多一个"))}</span>`) : ""}
+      + hpRow(T("At most this many a day by itself", "一天最多自动看几个"), T(`${d.today || 0} today. Two at a time`, `今天已经看了 ${d.today || 0} 个。同时最多 2 个`) + ((jui.data || {}).runner === false ? "" : T("; none once 90% of the week's quota is used", "；本周额度用到 90% 就停")), `<span class="hp-ctl rv-step">${step(d.per_day - 1, "−", T("One fewer", "少一个"))}<b>${d.per_day}</b>${step(d.per_day + 1, "＋", T("One more", "多一个"))}</span>`) : ""}
     ${hpRow(T("When the author has changed something", "作者改完以后"), T("It is only listed: you say whether to look again", "只列出来，要不要复查由你点"), "")}
     ${hpRow(T("What it never does by itself", "不会自己做的"), T("Comment, approve, merge or push. It asks on the card first", "发评论、批准、合并、推代码。都先在卡上问你"), "")}`;
 }

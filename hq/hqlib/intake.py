@@ -351,19 +351,21 @@ def intake_github_review(claude=None, dry=False):
     task (by its card's `intake_key`) makes no other, nor does one that a card made by hand has among
     its links: that card gets a log line instead. Once that task is closed (or its card
     deleted), a new one only when the PR asked for the user's review again after that."""
-    from .review import hold_reason, load_queue, looked_before, looking_now, review_facts, save_queue, started_today, week_used
+    from .review import (REVIEW_LEFT_DAYS, auto_today, hold_reason, load_queue, looked_before, looking_now, passed_over, review_facts,
+                         save_queue, started_today, week_used)
     from .waits import digest_pr, pr_facts
     source = "github-review"
     duties = intake_duties(source)
     r = {"source": source, "duties": [d["name"] for d, _ in duties], "found": 0, "made": [], "errors": [], "left": 0, "there": [], "held": []}
     if not duties:
         return r
-    find = lambda who: gh_json(["search", "prs", who, "--state=open", "--limit", "100",
+    # (Those reviewed are searched for in all of GitHub, so more of them are asked for.)
+    find = lambda who, most="100": gh_json(["search", "prs", who, "--state=open", "--limit", most,
                                 "--json", "repository,number,title,url,author,isDraft"]) or []
     prs = find("--review-requested=@me")
     watched = lambda pr: not pr.get("isDraft") and any(repo_matches((pr.get("repository") or {}).get("nameWithOwner") or "", c["repos"]) for _, c in duties)
     asks = {canonical_url(pr.get("url") or "") for pr in prs if watched(pr)}
-    urls = sorted(asks | {canonical_url(pr.get("url") or "") for pr in find("--reviewed-by=@me") if watched(pr)})
+    urls = sorted(asks | {canonical_url(pr.get("url") or "") for pr in find("--reviewed-by=@me", "300") if watched(pr)})
     who, raw = pr_facts(urls, r["errors"]) if urls else ("", {})
     facts, queue = {}, {}
     for u, p in raw.items():
@@ -395,7 +397,9 @@ def intake_github_review(claude=None, dry=False):
                 closed[u] = max(card_closed_at(m), closed.get(u) or card_closed_at(m))
     st = intake_state()
     items = st.setdefault(source, {}).setdefault("items", {})
-    held, going, today, week = {}, looking_now(by_id, items), started_today(items), week_used()
+    left = st[source].get("left") or {}
+    held, going, week = {}, looking_now(by_id, items), week_used()
+    today = {d["name"]: started_today(st[source], d["name"]) for d, _ in duties}
     me = None
     for pr in prs:
         repo = ((pr.get("repository") or {}).get("nameWithOwner") or "")
@@ -443,14 +447,14 @@ def intake_github_review(claude=None, dry=False):
                 if not at or since and at <= since:
                     continue
             f, p = facts.get(url), raw.get(canonical_url(pr.get("url") or "")) or {}
-            if not match[1]["run"] or f and looked_before(f):
+            if not match[1]["run"] or f and looked_before(f) or passed_over(f, left.get(key)):
                 r["held"].append(key)           # the user says when
                 continue
             if len([x for x in r["made"] if x.get("task") or dry]) >= INTAKE_MAX_NEW:
                 held[key] = "busy"
                 r["left"] += 1
                 continue
-            why = hold_reason(f, match[1], going, today, week)
+            why = hold_reason(f, match[1], going, today[match[0]["name"]], week)
             if why:
                 held[key] = why
                 r["held"].append(key)
@@ -460,14 +464,15 @@ def intake_github_review(claude=None, dry=False):
                     "base": p.get("baseRefName") or ""}
 
             def record(tid, key=key, head=f["head"], duty=match[0]["name"]):
-                items[key] = {"task": tid, "head": head, "at": now_iso(), "duty": duty, "auto": True}
+                items[key] = {"task": tid, "head": head, "at": now_iso(), "duty": duty}
+                st[source]["auto"] = auto_today(st[source]) + [{"at": now_iso(), "key": key, "duty": duty}]
                 save_intake_state(st)       # before any session starts: a stopped scan won't make it twice
             made = intake_make(source, match[0], match[1], item, claude=claude, dry=dry, record=record)
         except Exception as e:              # one PR going wrong doesn't stop the others
             r["errors"].append(f"{key}: {e}")
             continue
         r["made"].append(made)
-        today += 1
+        today[match[0]["name"]] += 1
         going += not made.get("error")
         if made.get("session"):
             items[key]["session"] = made["session"]
@@ -476,7 +481,8 @@ def intake_github_review(claude=None, dry=False):
     if not dry:
         s = st[source]
         s["held"] = held
-        s["left"] = {k: x for k, x in (s.get("left") or {}).items() if k in queue or not raw and urls}
+        old = dt.datetime.now().astimezone() - dt.timedelta(days=REVIEW_LEFT_DAYS)
+        s["left"] = {k: x for k, x in left.items() if k in queue or local_dt(x.get("at")) and local_dt(x["at"]) > old}
         save_intake_state(st)
     return r
 

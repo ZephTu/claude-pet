@@ -141,7 +141,7 @@ def _():
     assert at(a) == ("looking", "") and set(rows()) == {a}, rows()
     edit(made[0], status="waiting-on-me")
     assert at(a) == ("yours", "card") and view()["count"] == 0, rows()
-    assert scan() == [] and view()["today"] == 1
+    assert scan() == [] and view()["duties"][0]["today"] == 1
 
 
 @case("run: no — only listed, and no card made")
@@ -205,6 +205,76 @@ def _():
     assert "not in the queue" in refused(review.review_leave, "o/r#99") and "not in the queue" in refused(review.review_leave, "--x")
 
 
+@case("left alone, it doesn't start by itself, not after a push either; asked for again, it does")
+def _():
+    fresh("run: yes\nask_over: 50")
+    a = pr(1, lines=51)
+    scan(), review.review_leave(a)
+    review.review_set("team", ["ask_over=0"])
+    assert scan() == [] and at(a) == ("left", "")
+    PRS[1]["commits"]["nodes"].append(commit("b", 0))
+    PRS[1]["headRefOid"] = "b" * 40
+    assert scan() == [] and at(a) == ("yours", "first"), rows()
+    p = PRS.pop(1)          # gone for a scan (a draft for a while): the mark stays
+    review.review_leave(a), scan()
+    PRS[1] = p
+    assert scan() == [] and at(a) == ("left", ""), rows()
+    p["timelineItems"]["nodes"].append({"createdAt": ago(-HOUR), "requestedReviewer": {"__typename": "Bot"}})
+    assert scan() == [] and at(a) == ("left", ""), "a bot was asked, not the user"
+    p["timelineItems"]["nodes"].append({"createdAt": ago(-HOUR), "requestedReviewer": {"login": ME}})
+    assert len(scan()) == 1
+
+
+@case("the day's number counts every start, of one PR too, each duty its own; a start by hand takes none back")
+def _():
+    fresh("run: yes\nper_day: 2")
+    a = pr(1)
+    for n in range(4):
+        PRS[1]["timelineItems"]["nodes"] = [{"createdAt": ago(-HOUR * (n + 1)), "requestedReviewer": {"login": ME}}]
+        for t in scan():
+            edit(t, status="done", closed=ago(0))
+    assert len(RAN) == 2 and rows()[a]["held"] == "cap", (RAN, rows())
+    edit(review.review_start(a)["task"], status="done", closed=ago(0))
+    pr(2)
+    assert scan() == [] and view()["duties"][0]["today"] == 2
+    st = intake.intake_state()["github-review"]
+    assert review.started_today(st, "team") == 2 and review.started_today(st, "other") == 0
+
+
+@case("a second look closed without a word on GitHub settles what it saw, and nothing later")
+def _():
+    fresh()
+    a = pr(1, asked=None, commits=[("a", 3), ("b", 1)], reviewed=("a", 2))
+    scan()
+    edit(review.review_start(a)["task"], status="done", closed=ago(0))
+    assert scan() == [] and at(a) == ("author", ""), rows()
+    PRS[1]["commits"]["nodes"].append(commit("c", 0.5))
+    PRS[1]["headRefOid"] = "c" * 40
+    scan()
+    assert rows()[a]["commits"] == 1, rows()
+
+
+@case("the user's review counts though a long talk has pushed it out of the last 30")
+def _():
+    fresh()
+    a = pr(1, asked=None, reviewed=("a", 1), said_=[(ANN, 2)])
+    PRS[1]["reviews"] = {"nodes": []}
+    scan()
+    assert at(a) == ("author", "") and "nudge" not in rows()[a], rows()
+
+
+@case("a card made by hand with a session on it is being looked at")
+def _():
+    fresh("run: no")
+    a = pr(1)
+    scan()
+    t = review.review_start(a)["task"]
+    edit(t, intake_key="", intake="")
+    assert at(a) == ("yours", "card")
+    LIVE.add(t)
+    assert at(a) == ("looking", "")
+
+
 @case("a card closed after the request was the answer; asked again since, it is back")
 def _():
     fresh()
@@ -215,7 +285,7 @@ def _():
     PRS[1]["timelineItems"]["nodes"].append({"createdAt": ago(-HOUR), "requestedReviewer": {"login": ME}})
     assert len(scan()) == 1 and at(a) == ("looking", "")
     edit(rows()[a]["task"], status="done", closed=ago(HOUR / 2))
-    PRS[1]["timelineItems"]["nodes"] = [{"createdAt": ago(-2 * HOUR), "requestedReviewer": {}}]
+    PRS[1]["timelineItems"]["nodes"] = [{"createdAt": ago(-2 * HOUR), "requestedReviewer": {"__typename": "Team"}}]
     review.review_set("team", ["run=no"])
     assert scan() == [] and at(a) == ("yours", "first"), "asked through a team"
 
@@ -250,7 +320,7 @@ def _():
     assert review.review_start(a) == {"task": one, "existing": True} and len(RAN) == 1
     edit(one, status="done", closed=ago(0))
     two = review.review_start(a)["task"]
-    assert two != one and f"the card of that review is {one}: " in RAN[1][1] and view()["today"] == 0, RAN
+    assert two != one and f"the card of that review is {one}: " in RAN[1][1] and view()["duties"][0]["today"] == 0, RAN
     b = pr(2)
     scan(), review.review_start(b)
     assert "before" not in RAN[2][1]
@@ -283,7 +353,18 @@ def _():
     with open(projects.project_file("team"), encoding="utf-8") as f:
         s = f.read()
     assert "repos: o/r\nper_day: 9\n" in s and "run: no  <!-- a note -->\nask_over: 0\n" in s and "per_day: 99 of these words" in s, s
-    for bad in ("per_day=0", "run=maybe", "ask_over=-1", "repos=x"):
+    path = projects.project_file("team")
+    with open(path, encoding="utf-8") as f:
+        s = f.read()
+    s = s.replace("repos: o/r\nper_day: 9\n", "repos: o/r <!-- one\ntwo -->\nrun: yes\n").replace("run: no  <!-- a note -->\n", "run: yes  <!-- a\nnote -->\n")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(s)
+    review.review_set("team", ["run=no", "per_day=3"])
+    c = projects.load_project("team")["intake"]["github-review"]
+    with open(path, encoding="utf-8") as f:
+        s = f.read()
+    assert c["run"] is False and c["per_day"] == 3 and c["repos"] == ["o/r"] and "two -->\nper_day: 3\n" in s and "run: no  <!-- a\nnote -->\n" in s, s
+    for bad in ("per_day=5\u00b2", "per_day=0", "run=maybe", "ask_over=-1", "repos=x"):
         assert "run=yes|no" in refused(review.review_set, "team", [bad])
     assert "no github-review" in refused(review.review_set, "nobody", ["run=no"])
 
@@ -316,6 +397,9 @@ def _():
     with open(review.queue_path(), "w", encoding="utf-8") as f:
         json.dump(dict(q, at=ago(3 * HOUR)), f)
     assert view()["count"] == 0 and len(view()["prs"]) == 1
+    with open(review.queue_path(), "w", encoding="utf-8") as f:
+        json.dump(dict(q, prs=dict(q["prs"], **{"o/r#8": None, "o/r#9": {"title": "x"}})), f)
+    assert len(view()["prs"]) == 1, "an entry that says too little is passed over"
     shutil.rmtree(os.path.join(ROOT, "projects"))
     assert view() is None
 
