@@ -26,7 +26,7 @@ final class JobsController {
             o["running"] = runs.first(where: { $0.status != .skipped })?.status == .running
             o["installed"] = FileManager.default.fileExists(atPath: LaunchAgent.plistURL(for: job.id).path)
             if job.kind == .shell, let r = Recurring.parse(job.command) {     // a duty's recurring work
-                o["recur"] = ["project": r.project, "template": r.template]
+                o["recur"] = ["project": r.project, "template": r.template, "start": r.start] as [String: Any]
             }
             // How full the carried-on session is, for "same session every run".
             let state = store.state(job.id)
@@ -73,10 +73,22 @@ final class JobsController {
     func retargetRecurring(from old: String, to new: String, hq: String) {
         for var job in store.list() where job.kind == .shell {
             guard let r = Recurring.parse(job.command), r.project == old else { continue }
-            job.command = Recurring.command(hq: hq, project: new, template: r.template)
-            job.name = "↻ \(new) · \(r.template)"
+            job = Recurring.changed(job, hq: hq, project: new, template: r.template, start: r.start)
             try? store.save(job)
         }
+    }
+
+    /// A duty's recurring work (`hq new … --template`), new or changed. One deleted meanwhile isn't made again.
+    func saveRecurring(_ id: String, hq: String, project: String, template: String, start: Bool, schedule: [String: Any]) async -> (Any?, String?) {
+        guard id.isEmpty else {
+            guard let was = store.load(id), Recurring.parse(was.command) != nil else { return (nil, L("No such job", "没有这个任务")) }
+            guard let data = try? JSONSerialization.data(withJSONObject: schedule),
+                  let s = try? JSONDecoder().decode(Schedule.self, from: data) else { return (nil, L("That time doesn't read as one.", "这个时间读不出来。")) }
+            return await save(dict(Recurring.changed(was, hq: hq, project: project, template: template, start: start, schedule: s)))
+        }
+        return await save(["id": "", "name": Recurring.name(project: project, template: template), "kind": "shell",
+                           "command": Recurring.command(hq: hq, project: project, template: template, start: start),
+                           "cwd": "~", "schedule": schedule, "enabled": true, "timeoutMinutes": 5, "notify": "failure"])
     }
 
     func setEnabled(_ id: String, _ on: Bool) async -> (Any?, String?) {

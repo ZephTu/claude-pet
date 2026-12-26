@@ -22,7 +22,7 @@ from .asks import (
     snooze_ask, snooze_until,
 )
 from .protocol import card_snapshot, open_asks_text, protocol
-from .focus import focus_add, focus_state, load_focus, new_card, save_focus, set_card_goal, spin_off
+from .focus import _title_key, focus_add, focus_state, load_focus, new_card, save_focus, set_card_goal, spin_off
 from .peek import pet_session
 
 
@@ -100,6 +100,8 @@ def cmd_focus(args):
 
 def cmd_new(args):
     title, goal, todos = args.title, args.goal, []
+    if args.start and not args.template:
+        die("--start goes with --template (a task made on a timetable)")
     if args.template:
         # One of the project's "common work" templates: its title (unless one is given), goal and todos.
         if not args.project:
@@ -116,6 +118,15 @@ def cmd_new(args):
         todos = [fill_template(t) for t in tpl["todos"]]
     if not (title or "").strip():
         die("a task needs a title")
+    if args.start:
+        # Run by hand and then by its timetable the same day, or last time's still open: one is enough.
+        same = next((m for m in map(parse_card, card_paths()) if m.get("status") in OPEN_STATUSES
+                     and m.get("project") == args.project and _title_key(m.get("title") or "") == _title_key(title)), None)
+        if same:
+            print(f"{same['id']} is still open under that title: no second one made")
+            if not same.get("sessions"):        # made without a session, or the one asked for never came
+                ask_timetable(find_card(same["id"]), not args.no_focus)
+            return
     if args.origin:
         tid, p, made = spin_off(find_card(args.origin), title, focus=not args.no_focus, project=args.project,
                                 workdirs=args.workdir, lead=args.lead,
@@ -133,6 +144,16 @@ def cmd_new(args):
         add_todo(p, t)
     print(tid)
     print(p)
+    if args.start:
+        ask_timetable(p, not args.no_focus)
+
+
+def ask_timetable(path, focus):
+    """A session for a card made on a timetable; the run fails, saying why, when there can't be one."""
+    from .starts import ask_start
+    why = ask_start(path, "its timetable", timetable=True, focus=focus)
+    if why:
+        die(f"no session for {parse_card(path)['id']}: {why}")
 
 
 def stays_on(sid, meta):

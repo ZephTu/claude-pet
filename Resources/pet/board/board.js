@@ -5138,13 +5138,14 @@ function secSide(m, st, o) {
     : `${o.when}${o.sch.next ? T(` · next: ${o.sch.next}`, ` · 下一次：${o.sch.next}`) : ""}`;
   const autos = [
     // Scheduled runs with a prompt of the user's own: say so on the row, since its switch replaces that prompt.
-    [o.evening, row("moon", o.sch.reports === false && o.sch.enabled ? T("Runs your own prompt", "在跑你自己的 prompt") : T("Weekly report", "写周报"), evTip, o.evening, `data-action="secretary-reports" data-on="${o.sch.reports === false || !o.sch.enabled ? "1" : ""}"`, "")],
+    // Only while it is on, to switch it off: a report of the user's own is common work on a timetable.
+    o.sch.enabled && [o.evening, row("moon", o.sch.reports === false && o.sch.enabled ? T("Runs your own prompt", "在跑你自己的 prompt") : T("Weekly report", "写周报"), evTip, o.evening, `data-action="secretary-reports" data-on="${o.sch.reports === false || !o.sch.enabled ? "1" : ""}"`, "")],
     [fd.enabled, row("scan", T("Scan Zulip · Jira", "扫 Zulip · Jira"), `${hourly ? T("Weekdays, hourly 9–19", "工作日 9–19 点每小时") : T("As set in Scheduled", "按定时任务的设置")}\n${secFeedTip()}`, fd.enabled,
       `data-action="secretary-feed" data-on="${fd.enabled ? "" : "1"}"`, runBtn("secretary-feed-now", fd, T("Scan now", "现在扫一次"))), fd.last && fd.last.failed],
     [ac.enabled, row("tick", T("Tick finished todos", "自动勾完成的待办"), `${!ac.job || ac.kind === "every" ? T(`Every ${mins} min`, `每 ${mins} 分钟`) : T("As set in Scheduled", "按定时任务的设置")}\n${secCloseTip()}`, ac.enabled,
       `data-action="secretary-autoclose" data-on="${ac.enabled ? "" : "1"}"`, runBtn("secretary-autoclose-now", ac, T("Check now", "现在查一次"))), ac.last && ac.last.failed],
-  ];
-  const names = [T("Weekly report", "写周报"), T("Scan Zulip · Jira", "扫 Zulip · Jira"), T("Tick finished todos", "自动勾完成的待办")];
+  ].filter(Boolean);
+  const names = [...(o.sch.enabled ? [T("Weekly report", "写周报")] : []), T("Scan Zulip · Jira", "扫 Zulip · Jira"), T("Tick finished todos", "自动勾完成的待办")];
   const dots = `<span class="dots" title="${esc(autos.map(([on], i) => `${names[i]}: ${on ? T("on", "开") : T("off", "关")}`).join("\n"))}">${autos.map(([on, , bad]) => `<i class="${bad ? "bad" : on ? "on" : ""}"></i>`).join("")}</span>`;
   const auto = sec("auto", T("Runs by itself", "自动做的事"), 0, dots, autos.map(([, h]) => h).join(""));
 
@@ -5205,11 +5206,11 @@ function drawSecretary(toBottom) {
   // Always in this order (hq's JSON doesn't keep one); anything new after them, by name.
   const memRank = (f) => { const i = Object.keys(MEM).indexOf(f); return i < 0 ? 99 : i; };
   const mem = Object.keys(st.files || {}).filter((f) => st.files[f]).sort((a, b) => memRank(a) - memRank(b) || a.localeCompare(b));
-  const evening = sch.reports === false
+  const evening = !sch.enabled ? "" : sch.reports === false
     // Its scheduled runs ask what you wrote in Scheduled; turning reports on replaces that.
     ? `<button class="pi" data-action="secretary-reports" data-on="1" title="${T("Turning reports on replaces the prompt you gave it in Scheduled", "开启定时报告会替换你在“定时任务”里给它的 prompt")}">${sch.enabled ? T("Scheduled runs use your own prompt — write reports instead", "定时运行用的是你自己的 prompt——改成写报告") : T("Weekly report", "写周报")}<span class="switch"><span></span></span></button>`
     : `<button class="pi" data-action="secretary-reports" data-on="${sch.enabled ? "" : "1"}" title="${sch.next ? T(`Next: ${esc(sch.next)}`, `下一次：${esc(sch.next)}`) : ""}"><span class="lbl">${T("Weekly report", "写周报")}</span><span class="meta">${when}</span><span class="switch ${sch.enabled ? "on" : ""}"><span></span></span></button>`;
-  const morePop = `<div class="pop" role="menu">${evening}<hr><div class="ph">Zulip · Jira</div>${secFeedItems(st, "pi")}<hr><div class="ph">${T("Finished todos", "完成的待办")}</div>${secCloseItems(st, "pi")}
+  const morePop = `<div class="pop" role="menu">${evening ? `${evening}<hr>` : ""}<div class="ph">Zulip · Jira</div>${secFeedItems(st, "pi")}<hr><div class="ph">${T("Finished todos", "完成的待办")}</div>${secCloseItems(st, "pi")}
     ${mem.length ? `<hr><div class="ph">${T("What it remembers", "它记着的")}</div>${mem.map((f) => `<button class="pi" data-action="open" data-path="${esc(st.memory + "/" + f)}" title="${T("Read it in the reading area; Open in editor there to edit", "在阅读区打开；要改就点那里的“用编辑器打开”")}">${esc(MEM[f] || f)}<span class="meta">${esc(f.replace(/\.md$/, ""))}</span></button>`).join("")}` : ""}
     <hr><button class="pi" data-action="copy-all">${T("Copy the conversation", "复制整段对话")}</button></div>`;
   const ibtn = (pop, label, svg) => `<div class="popwrap"><button class="ibtn" data-action="sec-pop" data-pop="${pop}" aria-expanded="${m.pop === pop}" aria-label="${label}" title="${label}">${svg}</button>${m.pop === pop ? (pop === "rep" ? repPop : morePop) : ""}</div>`;

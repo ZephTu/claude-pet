@@ -158,7 +158,7 @@ got="$(loaded '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prom
 [ -n "$got" ] && [ -z "$(echo "$got" | tr ' ' '\n' | grep -v '^$' | grep -vxE 'hqlib(\.(compat|core|sessions|hooks|cards|refs|history|projects|asks|protocol|update))?')" ] \
   && ok "a bound session's hook loads no command line, subprocess or unrelated module" || fail "bound hook loads: $got"
 
-MSG='Done.\n\n```hq-asks\n- Approve plan v2?\n- Ask Chengjie for the dataset\n```'
+MSG='Done.\n\n```hq-asks\n- Approve plan v2?\n- Ask Robin for the dataset\n```'
 hook "{\"session_id\":\"sess-1\",\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$MSG\"}" >/dev/null
 [ "$("$HQ" asks T-001 | wc -l | tr -d ' ')" = 2 ] && ok "Stop hook records asks from hq-asks block"
 "$HQ" asks T-001 --json | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["context"].startswith("Done.") and "hq-asks" not in a["context"], a' && ok "asks keep the reply that raised them"
@@ -194,7 +194,7 @@ PYT
 "$HQ" ask resolve T-001.1 do "go with v2" --via board
 ctx="$(hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
 echo "$ctx" | python3 -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; assert "- T-001.1 \"Approve plan v2?\" → answer: go with v2" in c, c' && ok "board answer injected on next prompt"
-echo "$ctx" | grep -q "T-001.2: Ask Chengjie" && fail "an ask the session wrote itself repeated at its next prompt" || ok "an ask the session wrote itself is not repeated at its next prompt"
+echo "$ctx" | grep -q "T-001.2: Ask Robin" && fail "an ask the session wrote itself repeated at its next prompt" || ok "an ask the session wrote itself is not repeated at its next prompt"
 # Open asks on a prompt: only the ones the session hasn't been told of (a task of its own: the ids above are fixed).
 ADT="$("$HQ" new "Ask diff" --no-focus | head -1)"; "$HQ" bind "$ADT" --session sess-ad >/dev/null
 adp() { hook '{"session_id":"sess-ad","hook_event_name":"UserPromptSubmit","prompt":"hi"}'; }
@@ -221,11 +221,11 @@ hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}
 "$HQ" ask resolve T-001.4 drop --via board >/dev/null
 hook '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; l=[x for x in c.splitlines() if x.startswith("- T-001.4 ")][0]; assert l == "- T-001.4 \"" + "x"*30 + "…\" → no", l' && ok "an injected answer quotes only the question's opening words"
 
-MSG2='ok\n```hq-resolved\n- T-001.2 archive: waiting on Chengjie\n```'
+MSG2='ok\n```hq-resolved\n- T-001.2 archive: waiting on Robin\n```'
 hook "{\"session_id\":\"sess-1\",\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$MSG2\"}" >/dev/null
-"$HQ" asks T-001 --all | grep -q "T-001.2.*\[archive: waiting on Chengjie\]" && ok "hq-resolved block resolves ask"
+"$HQ" asks T-001 --all | grep -q "T-001.2.*\[archive: waiting on Robin\]" && ok "hq-resolved block resolves ask"
 "$HQ" ask reopen T-001.2 && "$HQ" asks T-001 | grep -q "T-001.2" && ok "ask reopen undoes a resolution"
-"$HQ" ask resolve T-001.2 archive --note "waiting on Chengjie"
+"$HQ" ask resolve T-001.2 archive --note "waiting on Robin"
 
 printf '\n- [ ] @me review the plan\n- [ ] @claude draft the pilot\n' >> "$T"/root/tasks/T-001-*/TASK.md
 "$HQ" todo T-001 1 done --via board
@@ -234,7 +234,7 @@ grep -q -- "- \[x\] @me review the plan" "$T"/root/tasks/T-001-*/TASK.md && ok "
 "$HQ" board --json | python3 -c 'import json,sys; a=json.load(sys.stdin)["tasks"][0]["asks"]; assert all(x["state"]!="open" and "context" not in x for x in a), a' && "$HQ" asks T-001 --all --json | python3 -c 'import json,sys; a=json.load(sys.stdin); assert a[0]["context"].startswith("Done."), a' && ok "board --json leaves out answered asks' replies; hq asks --all still has them" || fail "board json answered ask context"
 "$HQ" board --json | python3 -c 'import json,sys; t=json.load(sys.stdin)["tasks"][1]; assert t["refs"]==[] and isinstance(t["workdirs"], list), t' && ok "list fields with template comments parse as lists"
 
-"$HQ" addtodo T-001 "@me ping Wenbing" && grep -A2 "draft the pilot" "$T"/root/tasks/T-001-*/TASK.md | grep -q "@me ping Wenbing" && ok "addtodo appends after last todo"
+"$HQ" addtodo T-001 "@me ping Robin" && grep -A2 "draft the pilot" "$T"/root/tasks/T-001-*/TASK.md | grep -q "@me ping Robin" && ok "addtodo appends after last todo"
 "$HQ" bind T-002 --session sess-2 >/dev/null
 hook '{"session_id":"sess-2","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "bound this session to an HQ task from the board" && ok "board-side bind announced on next prompt"
 hook '{"session_id":"sess-2","hook_event_name":"UserPromptSubmit","prompt":"hi"}' | grep -q "from the board" && fail "announced twice" || ok "announcement only once"
@@ -545,6 +545,38 @@ assert [x["name"] for x in t]==["triage","bump"] and t[0]["todos"]==["@claude co
 TT="$("$HQ" new --project ops --template Triage --no-focus | head -1)"; TC="$(ls "$T"/root/tasks/$TT-*/TASK.md)"
 grep -q "^title: \"Triage nightly $(date +%F)\"" "$TC" && grep -q '^Every red job has an owner.' "$TC" && grep -q '^- \[ \] @me assign owners' "$TC" && grep -q '^project: ops' "$TC" && ok "hq new --template: title (date filled), goal, todos" || fail "new --template"
 rc=0; "$HQ" new --project ops --template nope --no-focus 2>/dev/null || rc=$?; [ "$rc" = 1 ] && ok "an unknown template is refused" || fail "unknown template"
+# On a timetable (`--start`): a session is asked for, which works down to the first todo that is the user's.
+mkdir -p "$T/weekly-dir"; "$HQ" project add wkly --kind duty --path "$T/weekly-dir" >/dev/null
+"$HQ" project section wkly templates "$(printf '### weekly\ntitle: Weekly {date}\ngoal: Two reports.\n- [ ] @claude gather last week\n- [ ] @me read the draft\n- [ ] @claude {date+1} write the final one')" >/dev/null
+WS="$("$HQ" new --project wkly --template weekly --start | head -1 | tr -d '\r')"; WSC="$(ls "$T"/root/tasks/$WS-*/TASK.md)"
+python3 -c '
+import datetime as d,re,sys; x=re.findall(r"^- \[ \] (.*?) <!--", open(sys.argv[1], encoding="utf-8").read(), re.M)
+assert ["gather" in x[0], "read" in x[1], f"{d.date.today()+d.timedelta(1)} write" in x[2]]==[True]*3, x' "$WSC" && ok "a template's todos keep their order, and {date+1} is the day after" || fail "template todos"
+"$HQ" new --project wkly --template weekly --start | grep -q "$WS is still open" && [ "$(ls -d "$T"/root/tasks/*-weekly-* | wc -l | tr -d ' ')" = 1 ] && ok "hq new --start: one still open under that title isn't made twice" || fail "--start twice"
+WS2="$("$HQ" new --project wkly --template weekly --no-focus | head -1 | tr -d '\r')"
+python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); assert [x["task"] for x in a]==[sys.argv[2]], a' "$T/root/secretary/starts.json" "$WS" && ok "without --start: a card only, no session asked for" || fail "start without --start"
+# Two hours later (the pet was not running): still wanted, where a session's own request would be too old.
+python3 -c '
+import datetime as dt,json,sys; a=json.load(open(sys.argv[1]))
+a[0]["at"]=(dt.datetime.now().astimezone()-dt.timedelta(hours=2)).isoformat(timespec="seconds"); json.dump(a, open(sys.argv[1],"w"))' "$T/root/secretary/starts.json"
+"$HQ" starts --json take | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["task"]==sys.argv[1] and a["dir"].endswith("weekly-dir") and "first open @me todo" in a["prompt"] and "timetable" in a["prompt"], a' "$WS" && ok "hq starts take: one made on a timetable runs in the duty's folder and stops at the first @me todo" || fail "timetable start"
+# Never had a session (refused, or made as a card only): asked for again on the same card. A `to!:` that comes before it is in its prompt.
+rm -f "$T/root/secretary/starts-taken.json"; "$HQ" new --project wkly --template weekly --start --no-focus >/dev/null
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from hqlib.starts import ask_start; from hqlib.cards import find_card; assert ask_start(find_card(sys.argv[2]), "T-001", what="check the flaky one")==""' "$SRC" "$WS"
+"$HQ" starts --json take | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["task"]==sys.argv[1] and "timetable" in a["prompt"] and "check the flaky one" in a["prompt"], a' "$WS" && ok "hq new --start: the open one never had a session, so it is asked for; what another task handed it is in the prompt" || fail "--start on an open card"
+rm -f "$T/root/secretary/starts-taken.json"; "$HQ" new --project wkly --template weekly --start >/dev/null
+python3 -c '
+import datetime as dt,json,sys; a=json.load(open(sys.argv[1]))
+a[0]["at"]=(dt.datetime.now().astimezone()-dt.timedelta(hours=13)).isoformat(timespec="seconds"); json.dump(a, open(sys.argv[1],"w"))' "$T/root/secretary/starts.json"
+"$HQ" starts --json take | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; assert a["refused"]=="old", a' && ok "hq starts take: 13 hours late is too late" || fail "old timetable start"
+for x in "$WS" "$WS2"; do "$HQ" set "$x" status=done >/dev/null; done; rm -f "$T/root/secretary/starts-taken.json"
+"$HQ" project paths wkly >/dev/null; "$HQ" focus --json > "$T/focus.before"
+rc=0; WS3="$("$HQ" new --project wkly --template weekly --start --no-focus 2>"$T/err" | head -1 | tr -d '\r')" || rc=$?
+[ "$rc" = 1 ] && grep -q "no folder" "$T/err" && [ ! -f "$T/root/secretary/starts.json" ] && [ "$WS3" != "$WS" ] && ok "--start: a finished one of that title isn't in the way; with no folder the run fails" || fail "--start without a folder: $rc $(cat "$T/err")"
+"$HQ" focus --json | cmp -s - "$T/focus.before" && ok "--start --no-focus stays off Focus" || fail "--start --no-focus"
+"$HQ" set "$WS3" status=done >/dev/null; rm -rf "$T"/root/tasks/"$WS3"-weekly-*
+rc=0; "$HQ" new "By hand" --project wkly --start --no-focus 2>/dev/null || rc=$?; [ "$rc" = 1 ] && ok "--start needs a template" || fail "--start without template"
+rm -rf "$T"/root/tasks/"$WS"-weekly-* "$T"/root/tasks/"$WS2"-weekly-*; rm -f "$T/root/secretary/starts-taken.json" "$T/root/focus.json.wk"; "$HQ" focus remove "$WS" >/dev/null 2>&1 || true; "$HQ" project remove wkly --to '' >/dev/null
 rc=0; "$HQ" new --no-focus 2>/dev/null || rc=$?; [ "$rc" = 1 ] && ok "a task needs a title" || fail "new without title"
 NG="$("$HQ" new "Cut the branch" --project rel --phase Build --goal "Branch cut and announced." --no-focus | head -1)"; NC="$(ls "$T"/root/tasks/$NG-*/TASK.md)"
 grep -q '^phase: Build' "$NC" && grep -q '^Branch cut and announced.' "$NC" && "$HQ" board --json | python3 -c 'import json,sys; t=[x for x in json.load(sys.stdin)["tasks"] if x["id"]=="'"$NG"'"][0]; assert t["phase"]=="Build", t' && ok "hq new --phase --goal" || fail "new --phase --goal"
@@ -552,7 +584,7 @@ rc=0; "$HQ" project set ops kind= 2>/dev/null || rc=$?; [ "$rc" = 1 ] && ok "a d
 "$HQ" project rename ops ops2 >/dev/null && grep -q '^parent: ops2' "$T/root/projects/rel/PROJECT.md" && ok "renaming a duty moves its goals along" || fail "reparent rename"
 "$HQ" project remove ops2 --to "" >/dev/null && "$HQ" project show rel --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["parent"]=="", "parent kept"' && ok "removing a duty leaves its goals under nothing" || fail "reparent remove"
 for x in "$TT" "$NG"; do "$HQ" set "$x" status=abandoned >/dev/null; done
-grep -q "@me ping Wenbing <!--t:" "$T"/root/tasks/T-001-*/TASK.md && ok "addtodo stamps a hidden creation time"
+grep -q "@me ping Robin <!--t:" "$T"/root/tasks/T-001-*/TASK.md && ok "addtodo stamps a hidden creation time"
 "$HQ" board --json | python3 -c 'import json,sys; t=json.load(sys.stdin)["tasks"][0]; o=[x for x in t["todos"] if x["state"]=="open"]; assert all(x["created"] for x in o) and not any("<!--" in x["text"] for x in t["todos"]), o' && ok "every open todo has a created time; the stamp is hidden"
 # Focus: new tasks join it, and it stays until you take a task off — no daily reset.
 "$HQ" focus --json | python3 -c 'import json,sys; f=json.load(sys.stdin); assert "T-001" in f["ids"] and "T-002" in f["ids"], f' && ok "new tasks join Focus"
@@ -573,7 +605,7 @@ PY
 "$HQ" focus add T-001 >/dev/null; python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d=={"focus":["T-001","T-002"]}, d' "$T/root/focus.json" && ok "Focus is saved as one list, not per day"
 "$HQ" board --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["focus"]["ids"]==["T-001","T-002"]' && ok "board --json includes Focus"
 "$HQ" set T-001 status=waiting-on-me "next=pick a dataset"
-"$HQ" board | grep -q "你: ping Wenbing" && ok "set + board shows your next todo"
+"$HQ" board | grep -q "你: ping Robin" && ok "set + board shows your next todo"
 "$HQ" set T-002 "waiting_on_me=legacy text" && "$HQ" board | grep -q "legacy text" && ok "a leftover waiting_on_me still shows as yours"
 "$HQ" set T-002 "waiting_on_me=" >/dev/null
 
@@ -1414,7 +1446,7 @@ OID="$("$HQ" asks "$PID" --json | python3 -c 'import json,sys; print([a["id"] fo
 # SessionStart lists the card's open @claude todos — every source, text exactly as on the card —
 # so a session that was compacted or cleared still ticks and drops them. Not on every prompt.
 CT="$("$HQ" new "todo memory" | head -1)"; CC="$(ls "$T"/root/tasks/$CT-*/TASK.md)"
-printf '\n## 待办\n- [ ] @me review the PR <!--t:2026-11-22T08:00:00+08:00-->\n- [x] @claude finished thing\n- [ ] @claude comment the #34019 result on PR #3262, then "ask" `x` <!--t:2026-11-22T09:00:00+08:00-->\n- [ ] @Claude delete the cluster  of #3260\n- [-] @claude dropped thing\n- [ ] @wenbing send the dataset\n' >> "$CC"
+printf '\n## 待办\n- [ ] @me review the PR <!--t:2026-11-22T08:00:00+08:00-->\n- [x] @claude finished thing\n- [ ] @claude comment the #34019 result on PR #3262, then "ask" `x` <!--t:2026-11-22T09:00:00+08:00-->\n- [ ] @Claude delete the cluster  of #3260\n- [-] @claude dropped thing\n- [ ] @robin send the dataset\n' >> "$CC"
 "$HQ" bind "$CT" --session sess-todo >/dev/null
 startctx() { hook "{\"session_id\":\"sess-todo\",\"hook_event_name\":\"SessionStart\",\"source\":\"$1\"}" | python3 -c 'import json,sys; t=sys.stdin.read(); print(json.loads(t)["hookSpecificOutput"]["additionalContext"] if t.strip() else "")'; }
 # A short card comes whole with the protocol: no Read needed, the todo lists shrink to their instructions.

@@ -226,6 +226,12 @@ final class SecretaryController {
     /// The weekly report on or off: the job's schedule (Fridays 17:00 unless the user changed it
     /// in Scheduled). Turning it on gives the job the report prompt if it asks something else, and
     /// a fixed time if it runs every N minutes: the user asked for reports, from the window.
+    /// Before its job is switched on among the scheduled jobs: an old one gets the weekly report's prompt and time.
+    func migrateJob() async -> String? {
+        guard let job = store.load(Self.jobID), Self.needsMigration(job) else { return nil }
+        return await prepare()
+    }
+
     func setReports(on: Bool) async -> (Any?, String?) {
         if let err = await prepare() { return (nil, err) }
         if on, var job = store.load(Self.jobID), !Self.reportPrompts.contains(job.prompt) {

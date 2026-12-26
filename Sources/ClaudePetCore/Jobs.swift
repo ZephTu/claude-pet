@@ -175,18 +175,32 @@ public struct Job: Codable, Equatable, Sendable {
 // MARK: - A duty's recurring work
 
 /// A duty's recurring work ("定期来活") is a shell job that runs `hq new --project=P --template=T`
-/// on its schedule: the board's duty page makes these jobs and finds them again by their command.
+/// (with `--start`, a session is started on the card too) on its schedule: the board's duty page makes these jobs and finds them again by their command.
 public enum Recurring {
-    public static func command(hq: String, project: String, template: String) -> String {
-        "\(quote(hq)) new --project=\(quote(project)) --template=\(quote(template))"
+    public static func command(hq: String, project: String, template: String, start: Bool = false) -> String {
+        "\(quote(hq)) new --project=\(quote(project)) --template=\(quote(template))" + (start ? " --start" : "")
     }
 
-    /// The project and template of a command `command(hq:project:template:)` made; nil for any other.
-    public static func parse(_ command: String) -> (project: String, template: String)? {
-        guard let w = words(command), w.count == 4, w[0].hasSuffix("/hq"), w[1] == "new",
+    /// The project and template of a command `command(hq:project:template:start:)` made; nil for any other.
+    public static func parse(_ command: String) -> (project: String, template: String, start: Bool)? {
+        guard let w = words(command), w.count == 4 || (w.count == 5 && w[4] == "--start"), w[0].hasSuffix("/hq"), w[1] == "new",
               w[2].hasPrefix("--project="), w[3].hasPrefix("--template=") else { return nil }
         let project = String(w[2].dropFirst("--project=".count)), template = String(w[3].dropFirst("--template=".count))
-        return project.isEmpty || template.isEmpty ? nil : (project, template)
+        return project.isEmpty || template.isEmpty ? nil : (project, template, w.count == 5)
+    }
+
+    public static func name(project: String, template: String) -> String { "↻ \(project) · \(template)" }
+
+    /// `job` with another project, template, start or schedule: everything else the user may have set
+    /// on it among the scheduled jobs stays, on or paused and a name of their own included.
+    public static func changed(_ job: Job, hq: String, project: String, template: String, start: Bool, schedule: Schedule? = nil) -> Job {
+        var job = job
+        if let r = parse(job.command), job.name == name(project: r.project, template: r.template) {
+            job.name = name(project: project, template: template)
+        }
+        job.command = command(hq: hq, project: project, template: template, start: start)
+        if let schedule { job.schedule = schedule }
+        return job
     }
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }

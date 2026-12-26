@@ -17,11 +17,12 @@ const dueNow = () => tasks().filter((t) => isOpen(t) && !liveFor(t.id).length).f
 
 const HELPERS = () => [
   ["house", T("Housekeeper", "管家"), T("Follows rules", "有规矩的手"), T("Passes on results, brings up dated work, tidies", "盯结果、到点叫醒、清理、标过期"), T("No model", "不用模型"), true],
-  ["secretary", T("Secretary", "秘书"), T("Knows your work", "懂你的脑子"), T("Answers about the board, looks for what was missed, writes the report", "回答看板上的事、找漏掉的事、写周报"),
+  ["secretary", T("Secretary", "秘书"), T("Knows your work", "懂你的脑子"), T("Answers about the board, looks for what was missed", "回答看板上的事、找漏掉的事"),
     secGo() ? T("On call", "随叫随到") : T("Not set up", "没设置"), secGo()],
-  ["duty", T("Duty officer", "值班员"), T("One duty each", "一项职责一个"), T("Makes a task of each PR you are asked to review", "有人请你 review PR 就建卡"),
-    (intakeJob() || {}).enabled ? T("On", "开着") : T("Off", "没启用"), Boolean((intakeJob() || {}).enabled)],
+  ["duty", T("Duty officer", "值班员"), T("One duty each", "一项职责一个"), T("Makes a task when work is due, or when you are asked to review a PR", "到点的活、请你 review 的 PR，都由它建卡"),
+    dutyOn() ? T("On", "开着") : T("Off", "没启用"), dutyOn()],
 ];
+const dutyOn = () => Boolean((intakeJob() || {}).enabled) || allRecur().some((j) => j.enabled);
 const secGo = () => Boolean(ui.secretary && ui.secretary.ready && ui.secretary.job);
 const hpPick = () => { const k = pref("hq-helper", "house"); return ["house", "secretary", "duty"].includes(k) ? k : "house"; };
 
@@ -92,14 +93,15 @@ function secretaryPanel() {
   if (!ui.secretary) return lead + hpNote(jt("loading"));
   if (!secGo()) return lead + `<button class="btn primary" data-action="open-secretary">${T("Set up…", "设置…")}</button>`;
   const card = secId() && taskById(secId()), n = card ? openAsks(card).length : 0, g = ui.secGlance || {}, fd = st.feed || {}, sch = st.schedule || {};
-  const weekly = sch.enabled && sch.reports !== false, r0 = list(st.reports)[0];
+  // The weekly report has a switch here only while it is on: reports of the user's own come on a timetable (the duty officer).
+  const weekly = sch.enabled && sch.reports !== false, r0 = list(st.reports).find((r) => weekly || new Date() - new Date(r.date) < 14 * 86400000);
   return `${lead}<div class="hp-row"><span class="secface${g.busy ? " ring" : ""}">${face(g.busy ? "working" : secAsleep(g.lastAt) ? "sleeping" : "idle", 34)}</span>
       <div class="hp-t">${g.busy ? T("Working…", "正在干活…") : g.lastAt ? T(`Last replied ${ago(g.lastAt)}`, `${ago(g.lastAt)}回过话`) : T("Ask it how a task is doing, or what waits on you", "问它某个任务怎么样了、什么在等你")}
       ${n ? `<small>${T(`${n} proposal${n === 1 ? "" : "s"} waiting on you`, `${n} 条建议在等你回应`)}</small>` : ""}</div>
       <button class="btn small primary" data-action="open-secretary">${T("Open the chat", "打开对话")}</button></div>
     ${lookSwitchRow(st)}
-    ${hpRow(T("Weekly report", "写周报"), sch.reports === false && sch.enabled ? T("Now runs a prompt of your own; switching this on replaces it", "现在定时跑的是你自己的 prompt；打开会替换它")
-      : sch.next && weekly ? T(`Next: ${jwhen(sch.next)}`, `下一次：${jwhen(sch.next)}`) : T("Fridays at 17:00", "周五 17:00"), hpSwitch(T("Weekly report", "写周报"), weekly, `data-action="hp-sec" data-op="secretary-reports" data-on="${weekly ? "" : "1"}"`))}
+    ${weekly ? hpRow(T("Weekly report", "写周报"), (sch.next ? T(`Next: ${jwhen(sch.next)}. `, `下一次：${jwhen(sch.next)}。`) : "") + T("For one of your own, write it as common work with a time: see Duty officer", "想要自己的写法，写成常见的活再定个时间：见值班员"),
+      hpSwitch(T("Weekly report", "写周报"), true, `data-action="hp-sec" data-op="secretary-reports" data-on=""`)) : ""}
     ${hpRow(T("Scan Zulip · Jira", "扫 Zulip · Jira"), `<span title="${esc(secFeedTip())}">${T("New messages and issues become quick notes", "新的私信和单子记进「记一笔」")}</span>${fd.last ? ` · ${T("last", "上次")} ${ago(fd.last.at)}` : ""}`,
       hpSwitch(T("Scan Zulip · Jira", "扫 Zulip · Jira"), fd.enabled, `data-action="hp-sec" data-op="secretary-feed" data-on="${fd.enabled ? "" : "1"}"`))}
     ${r0 ? hpRow(T("Latest report", "最近一份报告"), esc(r0.date), `<button class="btn small" data-action="open" data-path="${esc(r0.path)}">${T("Read", "看")}</button><button class="btn small" data-action="hp-copy" data-path="${esc(r0.path)}">${T("Copy", "复制")}</button>`) : ""}
@@ -107,12 +109,30 @@ function secretaryPanel() {
 }
 
 function dutyPanel() {
-  const duties = list((ui.board || {}).projects).filter((p) => list(p.auto).length);
-  return `<p class="hp-lead">${T("Looks after one duty. For now it takes work in: when someone asks for your review on GitHub, a task is made in the duty. What goes out (comments, approvals, merges) stays with you.", "管一项职责。现在做的是接活：有人在 GitHub 上请你 review，就在这项职责里建卡。对外的一步（评论、批准、合并）都留给你。")}</p>
+  const all = list((ui.board || {}).projects), duties = all.filter((p) => list(p.auto).length);
+  const jobs = allRecur(), noRunner = (jui.data || {}).runner === false && !jobs.length, can = all.filter((p) => p.kind === "duty" && !["done", "abandoned"].includes(p.status));
+  return `<p class="hp-lead">${T("Looks after one duty. For now it takes work in: a task is made in the duty when its time comes, or when someone asks for your review on GitHub. What goes out (comments, approvals, merges) stays with you.", "管一项职责。现在做的是接活：到了时间，或者有人在 GitHub 上请你 review，就在这项职责里建卡。对外的一步（评论、批准、合并）都留给你。")}</p>
+    ${hpHead(T("On a timetable", "定期的活"), jobs.length)}
+    ${noRunner ? hpNote(T("Scheduled jobs can't run here: not on Windows yet; on a Mac, reinstall Claude Pet.", "这里跑不了定时任务：Windows 上还没有这个功能；Mac 上请重新安装 Claude Pet。")) : `
+    ${jobs.map(recurRow).join("") || hpNote(T("None. A weekly report, a hand-over, a check: you write what is to be done and when, and the task is made then.", "没有。周报、交接、巡检都行：做什么、什么时候做由你写，到点就建卡。"))}
+    ${can.length ? `<div class="hp-row"><div class="hp-t"><small>${T("Add another:", "再加一件：")} ${can.map((p) => `<button class="lnk" data-action="p-recur-add" data-p="${esc(p.name)}">＋ ${esc(p.title || p.name)}</button>`).join(" · ")}</small></div></div>`
+      : `<div class="hp-row"><div class="hp-t"><small>${T("It belongs to a duty: make one with ＋ New first.", "它归在一项职责下：先点 ＋ 新建 建一项。")}</small></div></div>`}`}
+    ${hpHead(T("When asked for your review", "有人请你 review"))}
     ${hui.secError ? hpNote(esc(hui.secError)) : intakeScanRow()}
-    ${hpHead(T("Duties it looks after", "在管的职责"), duties.length)}
+    ${hpHead(T("Duties that take these in", "由这些职责接"), duties.length)}
     ${duties.map((p) => hpRow(esc(p.title || p.name), list(p.auto).map((k) => intakeSummary(p, k)).join(""), `<button class="btn small" data-action="p-open" data-p="${esc(p.name)}">${T("Open", "打开")}</button>`)).join("")
-      || hpNote(T("None. Switch a source on in a duty's page, under How work comes in.", "还没有。在职责页的「来活方式」里打开一个来源。"))}`;
+      || hpNote(T("None. Switch it on in a duty's page, under How work comes in.", "还没有。在职责页的「来活方式」里打开。"))}`;
+}
+
+function recurRow(j) {
+  const pr = projectByName(j.recur.project), last = recurLast(j), run = list(j.runs).find((r) => r.status !== "skipped");
+  const gone = !pr || !list(pr.templates).some((x) => x.name === j.recur.template);
+  const when = `${esc(scheduleText(j.schedule))} · ${recurStart(j)} · ${j.enabled ? ((j.next || [])[0] ? T(`next ${esc(jwhen(j.next[0]))}`, `下次 ${esc(jwhen(j.next[0]))}`) : "") : T("paused", "暂停中")}`;
+  const bad = gone ? T("Its common work is gone: it will fail until that is back", "这个常见的活已经不在了：到点会失败，要先把它加回来")
+    : run && run.status !== "ok" && run.status !== "running" ? T(`Its last run failed: see it among the scheduled jobs below`, `上次没跑成：在下面的定时任务里看原因`) : "";
+  return hpRow(`<b>${esc(j.recur.template)}</b> · <button class="lnk" data-action="p-open" data-p="${esc(j.recur.project)}">${esc((pr || {}).title || j.recur.project)}</button>`,
+    when + (last ? `<br>${T("Last one", "最近一次")} ${relId(last.id)} ${esc(last.title)} · ${esc(STATUS_WORD[last.status] || last.status)}` : "") + (bad ? `<br><span class="hp-bad">${bad}</span>` : ""),
+    `<span class="hp-ctl"><button class="btn small" data-action="hp-run" data-id="${esc(j.id)}" ${j.running || gone ? "disabled" : ""}>${T("Run now", "现在就跑")}</button>${hpSwitch(j.recur.template, j.enabled, `data-action="p-job-toggle" data-id="${esc(j.id)}" data-on="${j.enabled ? "" : "1"}"`)}</span>`);
 }
 
 async function helpersAction(d) {
@@ -123,6 +143,7 @@ async function helpersAction(d) {
     case "hp-more": hui.more = !hui.more; return render();
     case "hp-sec": return run(async () => { ui.secretary = await apiObj(d.op, { on: Boolean(d.on) }); }, d.on ? T("On", "已开启") : T("Off", "已关闭"));
     case "hp-copy": return apiObj("read-doc", { path: d.path, cwd: "" }).then((r) => (r.text ? copyText(r.text, T("Report copied", "周报已复制")) : toast(T("Nothing to copy: open it with Read", "读不到内容，点「看」打开"), true)), (e) => toast(String(e.message || e), true));
+    case "hp-run": return run(() => api("job-run", { id: d.id }), T("Running: its task shows in a moment, unless one of that title is still open", "在跑了，任务卡一会儿就出来；同名的卡还开着就不再建")).then(() => setTimeout(() => refresh(true), 2500));
     case "hp-undo": return run(() => api("house-do", { action: "undo", id: d.id }), T("Undone", "已撤销"));
     case "hp-dismiss": return run(() => api("house-do", { action: "dismiss", id: d.id }), T("It won't come up again", "不再提了"));
   }

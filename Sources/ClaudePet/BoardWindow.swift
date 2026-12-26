@@ -528,12 +528,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             return await hq(args + ["--", str("title")])
         case "recur-save":
             // A duty's recurring work: a shell job that makes a card from one of its templates.
-            let raw: [String: Any] = [
-                "id": str("id"), "name": "↻ \(str("project")) · \(str("template"))", "kind": "shell",
-                "command": Recurring.command(hq: Self.hqBin, project: str("project"), template: str("template")),
-                "cwd": "~", "schedule": body["schedule"] as? [String: Any] ?? [:],
-                "enabled": body["enabled"] as? Bool ?? true, "timeoutMinutes": 5, "notify": "failure"]
-            return await JobsController.shared.save(raw)
+            return await JobsController.shared.saveRecurring(str("id"), hq: Self.hqBin, project: str("project"), template: str("template"),
+                                                             start: body["start"] as? Bool == true, schedule: body["schedule"] as? [String: Any] ?? [:])
         case "send":
             let r = await send(session: str("session"), text: str("text"), queue: body["queue"] as? Bool ?? false,
                                bg: str("bg"), skip: body["skip"] as? Bool ?? false, outbox: body["outbox"] as? Bool ?? false)
@@ -661,7 +657,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "intake-job-now": return await secretary.intakeNow()
         case "jobs": return (JobsController.shared.list(), nil)
         case "job-save": return await JobsController.shared.save(body["job"] as? [String: Any] ?? [:])
-        case "job-enable": return await JobsController.shared.setEnabled(str("id"), body["on"] as? Bool ?? false)
+        case "job-enable":
+            // One that still asks what it was made with, before there were reports, is brought up to date first.
+            if str("id") == SecretaryController.jobID, body["on"] as? Bool == true, let err = await SecretaryController.shared.migrateJob() { return (nil, err) }
+            return await JobsController.shared.setEnabled(str("id"), body["on"] as? Bool ?? false)
         case "job-delete": return await JobsController.shared.delete(str("id"))
         case "job-run": return JobsController.shared.runNow(str("id"))
         case "job-stop": return JobsController.shared.stop(str("id"))
