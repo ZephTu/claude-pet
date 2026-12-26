@@ -882,7 +882,7 @@ function boardNudgeIfChanged() {
 
 // WebBridge.dotKeys: what the board reads of a pet row.
 const DOT_KEYS = new Set(["state", "quiet", "asks", "agent", "struggle", "background", "activity", "replied",
-  "context", "contextTokens", "contextBudget", "askId", "approveText", "promptAsk", "askKind"]);
+  "context", "contextTokens", "contextBudget", "askId", "approveText", "approveLead", "approveMore", "asker", "askerType", "promptAsk", "askKind"]);
 
 hqBoard.configure({
   L: (en, zh) => (language() === "zh" ? zh : en),

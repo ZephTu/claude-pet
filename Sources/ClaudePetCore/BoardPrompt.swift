@@ -31,7 +31,10 @@ public enum BoardPrompt {
     public static func dotFields(of s: SessionState) -> [String: Any] {
         guard !s.askId.isEmpty else { return [:] }
         if s.askKind.isEmpty {
-            return ["askId": s.askId, "approveText": s.waitingOnFull.isEmpty ? s.waitingOn : s.waitingOnFull]
+            var out: [String: Any] = ["askId": s.askId, "approveText": s.waitingOnFull.isEmpty ? s.waitingOn : s.waitingOnFull]
+            if !s.askLead.isEmpty { out["approveLead"] = s.askLead; out["approveMore"] = s.askLeadMore }
+            if !s.asker.isEmpty { out["asker"] = s.asker; out["askerType"] = s.askerType }
+            return out
         }
         return ["promptAsk": s.askId, "askKind": s.askKind]
     }
