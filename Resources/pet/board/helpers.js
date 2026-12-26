@@ -1,7 +1,7 @@
 // The top of the board's Helpers page: who works beside you, by how far each may go. The housekeeper
 // follows rules, with no model (hqlib/house.py, watch.py); the secretary only proposes; the duty
 // officer takes in one duty's work. Below them are the scheduled jobs (jobs.js).
-// Loaded after board.js, jobs.js, projects.js and settle.js, and uses their helpers.
+// Loaded after board.js, jobs.js, projects.js, settle.js and look.js, and uses their helpers.
 const hui = { house: null, error: "", secError: "", more: false };
 
 async function loadHelpers() {
@@ -17,7 +17,7 @@ const dueNow = () => tasks().filter((t) => isOpen(t) && !liveFor(t.id).length).f
 
 const HELPERS = () => [
   ["house", T("Housekeeper", "管家"), T("Follows rules", "有规矩的手"), T("Passes on results, brings up dated work, tidies", "盯结果、到点叫醒、清理、标过期"), T("No model", "不用模型"), true],
-  ["secretary", T("Secretary", "秘书"), T("Knows your work", "懂你的脑子"), T("Answers about the board, proposes, writes the report", "回答看板上的事、提建议、写周报"),
+  ["secretary", T("Secretary", "秘书"), T("Knows your work", "懂你的脑子"), T("Answers about the board, looks for what was missed, writes the report", "回答看板上的事、找漏掉的事、写周报"),
     secGo() ? T("On call", "随叫随到") : T("Not set up", "没设置"), secGo()],
   ["duty", T("Duty officer", "值班员"), T("One duty each", "一项职责一个"), T("Makes a task of each PR you are asked to review", "有人请你 review PR 就建卡"),
     (intakeJob() || {}).enabled ? T("On", "开着") : T("Off", "没启用"), Boolean((intakeJob() || {}).enabled)],
@@ -97,11 +97,13 @@ function secretaryPanel() {
       <div class="hp-t">${g.busy ? T("Working…", "正在干活…") : g.lastAt ? T(`Last replied ${ago(g.lastAt)}`, `${ago(g.lastAt)}回过话`) : T("Ask it how a task is doing, or what waits on you", "问它某个任务怎么样了、什么在等你")}
       ${n ? `<small>${T(`${n} proposal${n === 1 ? "" : "s"} waiting on you`, `${n} 条建议在等你回应`)}</small>` : ""}</div>
       <button class="btn small primary" data-action="open-secretary">${T("Open the chat", "打开对话")}</button></div>
+    ${lookSwitchRow(st)}
     ${hpRow(T("Weekly report", "写周报"), sch.reports === false && sch.enabled ? T("Now runs a prompt of your own; switching this on replaces it", "现在定时跑的是你自己的 prompt；打开会替换它")
       : sch.next && weekly ? T(`Next: ${jwhen(sch.next)}`, `下一次：${jwhen(sch.next)}`) : T("Fridays at 17:00", "周五 17:00"), hpSwitch(T("Weekly report", "写周报"), weekly, `data-action="hp-sec" data-op="secretary-reports" data-on="${weekly ? "" : "1"}"`))}
     ${hpRow(T("Scan Zulip · Jira", "扫 Zulip · Jira"), `<span title="${esc(secFeedTip())}">${T("New messages and issues become quick notes", "新的私信和单子记进「记一笔」")}</span>${fd.last ? ` · ${T("last", "上次")} ${ago(fd.last.at)}` : ""}`,
       hpSwitch(T("Scan Zulip · Jira", "扫 Zulip · Jira"), fd.enabled, `data-action="hp-sec" data-op="secretary-feed" data-on="${fd.enabled ? "" : "1"}"`))}
-    ${r0 ? hpRow(T("Latest report", "最近一份报告"), esc(r0.date), `<button class="btn small" data-action="open" data-path="${esc(r0.path)}">${T("Read", "看")}</button>`) : ""}`;
+    ${r0 ? hpRow(T("Latest report", "最近一份报告"), esc(r0.date), `<button class="btn small" data-action="open" data-path="${esc(r0.path)}">${T("Read", "看")}</button><button class="btn small" data-action="hp-copy" data-path="${esc(r0.path)}">${T("Copy", "复制")}</button>`) : ""}
+    ${lookTold(st)}`;
 }
 
 function dutyPanel() {
@@ -120,6 +122,7 @@ async function helpersAction(d) {
     case "hp-part": savePref("hq-" + d.k, d.on ? "1" : "0"); return render();
     case "hp-more": hui.more = !hui.more; return render();
     case "hp-sec": return run(async () => { ui.secretary = await apiObj(d.op, { on: Boolean(d.on) }); }, d.on ? T("On", "已开启") : T("Off", "已关闭"));
+    case "hp-copy": return apiObj("read-doc", { path: d.path, cwd: "" }).then((r) => (r.text ? copyText(r.text, T("Report copied", "周报已复制")) : toast(T("Nothing to copy: open it with Read", "读不到内容，点「看」打开"), true)), (e) => toast(String(e.message || e), true));
     case "hp-undo": return run(() => api("house-do", { action: "undo", id: d.id }), T("Undone", "已撤销"));
     case "hp-dismiss": return run(() => api("house-do", { action: "dismiss", id: d.id }), T("It won't come up again", "不再提了"));
   }

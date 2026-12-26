@@ -478,6 +478,8 @@ public enum RemoteAccess {
         "worktrees", "worktrees-do",
         // The housekeeper: its record, and taking one of those back.
         "house", "house-do",
+        // The secretary's proposals: answering them.
+        "look-do", "secretary-look", "secretary-look-now",
         // Quick notes.
         "note-add", "note-sort", "note-move", "note-drop", "note-restore",
         // The Messages page: reading it, and replying from it.

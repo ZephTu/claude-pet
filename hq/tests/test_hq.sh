@@ -3132,6 +3132,10 @@ grep -q "perf/40/ => 看结果" "$T"/root/tasks/"$C2"-*/TASK.md && ! grep -q "^w
 WT="$T/waits"; mkdir -p "$WT/home/.claude/hq" "$WT/root/tasks" "$WT/bin"; cp -R "$HOME/.claude/hq/template" "$WT/home/.claude/hq/"
 env HOME="$WT/home" USERPROFILE="$(wp "$WT/home")" HQ_ROOT="$WT/root" python3 "$SRC/tests/test_waits.py" "$(dirname "$HQ")/.." > "$WT/out" 2>&1 || { cat "$WT/out"; fail "test_waits.py"; }
 while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$WT/out"
+# ---- hq look: what the secretary proposes. The rules in test_look.py, on an HQ of its own.
+LK="$T/look"; mkdir -p "$LK/home/.claude/hq" "$LK/root/tasks"; cp -R "$HOME/.claude/hq/template" "$LK/home/.claude/hq/"
+env HOME="$LK/home" USERPROFILE="$(wp "$LK/home")" HQ_ROOT="$LK/root" python3 "$SRC/tests/test_look.py" "$(dirname "$HQ")/.." > "$LK/out" 2>&1 || { cat "$LK/out"; fail "test_look.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$LK/out"
 WA="$("$HQ" new "等人改 PR" --no-focus | head -1)"; WAC="$(ls "$T"/root/tasks/"$WA"-*/TASK.md)"
 hook '{"hook_event_name":"SessionStart","session_id":"sess-wait"}' >/dev/null; "$HQ" bind "$WA" --session sess-wait >/dev/null
 wstop() { python3 -c 'import json,sys; print(json.dumps({"session_id":"sess-wait","hook_event_name":"Stop","last_assistant_message":sys.argv[1]}))' "$1" | "$HQ" hook; }

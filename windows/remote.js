@@ -345,7 +345,7 @@ const PHONE_OPS = new Set([
   "resolve", "reopen", "snooze", "delivered", "todo", "todo-date", "finish", "split", "watch", "set", "log", "focus", "project", "ref",
   "workdir", "continue", "addtodo", "bind", "unbind", "new",
   "worktrees", "worktrees-do",
-  "house", "house-do",
+  "house", "house-do", "look-do", "secretary-look", "secretary-look-now",
   "note-add", "note-sort", "note-move", "note-drop", "note-restore",
   "launch", "resume", "send", "interrupt", "saveImage", "stop", "stop-session", "decide",
   "answer-question", "plan-feedback", "plan-approve",

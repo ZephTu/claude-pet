@@ -142,6 +142,14 @@ def main():
                                        "and what HQ did by itself: hq house [list] | undo h12 | dismiss ID")
     p.add_argument("action", nargs="?", default="list", choices=["list", "undo", "dismiss"]); p.add_argument("rest", nargs="*")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="house.cmd_house")
+    p = sub.add_parser("look", help="the secretary's look over the board: what it proposes, at most three at a time, each checked against its source: "
+                                      "hq look [list] | run [--force] | take L3 | refuse L3 --reason handled|minor|never | undo L3 | "
+                                      "say TEXT | unsay S4 | allow L3 | on (--json)")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "run", "take", "refuse", "undo", "say", "unsay", "allow", "on"])
+    p.add_argument("rest", nargs="*"); p.add_argument("--reason", choices=["handled", "minor", "never"], default="minor")
+    p.add_argument("--lang", choices=["zh", "en"]); p.add_argument("--claude", help="the claude CLI to run")
+    p.add_argument("--force", action="store_true", help="run: also when it is stopped, past the quota, or nothing is new")
+    p.add_argument("--json", action="store_true"); p.set_defaults(fn="look.cmd_look")
     p = sub.add_parser("worktrees", help="git worktrees finished work left behind: hq worktrees [list] | scan [--task T-1] | "
                                            "remove PATH … [--look] | restore|keep|unkeep|fine|unfine PATH (--json)")
     p.add_argument("action", nargs="?", choices=["list", "scan", "remove", "restore", "keep", "unkeep", "fine", "unfine"], default="list")

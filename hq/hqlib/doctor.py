@@ -36,7 +36,7 @@ DOCTOR_DAYS = 30            # a binding whose session has been quiet this long i
 DOCTOR_LIVE_SECONDS = 86400  # without the pet to say, a transcript written this recently may be running
 # Lock files HQ takes besides one per card (its folder's name) and one per project (its name).
 FIXED_LOCKS = {"new-card", "inbox", "feed-state", "intake", "autoclose", "autoclose-state", "watch", "watch-state", "worktrees",
-               "messages", "messages-fetch", "messages-hand", "starts", "house-state", "waits", "waits-state"}
+               "messages", "messages-fetch", "messages-hand", "starts", "house-state", "waits", "waits-state", "look", "look-state"}
 
 
 def counted(n, one, many=None):

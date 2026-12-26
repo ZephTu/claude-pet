@@ -82,6 +82,9 @@ enum JobRunner {
         switch job.kind {
         case .shell:
             store.append(id, start)
+            // For a command that asks a model itself (`hq look`): how much of the week's quota is used.
+            if let week = Quota.current(claudeHome: FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude"),
+                                        petHome: Jobs.petHome, store: store).week { env["CLAUDE_PET_WEEK_PCT"] = String(week) }
             let r = execute(["/bin/zsh", "-lic", job.command], cwd: cwd, env: env, stdin: nil,
                             out: outPath, err: outPath, timeout: job.timeoutMinutes, stop: store.stopURL(id))
             let lines = tailLines(outPath, 8)

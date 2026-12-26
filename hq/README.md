@@ -905,6 +905,28 @@ up to 10 minutes for the lock instead of being skipped.
 Unattended, the job is allowed only Read, Grep, Glob, `Bash(~/.claude/hq/bin/hq:*)` and Edit or
 Write under `<root>/secretary/`.
 
+### Looking the board over: `hq look`
+
+`hq look run [--lang zh|en] [--force]` looks for what was missed and proposes at most three things.
+Rules find the facts, without a model: a PR waiting for your review with no open card (left to `hq intake` when a duty covers its repository and the pet's intake job is on), a PR of
+yours quiet for 7 days, a card whose `next` names a PR that has ended (unless a session is open on
+the task), your undated todos, and what `hq garden` finds. With no fact to offer, three proposals
+already open, or the same facts as less than 20 hours ago, no model is asked. Otherwise the model (`sonnet`;
+`"look": {"model": …}` in `hq.json` or `HQ_LOOK_MODEL`) picks and words them, and each is checked: it must cite
+its facts, any number (in words too), date, id or link in it must be in them, what it hands to a task may rest only on facts about that task, and the facts must still hold when it is done.
+Looking changes no card.
+
+`hq look [list]` shows them; `take ID` does what one says (a `wake` is handed over by the board,
+and only recorded here), `refuse ID --reason handled|minor|never`, `undo ID`, `say TEXT` / `unsay ID` for corrections
+every later look is given, `allow ID` for one refused as `never`, `on` for a new trial. A refused
+fact stays away for 30 days whatever the wording, `never` for good; one unanswered for three
+workdays expires and stays away for 7 days. After 14 days with fewer than a third taken (of at
+least three) it stops itself. It is also skipped when `CLAUDE_PET_WEEK_PCT`, which the pet's job
+runner sets from the week's quota, is 80 or more.
+
+State is `<root>/secretary/look.json`. The pet's `secretary-look` job runs it on weekdays at 8:30
+and 14:00, off until turned on from the Helpers page.
+
 ### Tidying the board: `hq garden`
 
 `hq garden [--json]` lists what a weekly look over the board would tidy, without a model:

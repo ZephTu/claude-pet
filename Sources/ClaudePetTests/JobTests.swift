@@ -60,12 +60,16 @@ enum JobTests {
 
         // ---- schedules
         let weekdays = Schedule(kind: .weekdays, hour: 9, minute: 0)
-        let wdIntervals = (try? weekdays.spec()?.launchdIntervals()) ?? []
+        let wdIntervals = (try? weekdays.specs()?.first?.launchdIntervals()) ?? []
         t.check("weekdays at 9:00 is five launchd times, Monday to Friday",
                 wdIntervals.count == 5 && wdIntervals.map { $0["Weekday"]! } == [1, 2, 3, 4, 5]
                     && wdIntervals.allSatisfy { $0["Hour"] == 9 && $0["Minute"] == 0 })
         let weekly = Schedule(kind: .weekly, hour: 3, minute: 30, days: [7, 1])
-        t.check("weekly Sunday counts as cron's 0", (try? weekly.spec())??.weekdays == [0, 1])
+        t.check("weekly Sunday counts as cron's 0", (try? weekly.specs())??.first?.weekdays == [0, 1])
+        let twice = Schedule(kind: .cron, cron: "30 8 * * 1-5; 0 14 * * 1-5")
+        t.check("two cron expressions make one schedule", twice.problem() == nil && ((try? CronSpec.launchdIntervals(CronSpec.parseAll(twice.cron))) ?? []).count == 10
+                && twice.nextRuns(after: Date(timeIntervalSince1970: 1_800_000_000), count: 3, anchor: nil).map { Calendar.current.component(.hour, from: $0) }.allSatisfy { [8, 14].contains($0) })
+        t.check("one of them wrong is wrong", Schedule(kind: .cron, cron: "30 8 * * 1-5; nope").problem() != nil)
 
         let c = try? CronSpec.parse("*/15 9-17 * * 1-5")
         t.check("cron steps and ranges", c?.minutes == [0, 15, 30, 45] && c?.hours == Array(9...17) && c?.weekdays == [1, 2, 3, 4, 5])

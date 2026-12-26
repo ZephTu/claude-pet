@@ -19,6 +19,8 @@ import Foundation
 ///   each conversation or issue into the inbox for the sorter;
 /// - a third, `secretary-autoclose`, closes the todos whose PR merged, Jira issue is done or Jenkins
 ///   build passed: a shell job running `hq autoclose` every 5 minutes (off until turned on).
+/// - a fourth, `secretary-look`, looks the board over: a shell job running `hq look run` on weekdays
+///   at 8:30 and 14:00 (off until turned on), which proposes at most three things on Needs you.
 ///
 /// Not the secretary's, but made the same way: `intake-scan`, the duties' "comes in by itself"
 /// (自动来活) — a shell job running `hq intake` every 10 minutes, which makes a task for each new
@@ -34,6 +36,8 @@ final class SecretaryController {
     static let feedSchedule = Schedule(kind: .cron, cron: "0 9-19 * * 1-5")
     static let closeJobID = "secretary-autoclose"
     static let closeSchedule = Schedule(kind: .every, everyMinutes: 5)
+    static let lookJobID = "secretary-look"
+    static let lookSchedule = Schedule(kind: .cron, cron: "30 8 * * 1-5; 0 14 * * 1-5")
     static let intakeJobID = "intake-scan"
     static let intakeSchedule = Schedule(kind: .every, everyMinutes: 10)
 
@@ -49,6 +53,11 @@ final class SecretaryController {
     private static var closeJob: ShellJob {
         ShellJob(id: closeJobID, name: L("Secretary: close finished todos", "秘书：自动勾选完成的待办"), command: hqCommand("autoclose"),
                  schedule: closeSchedule, notify: .never, timeout: 5)
+    }
+    /// Twice a workday; the language is the board's.
+    private static var lookJob: ShellJob {
+        ShellJob(id: lookJobID, name: L("Secretary: look the board over", "秘书：巡一遍看板"), command: hqCommand("look run --lang " + L("en", "zh")),
+                 schedule: lookSchedule, notify: .failure, timeout: 10)
     }
     /// Every 10 minutes. A failure (gh logged out, a session that couldn't start) shows on the duty's
     /// page and its row; a task whose session didn't start waits on the user.
@@ -115,6 +124,7 @@ final class SecretaryController {
         }
         o["feed"] = jobStatus(Self.feedJobID)
         o["autoclose"] = jobStatus(Self.closeJobID)
+        o["look"] = jobStatus(Self.lookJobID)
         return (o, nil)
     }
 
@@ -137,6 +147,15 @@ final class SecretaryController {
     func feedNow() async -> (Any?, String?) { await runShellJob(Self.feedJob) }
     /// Closing finished todos on or off (a shell job running `hq autoclose` in the task root).
     func setAutoclose(on: Bool) async -> (Any?, String?) { await setShellJob(Self.closeJob, on: on) }
+    /// Looking the board over on or off. On starts a new trial when the last one ended by itself.
+    func setLook(on: Bool) async -> (Any?, String?) {
+        if on, let hq {
+            let r = await hq(["look", "--json", "--", "on"])
+            if let err = r.1 { return (nil, err) }
+        }
+        return await setShellJob(Self.lookJob, on: on)
+    }
+    func lookNow() async -> (Any?, String?) { await runShellJob(Self.lookJob) }
     func autocloseNow() async -> (Any?, String?) { await runShellJob(Self.closeJob) }
 
     /// The duties' scan for work that comes in by itself: its job's state (no job: off).

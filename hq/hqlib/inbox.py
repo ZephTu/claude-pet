@@ -601,7 +601,7 @@ def inbox_undo(u):
             save_focus([i for i in load_focus() if i != u.get("task")])
             return ""
         set_fields(card, {"status": "abandoned"})
-        append_log(card, "Abandoned: the quick note it was made from was moved elsewhere")
+        append_log(card, "Abandoned: " + (u.get("why") or "the quick note it was made from was moved elsewhere"))
         return f"{u.get('task')} had changed since, so it was closed as abandoned rather than removed"
     with card_lock(card):
         lines = open(card, encoding="utf-8").read().split("\n")
@@ -758,7 +758,7 @@ def run_sorter(item, claude):
     return claude_answer(claude, prompt, system, FEED_SCHEMA if feed else INBOX_SCHEMA, inbox_model(), item.get("images"))
 
 
-def claude_answer(claude, prompt, system, schema, model, images=None):
+def claude_answer(claude, prompt, system, schema, model, images=None, timeout=INBOX_SORT_TIMEOUT):
     """One headless run of a model: no settings (so no hooks, plugins or MCP servers), no tools but
     Read for the pictures, nothing saved. Returns its structured answer and what it cost."""
     from .feeds import FEED_SECRET_ENV
@@ -775,10 +775,10 @@ def claude_answer(claude, prompt, system, schema, model, images=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_SESSION") and k not in FEED_SECRET_ENV}
     env["HQ_HOOK_CHILD"] = "1"
     try:
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=INBOX_SORT_TIMEOUT,
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
                            cwd=dirs[0] if dirs else tempfile.gettempdir(), env=env)
     except subprocess.TimeoutExpired:
-        raise InboxError(f"the sorter took longer than {INBOX_SORT_TIMEOUT}s")
+        raise InboxError(f"the model took longer than {timeout}s")
     except OSError as e:
         raise InboxError(f"could not run claude: {e}")
     try:
