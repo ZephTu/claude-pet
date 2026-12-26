@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -306,7 +307,7 @@ def _():
     with open(path, encoding="utf-8") as f:
         s = f.read()
     from hqlib.asks import read_asks
-    os.system(f'"{sys.executable}" "{os.path.join(sys.argv[1], "bin", "hq")}" ask add {t} "Post it?" >/dev/null')
+    subprocess.run([sys.executable, os.path.join(sys.argv[1], "bin", "hq"), "ask", "add", t, "Post it?"], check=True, stdout=subprocess.DEVNULL)
     assert read_asks(os.path.dirname(path)) and at(a, quiet) == ("yours", "answer"), s
 
 
