@@ -102,7 +102,7 @@ function progress(pr) {
 const bigProg = (p) => (p.n ? `<div class="bigprog" title="${esc(p.what)}"><span class="bar"><i style="width:${Math.round(100 * p.d / p.n)}%"></i></span>${p.d}/${p.n}</div>` : "");
 
 // ------------------------------------------------------------------ the list
-// The tasks a card names: waiting on you, then running — up to CARD_TASKS, then "+N more" (a click
+// The tasks a card names: waiting on you, then running (with something for you first) — up to CARD_TASKS, then "+N more" (a click
 // there opens the project). The other lanes are only counted. The order holds while the pointer
 // is over the list (steady()), so a refresh doesn't move the line you are about to click.
 const CARD_TASKS = 4;
@@ -110,11 +110,11 @@ const CARD_LANES = ["you", "run"];
 function cardTasks(name, open) {
   const key = `plist:t:${name}`;
   const pick = steady(key, open.filter((t) => CARD_LANES.includes(lane(t))),
-    (a, b, was) => CARD_LANES.indexOf(lane(a)) - CARD_LANES.indexOf(lane(b)) || laneOrder(a, b, was));
+    (a, b, was) => CARD_LANES.indexOf(lane(a)) - CARD_LANES.indexOf(lane(b)) || !forYou(a) - !forYou(b) || laneOrder(a, b, was));
   if (!pick.length) return "";
   const shown = pick.slice(0, CARD_TASKS), more = pick.length - shown.length;
   return `<div class="ptasks" data-okey="${esc(key)}">${shown.map((t) => { const l = lane(t);
-    return `<div class="ptask l-${l}" data-action="open-task" data-task="${esc(t.id)}" title="${esc(LANE_NAME[l])} · ${esc(t.title)}"><i></i><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span><span class="t">${esc(t.title)}</span></div>`; }).join("")}
+    return `<div class="ptask l-${l}" data-action="open-task" data-task="${esc(t.id)}" title="${esc(LANE_NAME[l])} · ${esc(t.title)}"><i></i><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span><span class="t">${esc(t.title)}</span>${l === "run" && forYou(t) ? `<span class="owed">${T(`${forYou(t)} for you`, `${forYou(t)} 件等你`)}</span>` : ""}</div>`; }).join("")}
     ${more ? `<div class="ptask more" data-action="p-open" data-p="${esc(name)}">${T(`+${more} more`, `还有 ${more} 个`)}</div>` : ""}</div>`;
 }
 // When a session last did something in the project, as "● 3m ago".
@@ -382,7 +382,7 @@ function addLine(name, phases) {
 function board4(items) {
   const by = Object.fromEntries(LANES.map((l) => [l, []]));
   for (const t of items) if (by[lane(t)]) by[lane(t)].push(t);
-  return `<div class="board c4">${LANES.map((l) => laneCol(l, steady(`proj:${ui.proj}:${l}`, by[l], laneOrder), { compact: true, noProject: true, okey: `proj:${ui.proj}:${l}` })).join("")}</div>`;
+  return `<div class="board c4">${LANES.map((l) => laneCol(l, steady(`proj:${ui.proj}:${l}`, by[l], laneOrder), { compact: true, noProject: true, okey: `proj:${ui.proj}:${l}`, owed: owedIn(by.run) })).join("")}</div>`;
 }
 // A goal with phases: a row per phase (and one for tasks in none), each the four lanes.
 function phaseRows(pr, items) {
@@ -394,7 +394,7 @@ function phaseRows(pr, items) {
     return `<div class="swim-row prow-ph"><div class="swim-head ph-head"><span class="pt">${ph ? esc(ph) : T("No phase", "未分阶段")}</span><span class="meta">${group.length}</span></div>
       <div class="swim-grid" ${grid}>${LANES.map((l) => `<div class="cell l-${l}" data-lane="${l}" data-okey="${esc(`proj:${ui.proj}:${ph}:${l}`)}">${steady(`proj:${ui.proj}:${ph}:${l}`, group.filter((t) => lane(t) === l), laneOrder).map((t) => kcard(t, { compact: true, noProject: true })).join("")}</div>`).join("")}</div></div>`;
   }).join("");
-  return `<div class="swim-cols" ${grid}>${LANES.map((l) => laneHead(l, items.filter((t) => lane(t) === l).length)).join("")}</div>${rows}`;
+  return `<div class="swim-cols" ${grid}>${LANES.map((l) => laneHead(l, items.filter((t) => lane(t) === l))).join("")}</div>${rows}`;
 }
 function doneList(name) {
   // Last active first (hq's lastActive: the newest log line or the moment it closed), then the
