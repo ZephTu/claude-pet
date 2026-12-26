@@ -1859,6 +1859,10 @@ textarea.pedit { width: 100%; box-sizing: border-box; font: 12.5px/1.5 ui-monosp
 .irow .t small.warn { color: var(--red); white-space: normal; }
 .irow .t small.full { white-space: normal; }
 .irow .icon.x { opacity: .6; }
+.recur-form .toggle { flex: 1 0 100%; display: flex; gap: 6px; align-items: flex-start; margin: 2px 0; color: var(--text); }
+.recur-form .toggle small { display: block; color: var(--faint); font-size: 11px; }
+.recur-form .toggle small.warn { color: var(--red); }
+.hp-bad { color: var(--red); }
 .recur-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-top: 6px; border-top: 1px solid var(--line); }
 .recur-form select, .recur-form input { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font: inherit; font-size: 12px; padding: 3px 5px; }
 .tpl-edit { margin: -4px 0 12px; }

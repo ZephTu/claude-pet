@@ -54,6 +54,19 @@ enum JobTests {
                 rc == #"'/Users/a b/.claude/hq/bin/hq' new --project='ci-oncall' --template='Bob'\''s 值班交接'"#)
         let back = Recurring.parse(rc)
         t.check("a recurring rule reads back from its command", back?.project == "ci-oncall" && back?.template == "Bob's 值班交接")
+        t.check("without a session unless it says so", back?.start == false)
+        let rs = Recurring.command(hq: "/x/hq", project: "p", template: "t", start: true)
+        var kept = Job(id: "r1", name: Recurring.name(project: "p", template: "t"), kind: .shell, command: rs, cwd: "/tmp",
+                       enabled: false, timeoutMinutes: 9, notify: .always)
+        let later = Schedule(kind: .weekly, hour: 8, minute: 30, days: [2])
+        let moved = Recurring.changed(kept, hq: "/x/hq", project: "p2", template: "t", start: true)
+        t.check("a renamed duty's recurring rule still starts a session", Recurring.parse(moved.command)?.start == true && moved.name == "↻ p2 · t" && moved.schedule == kept.schedule)
+        kept.name = "Mine"
+        let now2 = Recurring.changed(kept, hq: "/x/hq", project: "p", template: "u", start: false, schedule: later)
+        t.check("a changed recurring rule keeps what else was set on it", now2.name == "Mine" && !now2.enabled && now2.timeoutMinutes == 9 && now2.notify == .always
+                    && now2.cwd == "/tmp" && now2.schedule == later && Recurring.parse(now2.command)?.template == "u" && Recurring.parse(now2.command)?.start == false)
+        t.check("a recurring rule that starts a session reads back", rs.hasSuffix(" --start") && Recurring.parse(rs)?.start == true
+                    && Recurring.parse(rs)?.template == "t" && Recurring.parse(rs + "x") == nil && Recurring.parse(rs + " --start") == nil)
         t.check("other shell jobs are not recurring rules",
                 Recurring.parse("'/x/hq' feed all") == nil && Recurring.parse("'/x/hq' new --project='p' --template='t'; rm -rf ~") == nil
                     && Recurring.parse(#"'/x/hq' new --project="$P" --template='t'"#) == nil)

@@ -55,7 +55,7 @@ things, and never write HTML: the window shows it as text.
    - **Ping**: infra, Jenkins and AWS accounts
   -- **Atul**: perf team
   +- **Atul**: perf team lead, owns the perf baseline
-  +- **Sankalp**: GSQL HA
+  +- **Robin**: GSQL HA
   ```
   ````
 
@@ -241,7 +241,7 @@ at the start of a conversation, and again after a compaction (`reports.md` when 
 - `reports.md`: how the user wants the daily and weekly reports written, and the rules learned
   from their edits. Your reports themselves are in `secretary/reports/`.
 
-Use them to read the board the way the user would: who "Wenbing" is, which project a ticket
+Use them to read the board the way the user would: who "Robin" is, which project a ticket
 belongs to, what "the usual release checks" are.
 
 Change them only with the user's yes: show the change as a ` ```diff ` block in your reply, propose

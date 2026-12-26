@@ -1,4 +1,4 @@
-"""Sessions asked for from a session (`task!: …`, `to!: …`): hq writes the request down, the pet — which knows
+"""Sessions asked for from a session (`task!: …`, `to!: …`) or by a timetable (`hq new --start`): hq writes the request down, the pet — which knows
 where the user's sessions open — takes it and starts one (StartsController.swift, windows/board.js)."""
 from .compat import fcntl
 import json
@@ -11,6 +11,7 @@ from .focus import focus_add
 from .projects import load_projects
 
 START_WITHIN = 30 * 60      # seconds: older than this, nobody is waiting for it any more
+TIMETABLE_WITHIN = 12 * 3600        # one made on a timetable: still wanted later that day
 REFUSED = {"closed": "the task is closed", "has-one": "it has got one since it was asked for",
            "old": "the pet wasn't running when it was asked for", "no-folder": "the task has no folder to start in, or it is gone"}
 OPENING = 10 * 60           # seconds a request handed to the pet counts as a session still opening
@@ -41,14 +42,15 @@ def _change(fn):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def ask_start(path, src, next_="", what=""):
+def ask_start(path, src, next_="", what="", timetable=False, focus=True):
     """Asks the pet for a session on the card at `path`. Returns why not, or "" — also when one is on
     its way: a line that comes twice (a reply sent back and written again) must not start a second.
-    `what`: the todo handed to a task that is there already, which may have had sessions before."""
+    `what`: the todo handed to a task that is there already, which may have had sessions before.
+    `timetable`: the card was made from a template at its time, not from a session."""
     with card_lock(path):
         meta = parse_card(path)
         tid = meta["id"]
-        if what and not _folder(meta):
+        if (what or timetable) and not _folder(meta):
             return REFUSED["no-folder"]
         if meta.get("sessions") and not what:
             return f"{tid} has had a session already: the user can go on in it, or press Start on the board"
@@ -61,14 +63,16 @@ def ask_start(path, src, next_="", what=""):
                 if mine and what and what not in (mine.get("what") or []):
                     mine["what"] = (mine.get("what") or []) + [what]        # one session does both
                 return False
-            asks.append({"task": tid, "from": src, "at": now_iso(), **({"what": [what]} if what else {})})
+            asks.append({"task": tid, "from": src, "at": now_iso(), **({"what": [what]} if what else {}),
+                         **({"timetable": True} if timetable else {})})
             return True
         if next_ and not meta.get("next"):
             set_fields(path, {"next": next_})       # an older card with a title only
         if not _change(add):
             return ""
         append_log(path, f"a session was asked for by {src}", touch=False)
-    focus_add([tid])                # to be worked on now: where its session shows
+    if focus:
+        focus_add([tid])            # to be worked on now: where its session shows
     return ""
 
 
@@ -95,6 +99,19 @@ def start_prompt(meta, src, what=(), next_=False):
             f"included, say in one line what you are starting on, then do {('its next step and ' if next_ else '') + todos.replace('this', 'that').replace('these', 'those') if what else 'its next step'} without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is "
             "outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and "
             "anything waiting on me — and wait for my instructions.")
+
+
+def timetable_prompt(meta, what=()):
+    those = "; ".join(f"“{w}”" for w in what)     # handed to it by another task before its session came
+    return (f"This session works on HQ task {meta['id']}: {meta.get('title') or ''}. The user has this task made and started on a "
+            "timetable, and may not be watching. Read the task card, say in one line what you are starting on, then do its open "
+            "@claude todos from the top, one after another, without waiting for my go-ahead, ticking each one when it is done. "
+            "Stop at the first open @me todo: everything below it waits for me. Leave a todo with a later day for that day. "
+            "With no todos on the card, do its goal as far as you can without me. "
+            + (f"Another task handed it this as well: {those}. Do that too, wherever it is on the card. " if what else "") +
+            "Do something outward-facing or hard to undo only "
+            "when the card asks for that very thing; otherwise leave it as a draft and say so. When you stop, set the card to "
+            "waiting-on-me and say in a few lines what is ready for me, where it is, and what didn't work.")
 
 
 def start_failed(tid, why):
@@ -125,12 +142,12 @@ def take_start(now=None):
         # A task handed something may have had sessions: only one that is running is in the way.
         has = session_there(meta["id"])[1] if what else meta.get("sessions")
         no = ("closed" if meta.get("status") not in OPEN_STATUSES else "has-one" if has else
-              "old" if now - (ts_seconds(a.get("at")) or 0) > START_WITHIN else "" if folder else "no-folder")
+              "old" if now - (ts_seconds(a.get("at")) or 0) > (TIMETABLE_WITHIN if a.get("timetable") else START_WITHIN) else "" if folder else "no-folder")
         if no:
             start_failed(meta["id"], REFUSED[no])
             return {"task": meta["id"], "refused": no}
         return {"task": meta["id"], "title": meta.get("title") or "", "dir": folder,
-                "prompt": start_prompt(meta, a.get("from") or "another task", what, a.get("next")), "from": a.get("from") or ""}
+                "prompt": timetable_prompt(meta, what) if a.get("timetable") else start_prompt(meta, a.get("from") or "another task", what, a.get("next")), "from": a.get("from") or ""}
     return None
 
 

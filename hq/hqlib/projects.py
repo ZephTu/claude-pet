@@ -269,8 +269,9 @@ def project_templates(text):
 
 
 def fill_template(text):
-    """A template's placeholders that hq can fill: {date} / {日期} and {week} / {周}."""
+    """A template's placeholders that hq can fill: {date} / {日期} and {week} / {周}; {date+1} is the day after."""
     d = dt.date.today()
+    text = re.sub(r"\{(?:date|日期)\s*\+\s*(\d{1,3})\}", lambda m: (d + dt.timedelta(days=int(m.group(1)))).isoformat(), text)
     for k, v in (("date", d.isoformat()), ("日期", d.isoformat()),
                  ("week", f"W{d.isocalendar()[1]:02d}"), ("周", f"W{d.isocalendar()[1]:02d}")):
         text = text.replace("{" + k + "}", v)

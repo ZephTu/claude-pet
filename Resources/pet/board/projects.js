@@ -22,7 +22,7 @@
 ui.proj = pref("hq-proj", "");
 // Which part of a project's page is being edited ("<name>|<part>"), and whose recurring-job form
 // is open.
-const pui = { edit: null, recur: null, doneAll: new Set(), briefOpen: new Set(), closedOpen: false, busy: false, removing: null };
+const pui = { edit: null, recur: null, recurId: "", doneAll: new Set(), briefOpen: new Set(), closedOpen: false, busy: false, removing: null };
 
 const AUTO_SOURCES = [
   ["qahub-ci", T("QA Hub CI failures", "QA Hub 的 CI 失败"), T("a failed CI job of yours becomes a task", "你的 CI job 失败了就建一个任务")],
@@ -65,6 +65,22 @@ const projTasks = (name) => listed().filter((t) => (t.project || "") === name);
 const projLabel = (pr, name) => (pr && pr.title) || name;
 const goalsUnder = (name) => projects().filter((p) => p.defined && p.kind === "goal" && p.parent === name);
 const recurJobs = (name) => ((typeof jui !== "undefined" && jui.data && jui.data.jobs) || []).filter((j) => j.recur && j.recur.project === name);
+// Everything that comes on a timetable, whichever duty it is in (the Helpers page).
+const allRecur = () => ((typeof jui !== "undefined" && jui.data && jui.data.jobs) || []).filter((j) => j.recur);
+const recurStart = (j) => (j.recur.start ? T("starts by itself", "建好就开始") : T("card only", "只建卡"));
+// The form sets a day and a time; a job given another timetable among the scheduled jobs is edited there.
+const recurSimple = (s) => Boolean(s) && (["daily", "weekdays"].includes(s.kind) || (s.kind === "weekly" && (s.days || []).length === 1));
+// The latest task a recurring job made: hq fills the title's {date} and {week}, so the title says which.
+function recurLast(j) {
+  const tpl = ((projectByName(j.recur.project) || {}).templates || []).find((x) => x.name === j.recur.template);
+  if (!tpl) return null;
+  const day = "\\d{4}-\\d\\d-\\d\\d";
+  // (A card keeps a title's " as '.)
+  const re = new RegExp("^" + (tpl.title || tpl.name).replace(/"/g, "'").split(/(\{(?:date|日期)(?:\s*\+\s*\d{1,3})?\}|\{(?:week|周)\})/)
+    .map((x, i) => (i % 2 ? (/week|周/.test(x) ? "W\\d\\d" : day) : x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("") + "$");
+  const n = (t) => Number(String(t.id).slice(2)) || 0;
+  return tasks().filter((t) => t.project === j.recur.project && re.test(t.title)).sort((a, b) => n(b) - n(a))[0] || null;
+}
 const nextRecur = (name) => recurJobs(name).filter((j) => j.enabled && (j.next || [])[0]).map((j) => j.next[0]).sort()[0] || "";
 const ptitle = (name) => { const pr = projectByName(name); return projLabel(pr, name); };
 
@@ -74,10 +90,17 @@ function goToProject(name) {
   ui.proj = name || ""; savePref("hq-proj", ui.proj);
   ui.drawer = null;
   if (ui.modal) closePeek();
-  pui.edit = null; pui.recur = null; pui.removing = null;
+  closeRecur();
+  pui.edit = null; pui.removing = null;
   refresh(true);
 }
 window.hqShowProject = goToProject;
+// The recurring-job form's drafts: a job being changed has its own, so what a new one was being given is kept.
+const recurKey = (name) => `${pui.recurId ? "pre" : "pr"}:${name}:`;
+function closeRecur() {
+  if (pui.recurId) clearDrafts(recurKey(pui.recur));
+  pui.recur = null; pui.recurId = "";
+}
 
 // The four lanes' counts of a set of open tasks: {you, run, ready, blocked}.
 function laneCounts(ts) {
@@ -421,23 +444,27 @@ function intake(pr) {
         "反复会来的几类活，写一次模板，以后点 ＋ 建 就得到一张写好标题、目标和待办的卡。比如周会准备：标题「周会 {week}」，Claude 先汇总本周进展。点 ✎ 写一个。")}</div>`}</div>`;
   const jobs = recurJobs(name);
   const open = pui.recur === name;
-  const v = (k, d) => ui.drafts[`pr:${name}:${k}`] ?? d;
+  const rk = open ? recurKey(name) : `pr:${name}:`;
+  const v = (k, d) => ui.drafts[rk + k] ?? d;
   const tplNow = recurTemplate(pr);
   const freq = v("freq", "weekdays");
   const days = JT[jlang()].days;
+  const editJob = open && pui.recurId ? jobs.find((j) => j.id === pui.recurId) : null;
   const form = open ? `<div class="recur-form">
-      <select data-key="pr:${esc(name)}:tpl">${tpls.map((x) => `<option value="${esc(x.name)}" ${tplNow === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+      <select data-key="pr:${esc(name)}:tpl">${tplNow ? "" : `<option value="" selected disabled>${esc(v("tpl", ""))} ${T("(gone)", "（已不在）")}</option>`}${tpls.map((x) => `<option value="${esc(x.name)}" ${tplNow === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
       <select data-key="pr:${esc(name)}:freq">${[["daily", jt("f_daily")], ["weekdays", jt("f_weekdays")], ["weekly", T("every week on", "每周")]].map(([k, w]) => `<option value="${k}" ${freq === k ? "selected" : ""}>${w}</option>`).join("")}</select>
       ${freq === "weekly" ? `<select data-key="pr:${esc(name)}:day">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<option value="${d}" ${String(v("day", "1")) === String(d) ? "selected" : ""}>${days[d]}</option>`).join("")}</select>` : ""}
       <input type="time" data-key="pr:${esc(name)}:time" value="${esc(v("time", "09:00"))}">
+      <label class="toggle"><input type="checkbox" data-key="pr:${esc(name)}:start" ${v("start", false) ? "checked" : ""}> <span>${T("Start it too", "建好就开始")}<small>${T("Opens a session that does Claude's todos from the top and stops at the first of yours. It uses your quota each time.", "开一个 session，从上往下做 Claude 的待办，碰到第一条你的就停。每次都会用额度")}</small>${(pr.paths || []).length ? "" : `<small class="warn">${T("This duty has no folder for a session to start in: add one on this page first", "这项职责还没有目录，session 没地方开：先在这一页加一个默认目录")}</small>`}</span></label>
       <button class="btn small primary" data-action="p-recur-save" data-p="${esc(name)}">${T("Save", "保存")}</button>
       <button class="btn small ghost" data-action="p-recur" data-p="${esc(name)}">${T("Cancel", "取消")}</button></div>` : "";
   const recurBox = `<div class="ibox"><h4>${T("Recurring", "定期来活")}<span class="c">${jobs.length}</span>
-      ${tpls.length && !open ? `<button class="icon pe" data-action="p-recur" data-p="${esc(name)}" title="${T("Make a task from a template on a timetable", "按时间表用模板建任务")}">＋</button>` : ""}</h4>
-    ${jobs.map((j) => `<div class="irow"><span class="t">${esc(j.recur.template)}<small>${esc(scheduleText(j.schedule))}${j.enabled && (j.next || [])[0] ? ` · ${T("next", "下次")} ${esc(jwhen(j.next[0]))}` : ""}</small>${tpls.some((x) => x.name === j.recur.template) ? "" : `<small class="warn">${T("This common work is gone: the job will fail until it is back (or delete the job)", "这个常见的活已经不在了：在它回来之前这个定期任务会失败（或者删掉这个任务）")}</small>`}</span>
+      ${tpls.length && (!open || editJob) ? `<button class="icon pe" data-action="p-recur" data-add="1" data-p="${esc(name)}" title="${T("Make a task from a template on a timetable", "按时间表用模板建任务")}">＋</button>` : ""}</h4>
+    ${jobs.map((j) => `<div class="irow"><span class="t">${esc(j.recur.template)}<small class="full">${esc(scheduleText(j.schedule))} · ${recurStart(j)}${j.enabled && (j.next || [])[0] ? ` · ${T("next", "下次")} ${esc(jwhen(j.next[0]))}` : ""}</small>${tpls.some((x) => x.name === j.recur.template) ? "" : `<small class="warn">${T("This common work is gone: the job will fail until it is back (or delete the job)", "这个常见的活已经不在了：在它回来之前这个定期任务会失败（或者删掉这个任务）")}</small>`}</span>
+      ${recurSimple(j.schedule) ? `<button class="icon pe" data-action="p-recur-edit" data-p="${esc(name)}" data-id="${esc(j.id)}" title="${T("Change its time or how it starts", "改时间，或改怎么开始")}">✎</button>` : ""}
       <button class="switch ${j.enabled ? "on" : ""}" data-action="p-job-toggle" data-id="${esc(j.id)}" data-on="${j.enabled ? "" : "1"}" title="${j.enabled ? T("On — click to pause", "开着——点击暂停") : T("Paused — click to switch on", "暂停中——点击打开")}"><span></span></button>
       <button class="icon x" data-confirm="${T("Delete?", "删除？")}" data-action="p-job-del" data-id="${esc(j.id)}" title="${T("Delete this recurring job", "删掉这个定期任务")}">✕</button></div>`).join("")}
-    ${form || (jobs.length ? "" : `<div class="empty">${tpls.length ? T("None. ＋ picks a common work and a time — say Mondays at 09:00 — and its card is made then (a card only, no session; one of the scheduled jobs on the Helpers page).", "没有。点 ＋ 选一个常见的活和时间，比如每周一 09:00，到点自动建出这张卡（只建卡，不起 session；在「帮手」页的定时任务里是一个 job）。") : T("Makes a task from a common work on a timetable — say \"Weekly meeting {week}\" every Monday at 09:00. Write a common work first.", "到点自动用一个常见的活建任务，比如每周一 09:00 建「周会 {week}」。先写一个常见的活。")}</div>`)}</div>`;
+    ${form || (jobs.length ? "" : `<div class="empty">${tpls.length ? T("None. ＋ picks a common work and a time — say Mondays at 09:00 — and its card is made then, and a session started on it if you say so (one of the scheduled jobs on the Helpers page).", "没有。点 ＋ 选一个常见的活和时间，比如每周一 09:00，到点自动建出这张卡，要的话还会开 session 开始做（在「帮手」页的定时任务里是一个 job）。") : T("Makes a task from a common work on a timetable — say \"Weekly meeting {week}\" every Monday at 09:00. Write a common work first.", "到点自动用一个常见的活建任务，比如每周一 09:00 建「周会 {week}」。先写一个常见的活。")}</div>`)}</div>`;
   const auto = new Set(pr.auto || []);
   const autoBox = `<div class="ibox"><h4>${T("Comes in by itself", "自动来活")}${editBtn(name, "intake")}</h4>
     ${shownSources(auto).map(([k, label, what]) => `<div class="irow"><span class="t">${esc(label)}${auto.has(k) && INTAKE_READY.includes(k) ? intakeSummary(pr, k) : `<small class="full">${esc(what)}</small>`}</span>
@@ -448,7 +475,7 @@ function intake(pr) {
     <div class="meta">${T("A ### heading per source (github-review). repos: (comma-separated, * for any); workdir: where its session runs (default: the duty's first folder); run: yes starts a background session on each new task; permissions: review lets it run without asking, but only reading files and the PR, with /code-review (it can't edit, run other commands, use other skills or post anything); done: manual (only you close the task) or auto; title: / goal: / prompt: (last: it takes the rest) can use {repo} (owner/name) {name} {number} {title} {url} {author} {branch} {base}.",
       "每个来源一个 ### 标题（github-review）。repos:（逗号分隔，* 表示任意仓库）；workdir: session 在哪个目录跑（默认职责的第一个目录）；run: yes 每建一个任务就在后台起一个 session；permissions: review 让它不问权限，但只能读文件和 PR、用 /code-review（不能改文件、跑别的命令、用别的 skill、发任何东西）；done: manual（只能你来关）或 auto；title: / goal: / prompt:（放最后，后面的行都算它的）可以用 {repo}（owner/name）{name} {number} {title} {url} {author} {branch} {base}。")}</div></div>` : "";
   const tplEdit = editing(name, "templates") ? `<div class="tpl-edit">${sectionEditor(name, "templates", TPL_SAMPLE())}
-    <div class="meta">${T("A ### heading per template: title: (with {date} / {week}), goal:, and - [ ] @owner todo lines.", "每个模板一个 ### 标题：title:（可用 {date} / {week}）、goal:，以及 - [ ] @owner 待办 行。")}</div></div>` : "";
+    <div class="meta">${T("A ### heading per template: title: (with {date} / {week}), goal:, and - [ ] @owner todo lines. {date+1} is the day after: a Claude todo that opens with it comes up on that day.", "每个模板一个 ### 标题：title:（可用 {date} / {week}）、goal:，以及 - [ ] @owner 待办 行。{date+1} 是第二天：Claude 的待办以它开头，到那天才会叫醒 session 去做。")}</div></div>` : "";
   // Folded under the tasks unless opened (remembered per duty) or a template is being edited: the
   // page is for the tasks; its one line says what there is.
   const open2 = intakeOpen(name) || Boolean(tplEdit) || Boolean(autoEdit) || open;
@@ -501,10 +528,11 @@ function toggleIntake(name) {
   } catch (e) { /* private mode: stays as it is */ }
 }
 
-// The template a recurring-job form is on: its draft, unless that template is gone since.
+// The template a recurring-job form is on: its draft, or the first when that is gone since; none for a
+// job being changed whose template is gone: it isn't put on another without the user picking it.
 function recurTemplate(pr) {
-  const tpls = pr.templates || [], picked = ui.drafts[`pr:${pr.name}:tpl`];
-  return tpls.some((x) => x.name === picked) ? picked : ((tpls[0] || {}).name || "");
+  const tpls = pr.templates || [], mine = pui.recur === pr.name && pui.recurId, picked = ui.drafts[`${mine ? "pre" : "pr"}:${pr.name}:tpl`];
+  return tpls.some((x) => x.name === picked) ? picked : mine ? "" : ((tpls[0] || {}).name || "");
 }
 
 function projDetail(name) {
@@ -794,6 +822,7 @@ async function projAction(d) {
         if (renaming) {
           await api("project", { action: "rename", names: [name, rename] });
           ui.proj = rename; savePref("hq-proj", rename);
+          closeRecur();
         }
         close();
       }, renaming ? T(`Renamed ${name} → ${rename}`, `已改名 ${name} → ${rename}`) : T("Saved", "已保存"));
@@ -844,24 +873,49 @@ async function projAction(d) {
     }
     case "p-intake-job": return run(() => api("intake-job-set", { on: Boolean(d.on) }), d.on ? T("Scan on", "扫描已开启") : T("Scan off", "扫描已关闭"));
     case "p-intake-now": return run(() => api("intake-job-now"), T("Scanning…", "正在扫描…"));
-    case "p-recur": pui.recur = pui.recur === name ? null : name; return render();
+    case "p-recur":
+      // ＋ while one is being edited starts a new one; Cancel shuts the form.
+      { const was = pui.recur; closeRecur(); pui.recur = was === name && !d.add ? null : name; }
+      return render();
+    case "p-recur-edit": {
+      const j = recurJobs(name).find((x) => x.id === d.id), s = j && j.schedule;
+      if (!s) return;
+      { const same = pui.recur === name && pui.recurId === d.id; closeRecur(); if (same) return render(); }
+      pui.recur = name; pui.recurId = d.id;
+      const put = { tpl: j.recur.template, freq: s.kind, day: String((s.days || [1])[0] % 7), start: Boolean(j.recur.start),
+        time: `${String(s.hour ?? 9).padStart(2, "0")}:${String(s.minute ?? 0).padStart(2, "0")}` };
+      for (const [k, x] of Object.entries(put)) ui.drafts[recurKey(name) + k] = x;
+      saveDrafts();
+      return render();
+    }
+    case "p-recur-add":         // from the Helpers page: its page, with the form (or its first template) open
+      goToProject(name);
+      await refresh(true);
+      if (((projectByName(name) || {}).templates || []).length) { pui.recur = name; render(); }
+      else await projAction({ action: "p-edit", p: name, part: "templates" });
+      { const at = document.querySelector("#proj-view .recur-form, #proj-view .tpl-edit"); if (at) at.scrollIntoView({ block: "center" }); }
+      return;
     case "p-recur-save": {
       const pr = projectByName(name) || {};
-      const v = (k, dflt) => ui.drafts[`pr:${name}:${k}`] ?? dflt;
+      const key = recurKey(name), id = pui.recurId, v = (k, dflt) => ui.drafts[key + k] ?? dflt;
       const [hh, mm] = String(v("time", "09:00")).split(":").map(Number);
       const kind = v("freq", "weekdays");
       // The form's Sunday is 0 (as Date#getDay); a job's days are 1–7, Sunday 7.
       const schedule = { kind, hour: hh || 0, minute: mm || 0, days: [Number(v("day", "1")) || 7] };
       const template = recurTemplate(pr);
-      if (!template) return toast(T("Write a template first", "先写一个常见的活"), true);
+      if (!template) return toast((pr.templates || []).length ? T("Its common work is gone: pick another", "原来那个常见的活已经不在了，选一个") : T("Write a template first", "先写一个常见的活"), true);
+      if (id && !recurJobs(name).some((j) => j.id === id)) { closeRecur(); render(); return toast(T("That recurring job was deleted meanwhile: nothing saved", "这个定期任务已经被删掉了，没有保存"), true); }
       return run(async () => {
-        await api("recur-save", { project: name, template, schedule, enabled: true });
-        if (pui.recur === name) pui.recur = null;
-        clearDrafts(`pr:${name}:`);
+        // One that is there keeps the rest of its settings, on or paused too (BoardWindow.swift).
+        await api("recur-save", { id, project: name, template, schedule, start: Boolean(v("start", false)) });
+        if (pui.recur === name && pui.recurId === id) closeRecur();
+        clearDrafts(key);
       }, T("Recurring job saved — it is also among the scheduled jobs on the Helpers page", "已保存——在「帮手」页的定时任务里也能看到"));
     }
     case "p-job-toggle": return run(() => api("job-enable", { id: d.id, on: Boolean(d.on) }));
-    case "p-job-del": return run(() => api("job-delete", { id: d.id }), T("Deleted", "已删除"));
+    case "p-job-del":
+      if (pui.recurId === d.id) closeRecur();
+      return run(() => api("job-delete", { id: d.id }), T("Deleted", "已删除"));
   }
 }
 async function addDir(name) {

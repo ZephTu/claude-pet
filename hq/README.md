@@ -287,7 +287,7 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    ````markdown
    ```hq-asks
    - Approve plan v2 (Neo4j first, graph500 scale 22/24/26)?
-   - Ask Chengjie which dataset the prospect used
+   - Ask Robin which dataset the prospect used
    ```
    ````
 
@@ -451,7 +451,7 @@ loses its `#` marks, so an `hq-update` can't open a section of its own.
 ```markdown
 - [ ] @me send the reply to Atul         ← yours: shows under "your todos" on the board
 - [ ] @claude rerun on build 81599
-- [ ] @Wenbing restart the qebot pod     ← waiting on someone else
+- [ ] @Robin restart the qebot pod     ← waiting on someone else
 - [x] done   ·   - [-] dropped
 ```
 
@@ -473,7 +473,7 @@ log line, the user sees the new id in the echo line, and the session is told it 
 
 `task!:` also has a session started on it; the background and the first step are then required, and
 the card goes in Focus. hq writes the request to `secretary/starts.json`; the pet, which looks when
-hq's files change, runs `hq starts take --json` (the next request, handed out once; one older than 30 minutes, without a
+hq's files change, runs `hq starts take --json` (the next request, handed out once; one older than 30 minutes (12 hours for `hq new --start`), without a
 folder, or whose card has had a session since comes back as `refused` and is logged on the card), opens a session where the
 board would, and runs `hq starts failed T-034 WHY` when it can't. `secretary/starts-taken.json` keeps
 what was handed out for 10 minutes, so that a repeated line doesn't ask for a second session.
@@ -721,14 +721,22 @@ become a goal, and renaming or removing a duty moves its goals along (or frees t
 ```markdown
 ## Templates
 ### triage
-title: Triage {date}       # {date} / {日期} and {week} / {周} are filled in
+title: Triage {date}       # {date} / {日期} and {week} / {周} are filled in; {date+1}: the day after
 goal: Go through today's failures
 - [ ] @claude list the new failures
 ```
 
 `hq new --project NAME --template triage` makes a task from one: its title (unless one is
 given), goal and todos. A recurring job on the Helpers page runs that command on a timetable
-(the board's "Recurring" box on a duty's page writes it). `hq new` also takes `--goal` (the
+(the board's "Recurring" box on a duty's page writes it, and Helpers → Duty officer lists them all).
+
+`--start`, with a template, also asks the pet for a session on the card (`secretary/starts.json`, as `task!:`
+does, with `"timetable": true`: good for 12 hours instead of 30 minutes). Its prompt has it do the open
+`@claude` todos from the top, stop at the first open `@me` todo, leave a todo with a later day for that day,
+and set the card to waiting on the user. While an open card of the project has that title, none is made; if that one never
+had a session, one is asked for on it. With no folder to start in, the command fails (the card is there).
+
+`hq new` also takes `--goal` (the
 card's Goal), `--phase` (the card's `phase:`; `hq set ID phase=…` changes it) and `--no-focus`.
 
 `hq board --json` gives each project its PROJECT.md fields (`defined` says whether there is
@@ -892,8 +900,9 @@ Claude Pet runs it from the board's **Secretary** button. The button opens a sch
 - a **Yes** to one of those asks on the board starts a run, and the hook hands the session the
   answer at the start of that run.
 
-The job is made with the weekly report prompt and a Friday 17:00 schedule, but off; the window's
-**Weekly report** switch enables it. The prompt names the steps (`hq report weekly`, write,
+The job is made with the weekly report prompt and a Friday 17:00 schedule, but off; switching it on among
+the scheduled jobs enables it, and while it is on the window and the Helpers page have a **Weekly report**
+switch to turn it off. (A report of the user's own is a template on a timetable, above.) The prompt names the steps (`hq report weekly`, write,
 `hq report keep`, propose what the week's answers teach) itself, for an agent definition the user
 edited. A job made earlier that is off and still has the old placeholder prompt, or that writes
 the old daily report, gets the weekly prompt; its schedule moves to Fridays (the default
