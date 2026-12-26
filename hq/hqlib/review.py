@@ -67,6 +67,7 @@ def review_facts(p, d, requested):
             "head": d["head"], "requested": requested, "asked": iso_of(asked), "verdict": d["verdict"],
             "reviewed": d["reviewed"], "reviewed_at": iso_of(d["reviewed_at"]), "mine_at": iso_of(max(d["mine_at"], d["reviewed_at"])),
             "commits": [[c["oid"], iso_of(c["at"])] for c in d["commits"] if not c["merge"]][-30:],
+            "oids": [c["oid"] for c in d["commits"]],       # merges too: a review may be of one
             "replies": [iso_of(a["at"]) for a in d["acts"] if a["by"] == d["author"]][-10:]}
 
 
@@ -82,13 +83,45 @@ def since_then(f, left=None):
         seen = None                     # a comment after that review: it had seen what was there by then
     if left and _secs(left.get("at")) > mine:
         mine, seen = _secs(left["at"]), left.get("head")
-    oids = [c[0] for c in f.get("commits") or []]
     # By place where the commit is still there: one made before the review may be pushed after it.
-    new = f["commits"][oids.index(seen) + 1:] if seen in oids else [] if seen and seen == f.get("head") else \
-        [c for c in f.get("commits") or [] if _secs(c[1]) > mine]
+    new = pushed_after(f, seen)
+    if new is None:
+        new = [] if seen and seen == f.get("head") else [c for c in f.get("commits") or [] if _secs(c[1]) > mine]
     replies = [r for r in f.get("replies") or [] if _secs(r) > mine]
     asked = [f["asked"]] if f.get("requested") and _secs(f.get("asked")) > mine else []
     return {"commits": len(new), "at": max([c[1] for c in new] + replies + asked, key=_secs, default=None), "replied": len(replies), "reasked": bool(asked)}
+
+
+def with_posted(f, d):
+    """The facts of a PR with the review the user posted from the board since GitHub was last read (draft `d`)."""
+    if not d or _secs(d.get("ended")) <= _secs(f.get("mine_at")):
+        return f
+    seen = next((x for x in _oids(f) if d.get("commit") and x.startswith(d["commit"])), f.get("head"))
+    return dict(f, mine_at=d["ended"], reviewed_at=d["ended"], reviewed=seen, requested=False,
+                verdict={"APPROVE": "APPROVED", "COMMENT": f.get("verdict")}.get(d["verdict"], "CHANGES_REQUESTED"))
+
+
+def _oids(f):
+    return f.get("oids") or [c[0] for c in f.get("commits") or []]
+
+
+def pushed_after(f, sha):
+    """The commits (no merges) that came after this one, by place; None when it isn't there."""
+    oids = _oids(f)
+    at = next((i for i, x in enumerate(oids) if sha and x.startswith(sha)), None)
+    later = None if at is None else set(oids[at + 1:])
+    return None if at is None else [c for c in f.get("commits") or [] if c[0] in later]
+
+
+def draft_behind(f, d):
+    """What came after the commit a review draft is about: {behind: how many}, and `gone` when that commit is
+    no longer in the PR (a force push)."""
+    new = pushed_after(f, d.get("commit"))
+    if new is not None:
+        return {"behind": len(new)}
+    if d.get("commit") and f.get("oids") and not str(f.get("head")).startswith(d["commit"]):
+        return {"behind": len(f["commits"]), "gone": True}
+    return {"behind": len([c for c in f.get("commits") or [] if _secs(c[1]) > _secs(d.get("at"))])}
 
 
 def news_in(news):
@@ -169,9 +202,11 @@ def _asks_about(m, key):
     return any(re.search(rf"(?:#|pull/|\bPR ){key.rsplit('#', 1)[1]}(?!\d)", str(a.get("text") or ""), re.I) for a in asks)
 
 
-def place(f, key, card, wait, item, closed, held, left, looked=None):
+def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None):
     """(group, why, more) of one PR: whose move it is. Group None: nobody's that the user need know of.
-    `closed`: when its last card was; `looked`: the start of the last look, {at, head}, when its card is closed."""
+    `draft`: the review that waits on the card to be posted. `closed`: when its last card was; `looked`: the start of the last look, {at, head}, when its card is closed."""
+    if draft:
+        return "yours", "answer", draft_behind(f, draft)
     if card and _asks_about(card, key):
         return "yours", "answer", {}
     if being_looked_at(card, item):
@@ -204,6 +239,7 @@ def place(f, key, card, wait, item, closed, held, left, looked=None):
 def review_view(metas, watching):
     """For the board: {at, count, prs: [rows], duties: [{name, settings}], today}. None without a duty for it."""
     from .intake import card_closed_at, intake_duties, intake_state, repo_matches
+    from .memory import memory_view
     from .messages import draft_open, msg_state
     from .waits import pr_holder
     duties = intake_duties(REVIEW_SOURCE)
@@ -212,24 +248,31 @@ def review_view(metas, watching):
     q, st = load_queue(), intake_state().get(REVIEW_SOURCE) or {}
     items, held, left = st.get("items") or {}, st.get("held") or {}, st.get("left") or {}
     cards = {m["id"]: m for m in metas if m.get("id")}
-    by_url, drafts = _by_url(cards, key_url), {}
+    by_url, drafts, reviews, posted = _by_url(cards, key_url), {}, {}, {}
     for d in msg_state()["drafts"] if q["prs"] else []:
+        if d.get("ch") == "github" and draft_open(d):
+            reviews.setdefault(d["to"]["key"].lower(), []).append(d)
+        elif d.get("ch") == "github" and d["state"] == "sent":
+            posted[d["to"]["key"].lower()] = d
         if d.get("pr"):
             drafts[d["pr"]] = "open" if draft_open(d) else d["state"]
     rows = []
     for key, f in q["prs"].items():
         if not any(repo_matches(key.rsplit("#", 1)[0], c["repos"]) for _, c in duties):
             continue
+        f = with_posted(f, posted.get(key.lower()))
         url = f["url"].lower()
         mine = by_url.get(url, [])
         opened = {m["id"]: m for m in mine if m.get("status") in OPEN_STATUSES}
         card = opened.get(pr_holder(f["url"], opened)) or next(iter(opened.values()), None)
+        draft = next((d for d in reviews.get(key.lower(), []) if d.get("task") in opened), None)
+        card = opened[draft["task"]] if draft else card
         closed = max((card_closed_at(m).timestamp() for m in mine if m["id"] not in opened and card_closed_at(m)), default=0)
         wait = next((w for w in watching.get(card["id"], []) if w.get("kind") == "wait" and w.get("key") == url), None) if card else None
         run = next(c["run"] for _, c in duties if repo_matches(key.rsplit("#", 1)[0], c["repos"]))
         it = items.get(key) or {}
         looked = it if it.get("task") in cards and cards[it["task"]].get("status") not in OPEN_STATUSES else None
-        group, why, more = place(f, key, card, wait, it, closed, run and held.get(key), left.get(key), looked)
+        group, why, more = place(f, key, card, wait, it, closed, run and held.get(key), left.get(key), looked, draft)
         if not group:
             continue
         row = {"key": key, "url": f["url"], "title": f["title"], "author": f["name"] or f["author"], "added": f["added"], "deleted": f["deleted"],
@@ -242,7 +285,7 @@ def review_view(metas, watching):
     return {"at": q["at"], "prs": rows,
             # Those with a card show on it already; one that starts by itself needs nobody.
             "count": sum(1 for r in rows if r["group"] == "yours" and not r.get("task") and r.get("held") != "busy") if fresh else 0,
-            "duties": [{"name": d["name"], "repos": c["repos"], "today": started_today(st, d["name"]), **{k: c[k] for k in ("run", "ask_over", "per_day")}} for d, c in duties]}
+            "duties": [{"name": d["name"], "repos": c["repos"], "today": started_today(st, d["name"]), **memory_view(d), **{k: c[k] for k in ("run", "ask_over", "per_day")}} for d, c in duties]}
 
 
 # ---------------------------------------------------------------- what the user does from it

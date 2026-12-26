@@ -73,7 +73,7 @@ def main():
         "list", "on", "off", "fetch", "reply", "done", "back", "review", "hand", "unhand", "auto", "manual", "pending", "edit", "queue", "unqueue", "send", "settle", "lookup", "drop", "restore", "opened", "mailed"])
     p.add_argument("id", nargs="?", help="a conversation's key (dm:12) or a draft's id (D-3), as list prints them")
     p.add_argument("--text", help="the draft's text"); p.add_argument("--to", help="who it goes to: a name, '#channel > topic', a comment's issue or page link, or email addresses")
-    p.add_argument("--subject", help="edit, opened: an email's subject")
+    p.add_argument("--subject", help="edit, opened: an email's subject"); p.add_argument("--verdict", help="queue: how a review goes out: request-changes, comment or approve")
     p.add_argument("--shown", help="queue: the name the user saw; refused when it is another now")
     p.add_argument("--url", help="review, hand: the PR's (or document's) link"); p.add_argument("--lang", default="en")
     p.add_argument("--task", help="hand, unhand: the task"); p.add_argument("--title", help="hand: a new task's title")
@@ -88,8 +88,8 @@ def main():
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="messages.cmd_messages")
     p = sub.add_parser("intake", help="work that comes in by itself (a duty's Auto intake): hq intake [scan] "
                                         "[--dry-run] [--json] | status | queue [--json] | start | leave | unleave | nudge OWNER/REPO#N | "
-                                        "set DUTY run=yes|no ask_over=N per_day=N")
-    p.add_argument("action", nargs="?", choices=["scan", "status", "queue", "start", "leave", "unleave", "nudge", "set"], default="scan")
+                                        "set DUTY run=yes|no ask_over=N per_day=N | remember|decline M-1 | forget DUTY RULE")
+    p.add_argument("action", nargs="?", choices=["scan", "status", "queue", "start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget"], default="scan")
     p.add_argument("rest", nargs="*"); p.add_argument("--lang", choices=["zh", "en"], default="en"); p.add_argument("--trust", default="")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--claude", help="the claude CLI to start sessions with (default: found on PATH)")

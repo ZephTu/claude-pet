@@ -650,6 +650,7 @@ updated: 2026-11-23
 ## Out of scope            ← or 不管: what it leaves to others
 ## Done when               ← or 完成标准; a duty's is "Healthy when" / 健康标准. One `- ` line
                            #   per criterion, `- [x] ` once it holds (the board ticks them)
+## What it remembers       ← or 它记得的: a duty's rules for PR reviews, see "What a duty remembers"
 ## Templates               ← or 常见的活: a duty's kinds of recurring work, see below
 ## Auto intake             ← or 自动来活: how a duty's sources make tasks, see "Work that comes in by itself"
 ## Brief                   ← or 简报: given to every session on one of its tasks
@@ -657,8 +658,8 @@ updated: 2026-11-23
 ```
 
 Headings are read in either language, or both (`## 目标 / Goal`). A section runs to the next
-Goal / Out of scope / Done when / Templates / Auto intake / Brief / Log heading (or an old Grants one), so other `##` headings (a brief's own
-`## Commands`) stay inside it — and inside a Brief, so do Out of scope, Templates and Auto intake headings
+Goal / Out of scope / Done when / What it remembers / Templates / Auto intake / Brief / Log heading (or an old Grants one), so other `##` headings (a brief's own
+`## Commands`) stay inside it — and inside a Brief, so do Out of scope, What it remembers, Templates and Auto intake headings
 (sections that came after briefs: a brief's own `## Templates` is not cut off). A second heading
 of a section (a Scope after a Goal) reads as more of it, and the next write of that section folds
 it into the first. Older files' `不管：…` / `Out of scope: …` lines in the goal read as the
@@ -876,7 +877,8 @@ sentences, lists only for truly separate items, no narrated steps, and for a rep
 the user reads. Two fenced blocks are drawn by the board rather than shown as code, and the agent
 uses them: ` ```diff ` (a unified diff with `--- a/<path>` / `+++ b/<path>` and `@@` hunks, drawn
 like a GitHub file diff — how it shows a change to its memory before asking) and ` ```draft `
-(`to:`, `via:`, `subject:`, `cc:` lines, a blank line, the message; drawn with a Copy button). It
+(`to:`, `via:`, `subject:`, `cc:` lines, a blank line, the message; drawn with a Copy button; for a
+PR review also `verdict:` and `commit:`, see "GitHub reviews" below). It
 never writes HTML: the board shows any as text.
 
 `init` also replaces an agent definition that is still exactly an older shipped version (matched
@@ -1151,6 +1153,16 @@ there. Gmail refuses a link of more than about 8,000 characters, so a longer tex
 `opened D-3 [--text …] [--to …] [--subject …]` records that it was opened, as it was then, and
 `mailed D-3` that the user says it is sent.
 
+**GitHub reviews.** A draft whose `via:` is `GitHub` (`to:` a PR link, `verdict:` `request changes`, `comment` or
+`approve`, `commit:` the one looked at) is a review of that PR (`ghreview.py`). It is taken with Messages off too,
+but not on Windows, whose app has no drafts. One a task and PR: a newer version takes its place, under a
+number of its own, unless you edited it.
+The card goes to `waiting-on-me`. `queue D-3 --verdict request-changes|comment|approve [--text …]` says how
+it goes out; `send` posts it with `gh api` (`POST /repos/O/R/pulls/N/reviews`) on the commit looked at, or on the newest
+when that one is gone (an approval is then refused). A PR that isn't open any more takes only a comment. Then the card is `blocked` on the author
+(still `waiting-on-me` with other questions open) and its log has the link. Sessions on a card that a
+review request made are told this form, and to post nothing themselves.
+
 Only the board sends: `queue` and `send` refuse to run inside a Claude session. This guards against
 mistakes and is not a security boundary, since a program that can read the zuliprc can post anyway. A
 draft is marked as going out before Zulip is called and never retried by itself. One that failed is a
@@ -1215,7 +1227,8 @@ session is told to run `hq
 bind <id>` first — and, for `done: manual`, never to close the task — then the prompt, and hq binds
 it itself once `claude agents --json --all` lists it. One that fails to start is logged on
 the card, which turns waiting-on-me, and counts as an error. The default prompt has the session
-review with /code-review, put its comments on the card and ask before posting anything.
+review with /code-review and write the review to post as a draft on the card (GitHub reviews, above;
+on Windows, put its comments on the card and ask), and post nothing itself.
 
 `done: manual` holds: a session bound to such a card is told so with the protocol; an hq-update
 `status: done` or `abandoned` from it is sent back by the Stop hook (not held over open asks
@@ -1236,7 +1249,7 @@ for a later scan. A PR you have reviewed before is never looked at again by itse
 The review queue is every open PR in those repositories that asks for your review or has had it
 (`--reviewed-by=@me`), by whose move it is. Each scan reads them (one GraphQL request per 20 or so)
 into `<root>/secretary/intake/queue.json`; `hq intake queue [--json]`, and `reviews` in `hq board
---json`, sort them without asking GitHub again. `yours`: an open ask on its card (`answer`), a card
+--json`, sort them without asking GitHub again. `yours`: an open ask or a review draft on its card (`answer`; `behind`: how many commits came after the one the draft is about, `gone` when a force push took that one away), a card
 with nothing under way (`card`), reviewed and since then new commits, an answer from the author or
 another request (`again`), or never reviewed (`first`, with `held` saying why it didn't start:
 `big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it. `author`: reviewed, nothing new.
@@ -1252,6 +1265,15 @@ look began whose card is closed isn't new any more, posted on or not.
 - `hq intake nudge OWNER/REPO#N` drafts a reminder to its author on the Messages page (Messages off:
   prints the text). Nothing is sent.
 - `hq intake set DUTY run=yes|no ask_over=N per_day=N` writes those lines of the section.
+- `hq intake remember M-3` / `decline M-3` answers a rule a session proposed; `hq intake forget DUTY RULE`
+  takes a remembered one away. Not from inside a Claude session.
+
+**What a duty remembers** (`memory.py`). The `## What it remembers` (`## 它记得的`) section of the duty's PROJECT.md is a list,
+`- <rule> <!-- where it came from -->`, given to every session on a card that a review request made. Sessions only
+propose: `remember: <the rule> => <which reviews or answers it comes from>` in an `hq-update`, up to 200 characters.
+One already remembered, waiting or turned down is passed over, and at most 10 wait. Proposals, what was
+turned down, and what you did with the last 20 review drafts (as written, as sent, how it went out) are in
+`<root>/secretary/duty-memory.json`.
 
 `hq intake [scan] [--dry-run] [--json] [--claude PATH]` scans; `--dry-run` lists what it would make.
 The last line sums it up (`github-review: 3 waiting, 1 new task (T-112)`); it exits 1 when a source
@@ -1477,6 +1499,7 @@ and reaches a later one with an import inside the function that needs it.
 | `refs` | canonical URLs and keys, merging refs |
 | `history` | the card budget and HISTORY.md |
 | `projects` | the project registry, PROJECT.md sections, briefs, `hq project` |
+| `memory` | what a duty remembers for its PR reviews |
 | `asks` | the asks ledger and the status it moves |
 | `protocol` | the text a bound session is given |
 | `focus` | the Focus list, new cards |
@@ -1487,6 +1510,7 @@ and reaches a later one with an import inside the function that needs it.
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch`, `house` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links, the housekeeper |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |
+| `ghreview` | a PR review as a draft on its card, and posting it |
 | `finish` | `hq finish` |
 | `worktrees` | `hq worktrees`: sorting, removing and restoring what finished work left behind |
 | `peek`, `onboard`, `status`, `garden`, `reports` | live sessions and Peek, scan/import, status, garden, the secretary's reports |

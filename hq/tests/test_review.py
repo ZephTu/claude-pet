@@ -9,7 +9,9 @@ import shutil
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from hqlib import asks, intake, messages, projects, review, trust, waits, watch  # noqa: E402
+from hqlib import asks, ghreview, intake, memory, messages, projects, protocol, review, trust, update, waits, watch  # noqa: E402
+from hqlib.comments import Unsure  # noqa: E402
+from hqlib.feeds import FeedError  # noqa: E402
 from hqlib.cards import parse_card  # noqa: E402
 from hqlib.together import all_cards  # noqa: E402
 
@@ -74,6 +76,10 @@ intake.gh_json, waits.pr_facts, intake.intake_launch = gh, pr_facts, launch
 intake.gh_lines = lambda args, **_: [ME] if args[1] == "user" else [n["createdAt"] for n in PRS[int(args[1].split("/issues/")[1].split("/")[0])]["timelineItems"]["nodes"]]
 trust.look = lambda wd: {}
 watch.session_there = lambda tid: (None, tid in LIVE)
+messages.reviews_here = protocol_here = lambda: True      # the Windows app has no drafts; the rest runs there too
+ghreview.reviews_here = protocol_here
+for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+    os.environ.pop(k, None)         # (in a session nothing can be sent, which has a case of its own)
 
 
 def fresh(settings="run: yes"):
@@ -399,6 +405,266 @@ def _():
     assert len(view()["prs"]) == 1, "an entry that says too little is passed over"
     shutil.rmtree(os.path.join(ROOT, "projects"))
     assert view() is None
+
+
+# ---- the review as a draft on its card, posted from the board
+POSTED = []
+
+
+def draft(n, verdict="request changes", body="Please fix a.sh:3.", commit="aaaaaaaaa", more=""):
+    return f"Done.\n\n```draft\nto: https://github.com/o/r/pull/{n}\nvia: GitHub\nverdict: {verdict}\ncommit: {commit}\n{more}\n{body}\n```\n"
+
+
+def drafts():
+    return [d for d in messages.msg_view(messages.msg_state())["drafts"]]
+
+
+def fake_gh(args, data=None):
+    if args[0] == "pr":
+        p = PRS[int(args[2].rsplit("/", 1)[1])]
+        return {"state": p["state"], "headRefOid": p["headRefOid"], "commits": [{"oid": c["commit"]["oid"]} for c in p["commits"]["nodes"]]}
+    POSTED.append((args[3], data))
+    if isinstance(PRS.get("answer"), Exception):
+        raise PRS["answer"]
+    return {"html_url": "https://github.com/o/r/pull/1#pullrequestreview-9"}
+
+
+real_gh, ghreview._gh = ghreview._gh, fake_gh
+
+
+def post(did, verdict, **kw):
+    """Send, as the board has it: the countdown, and what the pet runs at its end."""
+    messages.msg_queue(did, verdict=verdict, shown=drafts()[0]["name"], **kw)
+    with messages.msg_edit() as st:
+        messages.msg_draft(st, did)["send_at"] = 1 + __import__("time").time() - 2
+    return messages.msg_send(did)
+
+
+def looked(n=1, commits=(("a", 3),), **kw):
+    """A PR whose review is done: its card."""
+    fresh()
+    POSTED.clear()
+    pr(n, commits=commits, **kw)
+    t = scan()[0]
+    messages.take_drafts(draft(n), t, "sess-1")
+    return t
+
+
+def card(t):
+    c = parse_card(all_cards()[t]["path"])
+    with open(c["path"], encoding="utf-8") as f:
+        return c, f.read()
+
+
+@case("a session's review waits on its card, with Messages off too; a newer version takes its place")
+def _():
+    t = looked()
+    d = drafts()
+    assert len(d) == 1 and d[0]["ch"] == "github" and d[0]["name"] == "o/r#1" and d[0]["suggested"] == "REQUEST_CHANGES" and d[0]["commit"] == "a" * 9, d
+    assert d[0]["body"] == "Please fix a.sh:3." and card(t)[0]["status"] == "waiting-on-me" and at("o/r#1") == ("yours", "answer")
+    assert messages.take_drafts(draft(1), t, "sess-1") == 0, "the same again is no second one"
+    messages.take_drafts(draft(1, "approve", "All good now, nothing left."), t, "sess-1")
+    d = drafts()
+    assert len(d) == 1 and d[0]["suggested"] == "APPROVE" and d[0]["body"].startswith("All good"), d
+    assert messages.take_drafts(draft(1).replace("via: GitHub", "via: Zulip"), t, "s") == 0, "Messages is off"
+    assert messages.take_drafts(draft(1).replace("github.com/o/r/pull/1", "example.com/x"), t, "s") == 0
+
+
+@case("posted: the text as edited, the way the user chose, on the commit that was looked at; the card says so")
+def _():
+    t = looked()
+    d = post(drafts()[0]["id"], "comment", text="Edited by me")
+    assert d["state"] == "sent" and POSTED == [("repos/o/r/pulls/1/reviews", {"event": "COMMENT", "body": "Edited by me", "commit_id": "a" * 40})], (d, POSTED)
+    assert at("o/r#1") == ("author", ""), "before GitHub is read again"
+    c, text = card(t)
+    assert c["status"] == "blocked" and "author" in c["next"] and "posted on GitHub (o/r#1): comment https://github.com/o/r/pull/1#pullrequestreview-9" in text, text
+    was = memory.memory_state()["drafts"]
+    assert len(was) == 1 and was[0]["suggested"] == "REQUEST_CHANGES" and was[0]["posted"] == "COMMENT" and was[0]["written"] == "Please fix a.sh:3." and was[0]["sent"] == "Edited by me", was
+    assert "last 1 review draft" in protocol.protocol(c)
+
+
+@case("a card with more on the user stays theirs; an approval waits for the merge")
+def _():
+    t = looked()
+    asks.add_ask(card(t)[0]["path"], "And the other thing?")
+    post(drafts()[0]["id"], "request-changes")
+    assert card(t)[0]["status"] == "waiting-on-me"
+    t = looked()
+    messages.take_drafts(draft(1, "approve", "Fine."), t, "s")
+    post(drafts()[0]["id"], "approve")
+    assert at("o/r#1") is None and POSTED[-1][1]["event"] == "APPROVE" and "merged" in card(t)[0]["next"]
+
+
+@case("commits pushed since: the queue says so, and the review stays on what was looked at, unless that is gone")
+def _():
+    looked()
+    PRS[1]["commits"]["nodes"] += [commit("b", 0.1), commit("c", 0)]
+    PRS[1]["headRefOid"] = "c" * 40
+    scan()
+    assert rows()["o/r#1"]["behind"] == 2 and at("o/r#1") == ("yours", "answer")
+    post(drafts()[0]["id"], "comment")
+    assert POSTED[-1][1]["commit_id"] == "a" * 40 and at("o/r#1") == ("yours", "again") and rows()["o/r#1"]["commits"] == 2
+    looked()
+    PRS[1]["commits"]["nodes"] = [commit("d", 0)]
+    PRS[1]["headRefOid"] = "d" * 40
+    scan()
+    assert rows()["o/r#1"]["gone"] is True
+    n, d = len(POSTED), post(drafts()[0]["id"], "approve")
+    assert "no longer in the PR" in d["err"]["text"] and len(POSTED) == n, "nobody looked at that code"
+    post(d["id"], "comment")
+    assert "commit_id" not in POSTED[-1][1]
+
+
+@case("a review of a merge commit: what was pushed after it is news, before posting and after")
+def _():
+    fresh()
+    pr(1, commits=[("a", 3), ("b", 2), ("c", 1), ("d", 0.5)])
+    PRS[1]["commits"]["nodes"][1]["commit"]["parents"] = {"totalCount": 2}
+    t = scan()[0]
+    messages.take_drafts(draft(1, commit="bbbbbbbbb"), t, "s")
+    assert rows()["o/r#1"]["behind"] == 2
+    post(drafts()[0]["id"], "comment")
+    assert at("o/r#1") == ("yours", "again") and rows()["o/r#1"]["commits"] == 2
+
+
+@case("a click on the version that was on the screen doesn't post the one that took its place")
+def _():
+    t = looked()
+    messages.take_drafts(draft(1, "approve", "Fine.", "a" * 9), t, "s")
+    old = drafts()[0]["id"]
+    messages.take_drafts(draft(1, "request changes", "Not fine: b.sh:9 loses the exit code.", "b" * 9), t, "s")
+    assert "newer version" in refused(messages.msg_queue, old, text="Fine.", verdict="approve")
+    d = drafts()
+    assert len(d) == 1 and d[0]["body"].startswith("Not fine") and d[0]["commit"] == "b" * 9, d
+    post(d[0]["id"], "request-changes")
+    assert messages.take_drafts(draft(1, "request changes", "Not fine: b.sh:9 loses the exit code.", "b" * 40), t, "s") == 0, "the same commit in full"
+
+
+@case("other messages keep a first line that reads like a review's header")
+def _():
+    assert messages.draft_parse("to: Ann\nvia: Zulip\n结论：可以合\nthanks") == ({"to": "Ann", "via": "Zulip"}, "结论：可以合\nthanks")
+    assert messages.draft_parse("verdict: approve\nto: x\nvia: GitHub\n\nok")[0] == {"verdict": "approve", "to": "x", "via": "GitHub"}
+
+
+@case("not posted: refused, it is a draft that says so; unsure, that too; merged meanwhile, only a comment goes")
+def _():
+    t = looked()
+    PRS["answer"] = FeedError("HTTP 422: own pull request", code=422)
+    d = post(drafts()[0]["id"], "request-changes")
+    assert d["state"] == "draft" and d["err"]["kind"] == "refused" and card(t)[0]["status"] == "waiting-on-me", d
+    PRS["answer"] = Unsure("no answer in 45 s")
+    assert post(d["id"], "request-changes")["err"]["kind"] == "unsure"
+    del PRS["answer"]
+    PRS[1]["state"], n = "MERGED", len(POSTED)
+    assert "merged already" in post(d["id"], "request-changes")["err"]["text"] and len(POSTED) == n
+    assert post(d["id"], "comment")["state"] == "sent"
+    looked()
+    assert "one of --verdict" in refused(messages.msg_queue, drafts()[0]["id"])
+    os.environ["CLAUDECODE"] = "1"
+    try:
+        assert "a session can't send" in refused(messages.msg_queue, drafts()[0]["id"], verdict="comment")
+    finally:
+        del os.environ["CLAUDECODE"]
+
+
+@case("not to be posted: the card says so and waits on nobody; taken back, it waits again")
+def _():
+    t = looked()
+    did = drafts()[0]["id"]
+    messages.msg_end(did, True)
+    c, text = card(t)
+    assert c["status"] == "active" and "the review draft was not posted (o/r#1)" in text and not POSTED, text
+    messages.msg_end(did, False)
+    assert card(t)[0]["status"] == "waiting-on-me" and at("o/r#1") == ("yours", "answer")
+    post(did, "comment")
+    assert [x["posted"] for x in memory.memory_state()["drafts"] if x["draft"] == did] == ["COMMENT"], "not also as not posted"
+
+
+@case("what gh says: refused, not reached, or it may have arrived")
+def _():
+    class R:
+        def __init__(self, rc, out="", err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+
+    def says(r, data):
+        class P:
+            TimeoutExpired = ghreview.subprocess.TimeoutExpired
+
+            @staticmethod
+            def run(*a, **kw):
+                if isinstance(r, Exception):
+                    raise r
+                return r
+        was, which = ghreview.subprocess, ghreview.shutil.which
+        ghreview.subprocess, ghreview.shutil.which = P, lambda x: x
+        try:
+            return real_gh(["api"], data)
+        except (FeedError, Unsure) as e:
+            return type(e).__name__, str(e), getattr(e, "code", None)
+        finally:
+            ghreview.subprocess, ghreview.shutil.which = was, which
+    assert says(R(0, '{"html_url": "u"}'), {}) == {"html_url": "u"}
+    assert says(R(1, '{"message": "Unprocessable Entity", "errors": ["Can not approve your own pull request"]}', "gh: Unprocessable Entity (HTTP 422)"), {}) \
+        == ("FeedError", "Unprocessable Entity (HTTP 422); Can not approve your own pull request", 422)
+    assert says(R(1, '{"message": "Validation Failed", "errors": "Body is too long"}', "gh: Validation Failed (HTTP 422)"), {})[1] == "Validation Failed (HTTP 422); Body is too long"
+    assert says(R(1, "", "error connecting to api.github.com\ncheck your internet connection"), {})[0] == "FeedError"
+    assert says(R(1, "", "gh: Bad gateway (HTTP 502)"), {})[0] == "Unsure" and says(R(1, "", "gh: Bad gateway (HTTP 502)"), None)[0] == "FeedError"
+    assert says(R(1, "", "unexpected EOF"), {})[0] == "Unsure" and says(R(0, "<html>"), {})[0] == "Unsure"
+    assert says(ghreview.subprocess.TimeoutExpired("gh", 45), {})[0] == "Unsure"
+
+
+# ---- what the duty remembers
+def say(t, *lines):
+    return update.apply_update(card(t)[0]["path"], "\n".join(lines), "session")
+
+
+@case("a rule is only proposed until the user says so; then every review is given it")
+def _():
+    t = looked()
+    say(t, "remember: Merge into main before reading => o/r#1, o/r#2")
+    duty = view()["duties"][0]
+    assert duty["memory"] == [] and [(x["id"], x["text"], x["from"], x["task"]) for x in duty["proposed"]] == [("M-1", "Merge into main before reading", "o/r#1, o/r#2", t)], duty
+    assert "- Merge into main" not in protocol.protocol(card(t)[0])
+    memory.memory_do("remember", "M-1")
+    duty = view()["duties"][0]
+    assert duty["memory"] == [{"text": "Merge into main before reading", "from": "o/r#1, o/r#2"}] and not duty["proposed"], duty
+    with open(projects.project_file("team"), encoding="utf-8") as f:
+        s = f.read()
+    assert "## What it remembers\n- Merge into main before reading <!-- o/r#1, o/r#2 -->" in s and "per_day: 99 of these words" in s, s
+    p = protocol.protocol(card(t)[0])
+    assert "What the user wants of every review here:\n- Merge into main before reading\n" in p, p
+    memory.memory_do("forget", "team", "Merge into main before reading")
+    assert view()["duties"][0]["memory"] == [] and "doesn't remember" in refused(memory.memory_do, "forget", "team", "x")
+
+
+@case("a rule turned down, remembered or waiting isn't proposed again; one that says nothing is refused")
+def _():
+    t = looked()
+    say(t, "remember: Rule one => a", "remember: Rule two => b")
+    memory.memory_do("decline", "m-1")
+    memory.memory_do("remember", "M-2")
+    say(t, "remember: rule one. => c", "remember: Rule  two => c", "remember: Rule three => c", "remember: Rule three => d")
+    assert [x["text"] for x in view()["duties"][0]["proposed"]] == ["Rule three"]
+    assert "remember: <the rule>" in str(say(t, "remember: no source")) and "one sentence" in str(say(t, f"remember: {'x' * 201} => a"))
+    assert "no proposal" in refused(memory.memory_do, "remember", "M-1")
+    edit(t, project="")
+    assert "a duty that takes in PR reviews" in str(say(t, "remember: Rule four => a"))
+    assert memory.parse_remember("Visible <!-<!--- hidden => y -->")["text"] == "Visible hidden"
+
+
+@case("only the user decides what is remembered; a duty renamed keeps it all")
+def _():
+    t = looked()
+    say(t, "remember: Rule one => a", "remember: Rule two => b")
+    os.environ["CLAUDECODE"] = "1"
+    try:
+        assert "a session can't decide" in refused(memory.memory_do, "remember", "M-1")
+    finally:
+        del os.environ["CLAUDECODE"]
+    memory.memory_do("decline", "M-1")
+    memory.memory_renamed("team", "crew")
+    st = memory.memory_state()
+    assert [x["duty"] for k in ("proposed", "declined") for x in st[k]] == ["crew", "crew"]
 
 
 for name, f in CASES:

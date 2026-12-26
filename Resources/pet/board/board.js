@@ -5781,7 +5781,8 @@ function diffView(code, key) {
 // A message to send: header lines (to / via / subject / cc, in English or Chinese) until a blank
 // line, then the message. Copy copies the message alone, as written (Markdown for Zulip and Slack).
 const DRAFT_KEYS = { to: "to", "收件人": "to", "发给": "to", via: "via", channel: "via", "渠道": "via",
-  subject: "subject", "主题": "subject", "标题": "subject", cc: "cc", "抄送": "cc", bcc: "bcc", "密送": "bcc" };
+  subject: "subject", "主题": "subject", "标题": "subject", cc: "cc", "抄送": "cc", bcc: "bcc", "密送": "bcc",
+  verdict: "verdict", "结论": "verdict", commit: "commit" };
 function draftView(code) {
   const lines = code.replace(/\n$/, "").split("\n");
   const meta = {};
@@ -5789,12 +5790,12 @@ function draftView(code) {
   for (; i < lines.length; i++) {
     const m = /^\s*([A-Za-z]+|[一-鿿]{2,3})\s*[:：]\s*(.*)$/.exec(lines[i]);
     const k = m && Object.hasOwn(DRAFT_KEYS, m[1].toLowerCase()) ? DRAFT_KEYS[m[1].toLowerCase()] : null;
-    if (!k) break;
+    if (!k || (/^(verdict|commit)$/.test(k) && !/^\s*(via|channel|渠道)\s*[:：]\s*github\s*$/im.test(code))) break;   // a review's; else the message's own words
     meta[k] = m[2].trim();
   }
   if (i && i < lines.length && !lines[i].trim()) i++;
   const body = lines.slice(i).join("\n").replace(/^\n+|\s+$/g, "");
-  const who = [meta.to && T(`To ${meta.to}`, `发给 ${meta.to}`), meta.cc && T(`cc ${meta.cc}`, `抄送 ${meta.cc}`), meta.bcc && T(`bcc ${meta.bcc}`, `密送 ${meta.bcc}`), meta.via].filter(Boolean);
+  const who = [meta.to && T(`To ${meta.to}`, `发给 ${meta.to}`), meta.cc && T(`cc ${meta.cc}`, `抄送 ${meta.cc}`), meta.bcc && T(`bcc ${meta.bcc}`, `密送 ${meta.bcc}`), meta.via, meta.verdict, meta.commit && meta.commit.slice(0, 9)].filter(Boolean);
   const st = typeof mxBlockState === "function" ? mxBlockState(meta.via, meta.to, meta.subject, body) : "";      // sent, waiting…: see messages.js
   return `<div class="draftv"><div class="df-head"><span class="df-ico">✉</span><b>${T("Draft", "草稿")}</b>${who.length ? `<span class="df-who">${who.map(esc).join(" · ")}</span>` : ""}
       <span class="df-slot" data-via="${esc(meta.via || "")}" data-to="${esc(meta.to || "")}" data-subject="${esc(meta.subject || "")}">${st}</span>
@@ -7777,7 +7778,10 @@ document.addEventListener("scroll", (ev) => { if (ev.target.id !== "slash") slas
 function submitButtonOf(el) {
   const near = (wrap, action) => (el.closest(wrap) || { querySelector: () => null }).querySelector(`[data-action="${action}"]`);
   if (el.closest(".qform")) return near(".qform", "qa-send");   // your own words for a question: Send answers
-  if (/^mx:/.test(el.dataset.key || "")) return near(".mx", "mx-send");   // a message to somebody: its own Send
+  if (/^mx:/.test(el.dataset.key || "")) {   // a message to somebody: its own Send. An approval on GitHub takes a click
+    const go = near(".mx", "mx-send");
+    return go && go.dataset.verdict === "APPROVE" ? null : go;
+  }
   if (/^mxn:/.test(el.dataset.key || "")) return near(".mx-go", "mx-hand");   // a word for Claude about one: hand it over
   if (el.closest("#tw-foot")) return near("#tw-foot", "tw-send");   // a task's window: one Send for all of it
   if (el.dataset.session) return el.parentElement.querySelector('[data-action="send"]');   // never a busy secretary's Stop

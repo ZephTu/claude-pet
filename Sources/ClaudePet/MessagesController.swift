@@ -29,9 +29,16 @@ final class MessagesController {
     /// What the page shows: a file hq writes with every change, so reading it starts no process. Without
     /// one, whether there is a zuliprc to turn the page on with; "{}" hides the page.
     static func view() -> String {
-        if let file = viewFile, let text = try? String(contentsOfFile: file, encoding: .utf8) { return text }
+        // (`unused`: a review for GitHub made the file, and the page was never on.)
+        let file = viewFile.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        if let file, viewDoc()?["unused"] == nil { return file }
         let rc = ProcessInfo.processInfo.environment["HQ_ZULIPRC"] ?? NSHomeDirectory() + "/.zuliprc"
-        return BoardEvents.hqRoot() != nil && FileManager.default.fileExists(atPath: rc) ? #"{"on":false}"# : "{}"
+        let there = FileManager.default.fileExists(atPath: rc)
+        if var doc = viewDoc() {
+            doc["unused"] = there
+            return (try? JSONSerialization.data(withJSONObject: doc)).flatMap { String(data: $0, encoding: .utf8) } ?? file ?? "{}"
+        }
+        return BoardEvents.hqRoot() != nil && there ? #"{"on":false}"# : "{}"
     }
 
     private static var viewFile: String? { BoardEvents.hqRoot().map { $0 + "/secretary/messages/view.json" } }
@@ -61,7 +68,7 @@ final class MessagesController {
             if let aim = body["aim"] as? String { options.append("--do=\(aim)") }     // "do" says which operation
             options.append(Self.lang)
         case "lookup": timeout = 90
-        case "edit", "queue", "opened": pass("text", "to", "shown", "subject")
+        case "edit", "queue", "opened": pass("text", "to", "shown", "subject", "verdict")
         case "review":
             guard let claude = await BoardBridge.findClaude() else {
                 return (nil, L("can't find the claude command", "找不到 claude 命令"))
@@ -91,7 +98,8 @@ final class MessagesController {
         try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow) + 0.2))
         let r = await BoardBridge.hq(["messages", "--json", "--", "send", id], timeout: 90)
         await changed()
-        if r.1 != nil { settle(after: 20) }
+        // Cut off while sending, it is freed only after `MSG_STUCK`; with the page off no fetch comes to do it.
+        if r.1 != nil { settle(after: 20); settle(after: 200) }
     }
 
     /// hq turns a countdown nobody finished back into a draft (15 s past its end, `MSG_LATE`), but only when
@@ -99,7 +107,8 @@ final class MessagesController {
     private func settle(after delay: TimeInterval) {
         Task {
             try? await Task.sleep(for: .seconds(delay))
-            guard Self.isOn, BoardBridge.hqInstalled else { return }
+            // (Not only with the page on: a review for GitHub goes out from here too.)
+            guard Self.viewDoc() != nil, BoardBridge.hqInstalled else { return }
             _ = await BoardBridge.hq(["messages", "--json", "--", "settle"], timeout: 30)
             await changed()
         }
