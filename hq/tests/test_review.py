@@ -6,11 +6,10 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from hqlib import intake, messages, projects, review, trust, waits, watch  # noqa: E402
+from hqlib import asks, intake, messages, projects, review, trust, waits, watch  # noqa: E402
 from hqlib.cards import parse_card  # noqa: E402
 from hqlib.together import all_cards  # noqa: E402
 
@@ -304,11 +303,8 @@ def _():
     assert at(a) == ("yours", "again") and at(a, quiet) == ("author", ""), "dealt with on the card"
     quiet[t][0]["event"] = {"status": "new", "calls": True, "commits": 2, "at": ago(0)}
     assert rows(quiet)[a]["commits"] == 2
-    with open(path, encoding="utf-8") as f:
-        s = f.read()
-    from hqlib.asks import read_asks
-    subprocess.run([sys.executable, os.path.join(sys.argv[1], "bin", "hq"), "ask", "add", t, "Post it?"], check=True, stdout=subprocess.DEVNULL)
-    assert read_asks(os.path.dirname(path)) and at(a, quiet) == ("yours", "answer"), s
+    asks.add_ask(path, "Post it?")
+    assert at(a, quiet) == ("yours", "answer")
 
 
 @case("a second look is told what was reviewed and which card did; one open card is enough")
