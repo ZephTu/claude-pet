@@ -1,6 +1,7 @@
 // The duty officer's review queue on the Helpers page (hqlib/review.py works it out): every open PR the
 // user is asked to review or has reviewed, by whose move it is. hq reads GitHub every 10 minutes; what
-// is here comes with the board. Nothing here posts on GitHub.
+// is here comes with the board, and so do the rules its reviews go by (hqlib/memory.py). Nothing here posts
+// on GitHub: a review is posted from its card (messages.js, mxReview).
 // Loaded after helpers.js and uses its rows, and those of board.js, projects.js and settle.js.
 const rq = { busy: new Set(), left: false };
 
@@ -13,7 +14,7 @@ const rqDay = (iso) => esc(dayWord(localDate(iso)));
 // What to say of one PR: [words, needs the user's eye].
 function rqWords(r, duty) {
   const said = [];
-  if (r.group === "yours" && r.why === "answer") said.push(T("Looked at: say what goes to GitHub", "已看完，等你定怎么回"));
+  if (r.group === "yours" && r.why === "answer") said.push(T("Looked at: say what goes to GitHub", "已看完，等你定怎么回") + (r.behind ? T(`; ${r.behind} new commit${r.behind === 1 ? "" : "s"} since`, `；之后又推了 ${r.behind} 个 commit`) : ""));
   if (r.why === "card") said.push(T("Has a card, with nothing under way", "有卡，现在没有在看"));
   if (r.why === "again") {
     const n = [];
@@ -71,7 +72,19 @@ function reviewPanel() {
     ${part("looking", T("Being looked at", "它在看"))}
     ${part("author", T("Waiting for the author", "等作者"))}
     ${left.length ? `<div class="hp-row"><button class="lnk" data-action="rv-left">${rq.left ? T("Hide those left alone", "收起不用管的") : T(`${left.length} left alone`, `不用管的 ${left.length} 个`)}</button></div>${rq.left ? left.map((r) => rqRow(r, dutyOf(r))).join("") : ""}` : ""}` : ""}
-    ${q.duties.map(rqSettings).join("")}`;
+    ${q.duties.map((d) => rqMemory(d) + rqSettings(d)).join("")}`;
+}
+
+// What it remembers: rules it proposes from what the user decided; none counts before they say so.
+function rqMemory(d) {
+  const btn = (act, key, label, cls, set) => `<button class="${cls}" data-action="rv-${act}" data-key="${esc(key)}" ${set ? `data-set="${esc(set)}"` : ""} ${rq.busy.has(set || key) ? "disabled" : ""}>${label}</button>`;
+  const from = (x) => [x.from && T(`From ${esc(x.from)}`, `来自 ${esc(x.from)}`), x.task && relId(x.task)].filter(Boolean).join(" · ");
+  const asks = list(d.proposed), has = list(d.memory);
+  return `${hpHead(T("What it remembers", "它记得的"), asks.length + has.length)}
+    ${hpNote(T("Read before every review. It only proposes; a rule counts once you click Remember. Kept in the duty's PROJECT.md, where you can edit them.", "每次 review 前先读这几条。它只能提议，你点「记住」才算数。存在职责的 PROJECT.md 里，可以直接改。"))}
+    ${asks.map((x) => hpRow(esc(x.text), from(x), `<span class="hp-ctl">${btn("remember", x.id, T("Remember", "记住"), "btn small primary")}${btn("decline", x.id, T("Not so", "不对"), "btn small")}</span>`)).join("")}
+    ${has.map((x) => hpRow(esc(x.text), [T("Remembered", "已记住"), from(x)].filter(Boolean).join(" · "), `<span class="hp-ctl">${btn("forget", d.name, T("Forget", "忘掉"), "lnk", x.text)}</span>`)).join("")}
+    ${asks.length || has.length ? "" : `<div class="hp-row"><div class="hp-t"><small>${T("Nothing yet: it proposes a rule once you have decided the same way twice.", "还没有：你同样的决定做过两次，它才会提议。")}</small></div></div>`}`;
 }
 
 function rqSettings(d) {
@@ -91,7 +104,7 @@ function rqSettings(d) {
 async function reviewAction(d) {
   const act = d.action.slice(3);
   if (act === "left") { rq.left = !rq.left; return render(); }
-  const mark = act === "scan" ? "scan" : d.key || d.p;
+  const mark = act === "scan" ? "scan" : act === "forget" ? d.set : d.key || d.p;
   if (rq.busy.has(mark)) return;
   rq.busy.add(mark);
   render();
@@ -107,6 +120,6 @@ async function reviewAction(d) {
       const r = await apiObj("review-do", { action: "nudge", key: d.key });
       if (r.text) await copyText(r.text, T("Reminder copied: paste it where you talk to them", "催一句的话已复制，粘贴给对方就行")); else toast(T("Drafted on the Messages page: nothing is sent until you do", "起草好了，在「消息」里；你点了才会发"));
     } else if (act === "set") await api("review-do", { action: "set", key: d.p, set: `${d.k}=${d.v}` });
-    else await api("review-do", { action: act, key: d.key });
+    else await api("review-do", Object.assign({ action: act, key: d.key }, d.set ? { set: d.set } : {}));
   } catch (e) { toast(String(e.message || e), true); } finally { rq.busy.delete(mark); render(); refresh(true); }
 }
