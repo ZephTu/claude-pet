@@ -13,7 +13,7 @@ from .sessions import load_state, session_alive, PET_SESSIONS
 from .feeds import site_setting
 from .protocol import todo_key
 from .house import carry_house, house_events, house_log, house_run, house_text, house_told
-from .waits import LOOK_SECONDS, add_wait, carry_waits, drop_wait, reads_as_wait, said_now, waits_events, waits_run, waits_say, waits_text, waits_told, waits_unsaid, waits_view
+from .waits import LOOK_SECONDS, add_wait, carry_waits, drop_wait, reads_as_wait, said_now, waits_run, waits_say, waits_told, waits_unsaid, waits_view
 from .together import all_cards, goes_on_as, hand_text, task_result, TASK_ID_RE, todo_waits_on, wait_problem
 from .autoclose import (
     AUTOCLOSE_GH_PR_RE, autoclose_apply, autoclose_has_after, autoclose_links, autoclose_lookup, autoclose_closed,
@@ -521,8 +521,9 @@ def to_tell(lang="en", skip=()):
         t["ids"].append(_hand_id(h))
         t["text"] += ("\n\n" if t["text"] else "") + hand_text(dict(h, task=card["id"]), lang)
     cards = cards or all_cards()
-    more = [] if "waits" in skip else [(it["task"], it["event"]["id"], waits_text(it, lang)) for it in waits_events(cards)]
-    for tid, i, text in more + [(e["task"], e["id"], house_text(e, lang)) for e in house_events(cards, skip)]:
+    # What is waited for from other people, and a card to close, are the user's to pass on, with a button on the
+    # board: a session told of each push would review work that is still being tried out.
+    for tid, i, text in [(e["task"], e["id"], house_text(e, lang)) for e in house_events(cards, skip) if e["kind"] != "wrap"]:
         sid, live = task_session(tid, state)
         t = next((t for t in out if t["task"] == tid and t["session"] == sid), None)
         if not t:

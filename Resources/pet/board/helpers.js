@@ -47,7 +47,7 @@ function housePanel() {
   const shown = hui.more ? log : log.slice(0, 8);
   return `<p class="hp-lead">${T("Works by rule: no model, no tokens of its own. (A session it tells something takes a turn, as when you write to it.)", "按规则办事，不用模型，自己不花 token。（它告诉 session 一件事，那个 session 会回一轮，和你发消息一样。）")}</p>
     ${part("watch", T("Pass on results", "盯结果"), T("PRs, builds, Jira issues and other tasks a task waits for: its session is told when there is a result", "任务在等的 PR、构建、Jira 单和别的任务，有结果就告诉它的 session"))}
-    ${part("waits", T("What you wait for", "在等什么"), T("A PR you asked changes on, or anything a task waits for from someone: new commits, replies and finished builds are told to its session, and the pet says so", "你要求修改过的 PR，和任务在等别人做的事：有了新 commit、回复或跑完的构建，就告诉它的 session，小猫也说一声"))}
+    ${part("waits", T("What you wait for", "在等什么"), T("A PR you asked changes on, and what a task waits for from someone on a PR, a Jira issue or a Confluence page: the pet says when it is worth another look or time to ask, and you decide whether the session takes it up. The board also says when a card can be closed", "你要求修改过的 PR，和任务在等别人做的事（PR、Jira 单子、Confluence 页面）：值得再看一眼、或该问一次了，小猫说一声，要不要交给 session 由你定；卡片可以收尾时看板上也会写出来"))}
     ${part("wake", T("Bring up dated work", "到点叫醒"), T("A Claude todo with a day: that morning its session is told, or its card gets a button", "带日期的 Claude 待办：那天早上告诉它的 session；session 不在了，卡片上出按钮"))}
     ${part("stale", T("Out-of-date next steps", "卡片过期"), T("“Next” has waited on you for a day, yet nothing on the card is yours to answer or do: its session is asked to put it right", "“下一步”说等你已经一天，卡上却没有要你回答或去做的事：让它的 session 改"))}
     ${ac ? hpRow(T("Tick finished todos", "勾掉办完的待办"), `<span title="${esc(secCloseTip())}">${T("Its PR merged, its issue closed, its build passed", "待办等的 PR 合并了、单子关了、构建过了")}</span>${last ? ` · ${T("last", "上次")} ${ago(last.at)}` : ""}`,
@@ -73,13 +73,14 @@ function soonRow(x) {
     x.status === "new" ? wakeOf(x) + dismissBtn(x.id) : how ? `<span class="hp-tag">${how}</span>` : dismissBtn(x.id));
 }
 function logWords(x) {
-  const t = esc(x.text || ""), how = { done: x.what === "pr" ? T("merged", "已合并") : x.what === "jenkins" ? T("passed", "通过") : T("done", "已完成"), failed: T("failed", "失败"), news: T("has news", "有新进展"),
+  const t = esc(x.text || ""), how = { done: x.what === "pr" ? T("merged", "已合并") : x.what === "jenkins" ? T("passed", "通过") : T("done", "已完成"), failed: T("failed", "失败"), news: T("has news", "有新进展"), due: T("is due to be asked about", "该问一次了"),
     drop: T("given up", "没做成就关了"), late: T("running late", "超时"), none: T("not found", "查不到") }[x.state] || "";
   switch (x.kind) {
     case "tick": return `${x.state === "drop" ? T("Dropped a todo", "把待办标成不做") : T("Ticked a todo", "勾掉了待办")}${T(": ", "：")}${t}`;
     case "back": return `${T("Yours to do now", "可以做了，放回「等你」")}${T(": ", "：")}${t}`;
     case "told": return `${T("Told its session", "告诉了 session")}${T(": ", "：")}${t} ${how}`;
     case "wake": return `${T(`Brought up on its day (${x.day})`, `到日子了（${x.day}），交给了 session`)}${T(": ", "：")}${t}`;
+    case "wrap": return `${T("Told its session the card can probably be closed", "告诉 session：这张卡可以收尾了")}`;
     case "next": return `${T("Asked its session to put “next” right", "让 session 改“下一步”")}${T(": ", "：")}${t}`;
     default: return x.n ? T(`Unbound ${x.n} session${x.n === 1 ? "" : "s"} of finished tasks`, `解绑了 ${x.n} 个已结束任务的 session`) : T("Cleared HQ's own leftovers", "清掉了 HQ 自己的旧数据");
   }

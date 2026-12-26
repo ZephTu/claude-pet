@@ -12,7 +12,8 @@ import re
 from .core import HOME_DIR, LOCK_DIR, OPEN_STATUSES, atomic_write, card_lock, clip, die, hq_root, load_json, local_dt, now_iso
 from .cards import _mark_todo, add_todo, card_todos, find_card, parse_card
 
-# secretary/house.json: {"wakes": {id: told}, "next": {T-n: told}, "tidied": day, "kept": [sessions whose
+# secretary/house.json: {"wakes": {id: told}, "next": {T-n: told}, "wraps": {T-n: told}, "over": {PR: when it
+# was merged or closed}, "tidied": day, "kept": [sessions whose
 # unbinding was undone], "n", "log": [newest last]}.
 # `hq watch run` calls house_run and passes what is to be told on to sessions with its own results;
 # `hq watch sent` comes back here (house_told). Each part can be left out: `--skip waits,wake,stale,tidy`.
@@ -22,6 +23,8 @@ WAKE_DAYS = 7               # a day longer past than this isn't brought up any m
 WAKE_KEEP_DAYS = 60         # how long what was told is remembered once its todo is gone
 NEXT_SECONDS = 86400        # how long a next step may wait on the user with nothing open on them
 TIDY_QUIET_DAYS = 7         # a finished task's session is unbound once it has been quiet this long
+WRAP_QUIET = 7200           # after the last PR was merged and the card last written, before it is called finished
+WRAP_LOOKS_AGAIN = 3600     # an open PR of a card with nothing left to do is looked up again after
 HOUSE_LOG = 100
 
 # ---------------------------------------------------------------- the day a todo is for
@@ -155,6 +158,69 @@ def next_waits(cards):
     return out
 
 
+# ---------------------------------------------------------------- a card with nothing left on it
+def bare_cards(cards):
+    """{T-n: [its PRs]}: open tasks that link PRs, with no todo, ask, date or anything waited for left."""
+    from .asks import read_asks
+    from .refs import REF_URL_RE, canonical_url
+    from .autoclose import AUTOCLOSE_GH_PR_RE
+    from .cards import secretary_task_id
+    from .messages import draft_open, msg_state
+    from .waits import load_waits
+    from .watch import FINAL, load_watch
+    waiting = {it.get("task") for it in load_watch()["items"].values()
+               if not it.get("muted") and (it.get("state") not in FINAL or (it.get("event") or {}).get("status") == "new")}
+    waiting |= {d.get("task") for d in msg_state()["drafts"] if draft_open(d)}
+    waiting |= {it["task"] for it in load_waits()["items"].values() if not (it.get("muted") or it.get("gone") or it.get("off"))}
+    out, sec = {}, secretary_task_id()
+    for tid, m in cards.items():
+        if m.get("status") not in OPEN_STATUSES or tid == sec or m.get("waits") or m.get("watch") or tid in waiting or any(t["state"] == "open" for t in m["todos"]):
+            continue
+        urls = [canonical_url(u) for r in (m.get("refs") if isinstance(m.get("refs"), list) else []) for u in REF_URL_RE.findall(str(r))]
+        prs = sorted({u.lower(): u for u in urls if AUTOCLOSE_GH_PR_RE.match(u)}.values())
+        if prs and not str(m.get("waiting_on_me") or "").strip() and not any(a.get("state") == "open" for a in read_asks(m["dir"])):
+            out[tid] = prs
+    return out
+
+
+def _wrap_id(tid, prs):
+    return f"wrap:{tid}:{hashlib.sha1(' '.join(prs).lower().encode()).hexdigest()[:8]}"
+
+
+def finished_cards(cards, st, now=None):
+    """{T-n: {"id", "prs", "left", "text"}}: of those, the ones whose PRs are all merged or closed, for a
+    while now. An open one that another open card is on (`left`) is that card's to follow."""
+    from .waits import pr_holder
+    t, out = (now or dt.datetime.now()).timestamp(), {}
+    for tid, prs in bare_cards(cards).items():
+        i = _wrap_id(tid, prs)
+        over = lambda u: local_dt((st["over"].get(u.lower()) or {}).get("over"))
+        left = {u: pr_holder(u, cards) for u in prs if (st["over"].get(u.lower()) or {}).get("state") == "OPEN"}
+        left = {u: h for u, h in left.items() if h and h != tid}
+        prs = [u for u in prs if u not in left]
+        ends = [over(u) for u in prs]
+        try:
+            wrote = os.path.getmtime(cards[tid]["path"])
+        except (OSError, KeyError):
+            continue
+        if ends and all(ends) and t - max([wrote] + [e.timestamp() for e in ends]) >= WRAP_QUIET:
+            out[tid] = {"id": i, "prs": prs, "left": left, "text": " ".join(str(cards[tid].get("next") or "").split())}
+    return out
+
+
+def _look_at_ends(cards, st, now):
+    """Looks up the PRs of cards with nothing left on them: {url: {"at", "state", "over"}}. A closed one is looked
+    at again (it may be reopened), and so is, later, one that can't be read."""
+    from .autoclose import pr_states
+    known = lambda u: (st["over"].get(u.lower()) or {})
+    due = lambda u: known(u).get("state") != "MERGED" and (now - (local_dt(known(u).get("at")) or now.replace(year=2000))).total_seconds() >= WRAP_LOOKS_AGAIN
+    urls = sorted({u for prs in bare_cards(cards).values() for u in prs if due(u)})[:40]
+    stamp = now.isoformat(timespec="seconds")
+    found = {u.lower(): d for u, d in pr_states(urls).items()} if urls else {}
+    return {u.lower(): {"at": stamp, "state": d.get("state"), "over": (d.get("mergedAt") or d.get("closedAt")) if d.get("state") in ("MERGED", "CLOSED") else None}
+            if d else dict(known(u), at=stamp) for u in urls for d in [found.get(u.lower())]}
+
+
 # ---------------------------------------------------------------- the state
 def house_path():
     return os.path.join(hq_root(), "secretary", "house.json")
@@ -163,12 +229,14 @@ def house_path():
 def load_house():
     st = load_json(house_path(), {})
     st = st if isinstance(st, dict) else {}
-    for k, t in (("wakes", dict), ("next", dict), ("log", list), ("kept", list)):
+    for k, t in (("wakes", dict), ("next", dict), ("wraps", dict), ("over", dict), ("log", list), ("kept", list)):
         if not isinstance(st.get(k), t):
             st[k] = t()
     st["wakes"] = {i: x for i, x in st["wakes"].items() if isinstance(x, dict) and isinstance(x.get("at"), str)}
     st["next"] = {i: x for i, x in st["next"].items() if isinstance(x, dict) and isinstance(x.get("hash"), str)
                   and (not x.get("status") or isinstance(x.get("at"), str))}
+    st["wraps"] = {i: x for i, x in st["wraps"].items() if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("at"), str)}
+    st["over"] = {u: x for u, x in st["over"].items() if isinstance(x, dict)}
     st["log"] = [x for x in st["log"] if isinstance(x, dict) and isinstance(x.get("kind"), str) and isinstance(x.get("id"), str)]
     st["kept"] = [x for x in st["kept"] if isinstance(x, str)]
     st["n"] = st["n"] if isinstance(st.get("n"), int) else len(st["log"])
@@ -195,7 +263,7 @@ def house_state():
 
 def house_log(kind, **data):
     """One line of the record. Kinds: tick (a todo closed), back (an @me todo that can be done now),
-    told, wake, next, tidy. The board words them (helpers.js), so only what happened is kept."""
+    told, wake, next, wrap, tidy. The board words them (helpers.js), so only what happened is kept."""
     with house_state() as st:
         _log(st, kind, data)
 
@@ -214,8 +282,18 @@ def house_run(skip=(), now=None):
     cards = all_cards()
     days = {} if "wake" in skip else dated_todos(cards)
     waits = {} if "stale" in skip else next_waits(cards)
+    ends = {} if "waits" in skip else _look_at_ends(cards, load_house(), now)
     tidy = False
     with house_state() as st:
+        if "waits" not in skip:
+            linked = {u.lower() for prs in bare_cards(cards).values() for u in prs}
+            st["over"] = {u: x for u, x in dict(st["over"], **ends).items() if u in linked}
+            wraps = finished_cards(cards, st, now)
+            # Told once for the same PRs: what was turned down stays so while the card is open.
+            st["wraps"] = {t: x for t, x in st["wraps"].items() if t in wraps or x.get("status") != "new" and (cards.get(t) or {}).get("status") in OPEN_STATUSES}
+            for t, w in wraps.items():
+                if (st["wraps"].get(t) or {}).get("id") != w["id"]:
+                    st["wraps"][t] = {"id": w["id"], "at": stamp, "status": "new"}
         if "wake" not in skip:
             # What was told or turned down is remembered while its day is near: a task closed and
             # reopened, or a todo ticked and opened again, doesn't bring it up twice.
@@ -250,8 +328,13 @@ def house_events(cards, skip=()):
         days = dated_todos(cards)
         out += [dict(days[i], id=i, kind="day", at=x["at"], text="；".join(days[i]["texts"]))
                 for i, x in st["wakes"].items() if x.get("status") == "new" and i in days]
+    wraps = set()
+    if "waits" not in skip and st["wraps"]:
+        done = finished_cards(cards, st)
+        wraps = {t for t, x in st["wraps"].items() if t in done and done[t]["id"] == x["id"]}      # (say it already, or did)
+        out += [dict(done[t], kind="wrap", task=t, at=x["at"]) for t, x in st["wraps"].items() if x.get("status") == "new" and t in done and done[t]["id"] == x["id"]]
     if "stale" not in skip and any(x.get("status") == "new" for x in st["next"].values()):
-        waits = next_waits(cards)
+        waits = {t: w for t, w in next_waits(cards).items() if t not in wraps}
         out += [{"id": f"next:{t}:{x['hash']}", "kind": "next", "task": t, "at": x["at"], "text": waits[t]["text"]}
                 for t, x in st["next"].items() if x.get("status") == "new" and t in waits and waits[t]["hash"] == x["hash"]]
     return out
@@ -259,6 +342,13 @@ def house_events(cards, skip=()):
 
 def house_text(e, lang="en"):
     zh = lang == "zh"
+    if e["kind"] == "wrap":
+        n = len(e["prs"])
+        left = [(f"PR {u.rsplit('/', 1)[1]} 由 {h} 跟。" if zh else f" {h} is on PR {u.rsplit('/', 1)[1]}.") for u, h in e["left"].items()]
+        return (f"[HQ 可以收尾了] {e['task']} 的 {n} 个 PR 都已合并或关闭，{''.join(left)}卡上没有待办、提问和在等的事。" + (f"“下一步”写着：{e['text']}。" if e["text"] else "") +
+                "核对一下还有没有没记下来的事（要发的消息、要跟进的单子）：有就补成待办；没有就告诉用户这张卡可以关了，由用户决定，不要自己关。" if zh else
+                f"[HQ ready to close?] {e['task']}'s {n} PR{'s are' if n > 1 else ' is'} merged or closed, and the card has no todo, question or anything waited for left.{''.join(left)}" + (f" Its next step says: {e['text']}." if e["text"] else "") +
+                " Check for anything not written down (a message to send, an issue to follow): add it as a todo. If there is nothing, tell the user the card can be closed; closing it is theirs to decide.")
     if e["kind"] == "day":
         late = e["day"] < dt.date.today().isoformat()
         todos = "\n".join(f"- {t}" for t in e["texts"])
@@ -280,7 +370,11 @@ def house_dismiss(ids):
     with house_state() as st:
         for i in ids:
             tid = (i.split(":") + [""])[1]
-            if i in days:
+            if i.startswith("wrap:"):
+                x = st["wraps"].get(tid) or {}
+                if x.get("id") != i:
+                    continue
+            elif i in days:
                 x = st["wakes"].setdefault(i, {"at": now_iso()})
             elif tid in waits and i == f"next:{tid}:{waits[tid]['hash']}":
                 x = st["next"].setdefault(tid, {"hash": waits[tid]["hash"], "since": now_iso()})
@@ -305,20 +399,29 @@ def carry_house(old_id, new_id):
             st["wakes"].setdefault(f"day:{new_id}:" + i.split(":", 2)[2], st["wakes"].pop(i))
         if old_id in st["next"]:
             st["next"].setdefault(new_id, st["next"].pop(old_id))
+        if old_id in st["wraps"]:
+            x = st["wraps"].pop(old_id)
+            st["wraps"].setdefault(new_id, dict(x, id=x["id"].replace(f":{old_id}:", f":{new_id}:", 1)))
 
 
 def house_told(ids, session=None):
     """These were told to a session."""
     from .together import all_cards
-    if not any(i.startswith(("day:", "next:")) for i in ids):
+    if not any(i.startswith(("day:", "next:", "wrap:")) for i in ids):
         return 0
-    es = [e for e in house_events(all_cards()) if e["id"] in ids]
+    cards = all_cards()
+    # A card to close by its id alone: written to in the meantime, it isn't one just now.
+    es = [e for e in house_events(cards) if e["id"] in ids and e["kind"] != "wrap"]
+    es += [{"kind": "wrap", "id": i, "task": t, "text": str(cards[t].get("next") or "")} for i in ids if i.startswith("wrap:") for t in [i.split(":")[1]] if t in cards]
     with house_state() as st:
         for e in es:
-            x = st["wakes"].get(e["id"]) if e["kind"] == "day" else st["next"].get(e["task"])
-            if x and x.get("status") == "new":
+            if e["kind"] == "wrap":
+                st["wraps"].setdefault(e["task"], {"id": e["id"], "at": now_iso(), "status": "new"})
+        for e in es:
+            x = st["wakes"].get(e["id"]) if e["kind"] == "day" else st["wraps" if e["kind"] == "wrap" else "next"].get(e["task"])
+            if x and x.get("status") == "new" and x.get("id", e["id"]) == e["id"]:
                 x.update(status="sent", sent=now_iso(), session=session)
-                _log(st, "wake" if e["kind"] == "day" else "next", {"task": e["task"], "text": clip(e["text"], 200), **({"day": e["day"]} if e["kind"] == "day" else {})})
+                _log(st, "wake" if e["kind"] == "day" else e["kind"], {"task": e["task"], "text": clip(e["text"], 200), **({"day": e["day"]} if e["kind"] == "day" else {})})
     return len(es)
 
 
