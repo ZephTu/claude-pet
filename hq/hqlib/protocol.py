@@ -15,6 +15,10 @@ def protocol(meta, card_shown=False):
     if meta.get("intake") and str(meta.get("intake_done") or "manual") != "auto":
         p = load_project(meta.get("project") or "")
         text += "\n" + INTAKE_MANUAL_DONE[(p or {}).get("lang") or "en"]
+    if meta.get("intake") == "github-review":
+        from .ghreview import REVIEW_RULES, reviews_here
+        from .memory import memory_text
+        text += (REVIEW_RULES if reviews_here() else "") + memory_text(meta)
     if msg_on():
         text += ("\n5. A Zulip message for the user to send: write it as a ```draft block — `to: <name>` (or `#channel > "
                  "topic`), `via: Zulip`, a blank line, the text; ````draft … ```` when the text has a code block of its own. HQ puts it on the task's card on the board, where they "

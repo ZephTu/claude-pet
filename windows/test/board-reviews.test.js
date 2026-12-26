@@ -92,3 +92,13 @@ test("first looks off: their limits aren't shown", () => {
   assert.match(make([]).html(), /At most this many a day/);
   assert.doesNotMatch(make([], { duty: { run: false } }).html(), /At most this many a day/);
 });
+
+test("what it remembers: a proposal asks, a rule can be forgotten, and each button says which", async () => {
+  const b = make([], { duty: { proposed: [{ id: "M-3", text: "Merge <main> first", from: "o/r#1", task: "T-1" }], memory: [{ text: "Say \"must\" once" }] } }), h = b.html();
+  assert.match(h, /Merge &lt;main> first\|From o\/r#1 · T-1\|.*rv-remember" data-key="M-3".*rv-decline" data-key="M-3"/);
+  assert.match(h, /Remembered\|.*rv-forget" data-key="team" data-set="Say &quot;must&quot; once"/);
+  await b.act({ action: "rv-remember", key: "M-3" });
+  await b.act({ action: "rv-forget", key: "team", set: "Say \"must\" once" });
+  assert.deepStrictEqual(b.sent, [["review-do", { action: "remember", key: "M-3" }], ["review-do", { action: "forget", key: "team", set: "Say \"must\" once" }]]);
+  assert.match(make([]).html(), /Nothing yet/);
+});

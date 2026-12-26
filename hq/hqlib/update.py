@@ -265,7 +265,7 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
     count = lambda k, n=1: n and wrote.__setitem__(k, wrote.get(k, 0) + n)
     problems, fields, state = [], {}, []
     adds, marks, changes, logs, refs, dirs, pins = [], [], [], [], [], [], set()
-    watches, unwatches, waits, unwaits = [], [], [], []
+    watches, unwatches, waits, unwaits, rules = [], [], [], [], []
     spins, spun, over = [], None, []
     going = set() if going is None else going       # what the reply has a session started on
     about = None           # the background of the last task: / to: line; False when that one was refused,
@@ -375,6 +375,13 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
                 waits.append(v)
         elif k == "unwait":
             unwaits.append(v)
+        elif k == "remember":
+            from .memory import memory_duty, parse_remember
+            r = parse_remember(v) if memory_duty(parse_card(card)) else "only a task of a duty that takes in PR reviews has something to remember it"
+            if isinstance(r, str):
+                flag(f"`remember: {v}` — {r}")
+            else:
+                rules.append(r)
         elif k in ("to", "to!"):
             from .together import parse_hand
             h = parse_hand(v, parse_card(card)["id"], k == "to!")
@@ -505,6 +512,9 @@ def _apply_update(card, entries, via, closing=None, wrote=None, bad=None, tasks=
         from .waits import add_wait, drop_wait
         count("unwait", sum(drop_wait(card, v, came=True) for v in unwaits))
         count("wait", sum(add_wait(card, v)[1] for v in waits))
+    if rules:
+        from .memory import propose
+        count("remember", sum(propose(meta, r) for r in rules))
     if fields.get("next") is not None and fields["next"] != str(meta.get("next") or ""):
         count("next")
     if "status" in fields:

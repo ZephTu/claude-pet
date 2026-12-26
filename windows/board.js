@@ -730,10 +730,10 @@ async function perform(body, win) {
       // The review queue (as BoardWindow.swift): none of these posts on GitHub.
       const act = str(body, "action"), key = str(body, "key");
       if (act === "scan") return hq(["intake"], 300000);
-      if (!["start", "leave", "unleave", "nudge", "set"].includes(act) || !key) return { error: "unknown review action" };
+      if (!["start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget"].includes(act) || !key) return { error: "unknown review action" };
       const args = ["intake", `--lang=${str(body, "lang") === "zh" ? "zh" : "en"}`];
       if (str(body, "trust") === "yes" && str(body, "folder")) args.push(`--trust=${str(body, "folder")}`);
-      return hq(args.concat(["--", act, key], act === "set" ? [str(body, "set")] : []), 120000);
+      return hq(args.concat(["--", act, key], act === "set" || act === "forget" ? [str(body, "set")] : []), 120000);
     }
     case "worktrees": return hq(["worktrees", "--json", "--", "list"]);
     case "house": return hq(["house", "--json"]);

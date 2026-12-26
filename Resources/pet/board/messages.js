@@ -38,7 +38,7 @@ function takeMessages(text, readNo) {
     const sent = (v.sent || []).find((d) => d.id === id), d = by[id];
     if (d && (d.state === "queued" || d.state === "sending")) continue;
     mx.going.delete(id);
-    if (sent) toast(sent.ch ? T(`Commented on ${sent.name}`, `已评论到 ${sent.name}`) : T(`Sent to ${sent.name}`, `已发给 ${sent.name}`));
+    if (sent) toast(sent.ch === "github" ? T(`On GitHub: ${mxVerdict(sent.verdict)}, ${sent.name}`, `已发到 GitHub：${mxVerdict(sent.verdict)}，${sent.name}`) : sent.ch ? T(`Commented on ${sent.name}`, `已评论到 ${sent.name}`) : T(`Sent to ${sent.name}`, `已发给 ${sent.name}`));
     else if (d && d.err) toast(mxErr(d.err, d.ch), true);
   }
   for (const d of v.drafts || []) if (d.state === "queued" || d.state === "sending") mx.going.add(d.id);
@@ -84,7 +84,7 @@ async function mxKeepTyped(sent, text) {
   refresh();
 }
 // On, or not decided yet (a zuliprc is there): then the page offers it. Turned off: Settings has the switch.
-function messagesTab() { return mx.v.on === true || (mx.v.on === false && !mx.v.convs); }
+function messagesTab() { return mx.v.on === true || (mx.v.on === false && (!mx.v.convs || mx.v.unused === true)); }
 function messagesCount() { return mx.v.on ? (mx.v.convs || []).filter((c) => !c.hand && !mxWaits(c)).length + (mx.v.drafts || []).length : 0; }
 
 // ---- drawing
@@ -341,7 +341,7 @@ function mxAuto(t) {
   return `<label class="mx-auto"><input type="checkbox" data-action="mx-auto" data-task="${esc(t.id)}" ${list(mx.v.auto).includes(t.id) ? "checked" : ""}><span>${T("Give new messages to Claude by itself", "新消息自动交给 Claude")}<small>${T("Zulip messages about this task go to its running session without a click; uses more tokens. Approving, merging and sending still wait for you.",
     "对得上这个任务的 Zulip 消息，session 开着时不用点就开始处理，会多用 token。批准、合并、发消息仍然等你。")}</small></span></label>`;
 }
-const MX_CH = { jira: "Jira", confluence: "Confluence", email: "Email" };
+const MX_CH = { jira: "Jira", confluence: "Confluence", email: "Email", github: "GitHub" };
 // "Bob Li <bob@example.com>, Chen": the addresses, and the names that have none. Rather a name too many
 // among those than one left out without a word.
 function mxAddresses(s) {
@@ -399,10 +399,11 @@ function mxTaskOf(d) {
   const t = d && d.task && d.task !== secId() ? taskById(d.task) : null;
   return t || null;
 }
-const mxOfTask = (t) => (mx.v.on && t.id !== secId() ? (mx.v.drafts || []).filter((d) => d.task === t.id) : []);
+// (A review for GitHub has nothing to do with the page: it shows with that off, too.)
+const mxOfTask = (t) => (t.id !== secId() ? (mx.v.drafts || []).filter((d) => d.task === t.id && (mx.v.on || d.ch === "github")) : []);
 const mxGoing = (d) => d.state === "queued" || d.state === "sending";
 const mxText0 = (key) => ui.drafts[key] ?? ((mx.v.drafts || []).find((d) => `mx:${d.id}` === key) || {}).body ?? "";
-const mxCount = (n) => T(`${n} message${n === 1 ? "" : "s"} to send`, `${n} 条消息等你发出`);
+const mxCount = (ds) => { const n = ds.length; return ds.every((d) => d.ch === "github") ? T(`${n} review${n === 1 ? "" : "s"} to post on GitHub`, `${n} 条 review 等你发到 GitHub`) : T(`${n} message${n === 1 ? "" : "s"} to send`, `${n} 条消息等你发出`); };
 // `busy`: there are questions to answer under it, so none opens by itself. Which one is open is kept until
 // it is gone, picked by `hand` or not: a new draft must not take the place of the one being read, nor the
 // next one open its Send under a click on this one's.
@@ -417,12 +418,12 @@ function mxDock(t, busy) {
   }
   const cur = c && (c.hand || !busy) ? c.id : "";
   // One on its way out shows even when folded: it can still be taken back.
-  return `<div class="tw-out ${!fold && busy && cur ? "pick" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds.length)}${late(cur) ? `<span class="late">${T("written before their newest messages: look at those first", "写在对方的新消息之前，先别急着发")}</span>` : ""}</button></div>
+  return `<div class="tw-out ${!fold && busy && cur ? "pick" : ""}"><div class="tw-ah"><button class="tw-fold" data-action="mx-outfold" data-id="${esc(t.id)}" aria-expanded="${!fold}"><span class="tw">${fold ? "▸" : "▾"}</span>${mxCount(ds)}${late(cur) ? `<span class="late">${T("written before their newest messages: look at those first", "写在对方的新消息之前，先别急着发")}</span>` : ""}</button></div>
     ${ds.map((d) => (mxGoing(d) || (!fold && d.id === cur) ? mxDraft(d, true) : fold ? "" : mxLine(d, T("Edit and send", "改和发送")))).join("")}</div>`;
 }
 function mxOnCard(t) {
-  const n = mxOfTask(t).length, cs = mxFor(t).filter((c) => !mxWaits(c)), m = cs.length && cs[0].msgs.filter((x) => !x.me).pop();
-  return (m ? `<button class="mx-kc in" data-action="mx-open" data-task="${esc(t.id)}">Zulip · ${esc(cs[0].name.split(" ")[0])}${T(": ", "：")}${esc(clipText(mxPlain(m.text), 60))}${cs.length > 1 ? T(` (+${cs.length - 1})`, `（还有 ${cs.length - 1} 条）`) : ""}</button>` : "") + (n ? `<button class="mx-kc" data-action="mx-open" data-task="${esc(t.id)}">✉ ${mxCount(n)}</button>` : "");
+  const ds = mxOfTask(t), cs = mxFor(t).filter((c) => !mxWaits(c)), m = cs.length && cs[0].msgs.filter((x) => !x.me).pop();
+  return (m ? `<button class="mx-kc in" data-action="mx-open" data-task="${esc(t.id)}">Zulip · ${esc(cs[0].name.split(" ")[0])}${T(": ", "：")}${esc(clipText(mxPlain(m.text), 60))}${cs.length > 1 ? T(` (+${cs.length - 1})`, `（还有 ${cs.length - 1} 条）`) : ""}</button>` : "") + (ds.length ? `<button class="mx-kc" data-action="mx-open" data-task="${esc(t.id)}">✉ ${mxCount(ds)}</button>` : "");
 }
 // A draft as one line; a click opens it where it is edited.
 function mxLine(d, go) {
@@ -433,12 +434,12 @@ function mxLine(d, go) {
 }
 // The draft a ```draft block in a conversation became: found by where it goes and the words the session
 // wrote. None for a block of before the page was on, an older version, or one long gone.
-const MX_VIA = { zulip: "", jira: "jira", confluence: "confluence", email: "email", "e-mail": "email", mail: "email", gmail: "email", "邮件": "email" };      // messages.py, MSG_VIA
+const MX_VIA = { zulip: "", jira: "jira", confluence: "confluence", email: "email", "e-mail": "email", mail: "email", gmail: "email", "邮件": "email", github: "github" };      // messages.py, MSG_VIA
 const mxFlat = (s) => String(s || "").replace(/[ \t\n\r\f\v\u00a0\u3000]+/g, " ").replace(/^ | $/g, "");      // messages.py, text_hash
 const mxName = (s) => mxFlat(String(s || "").replace(/\*\*|@/g, "")).toLowerCase();      // messages.py, msg_norm
 function mxBlockDraft(via, to, subject, body) {
   const key = String(via || "").toLowerCase(), ch = Object.hasOwn(MX_VIA, key) ? MX_VIA[key] : undefined, v = mx.v;
-  if (!v.on || ch === undefined || !to || !body.trim()) return null;
+  if (!(v.on || ch === "github") || ch === undefined || !to || !body.trim()) return null;
   const was = hashText(mxFlat(body));
   const fits = [...(v.drafts || []), ...(v.sent || []), ...(v.dropped || [])].filter((d) => d.was === was && (d.ch || "") === ch
     && mxName(d.asked ?? d.name) === mxName(to) && (ch !== "email" || mxName(d.first_subject ?? d.subject) === mxName(subject)));
@@ -459,18 +460,33 @@ function mxPaintBlocks() {
     if (el.drawn !== html) { el.drawn = html; el.innerHTML = html; }
   }
 }
+// A review of a pull request: how it goes out is the button that is clicked, the session's own word first.
+const mxVerdict = (v) => ({ REQUEST_CHANGES: "Request changes", COMMENT: T("comment only", "只发评论"), APPROVE: T("Approve", "批准") }[v] || "");
+function mxReview(d, from) {
+  const id = esc(d.id), key = `mx:${d.id}`, text = ui.drafts[key] ?? d.body, said = d.suggested || "COMMENT", off = !text.trim() || mx.busy.has(d.id);
+  const go = { REQUEST_CHANGES: T("Request changes", "提 Request changes"), COMMENT: T("Comment only", "只发评论"), APPROVE: T("Approve", "批准") };
+  const row = typeof reviews === "function" ? list((reviews() || {}).prs).find((r) => r.key.toLowerCase() === d.name.toLowerCase()) : null, n = row && row.behind, gone = row && row.gone;
+  const link = d.to && d.to.url, outcome = { REQUEST_CHANGES: T("change it first", "先改再合"), COMMENT: T("comments, nothing that must change", "有意见，没有必须改的"), APPROVE: T("good to merge", "可以合") }[said];
+  const btn = (v) => `<button class="btn small ${v === said ? "primary" : ""}" data-action="mx-send" data-verdict="${v}" data-id="${id}" data-name="${esc(d.name)}" data-ch="github" ${off ? "disabled" : ""}>${go[v]}${v === said ? T(" (recommended)", "（推荐）") : ""}</button>`;
+  return `<article class="mx" id="mxd-${id}"><div class="mx-top"><span class="mx-ch">GitHub</span><b>${T("Outcome", "结论")}${T(": ", "：")}${outcome}</b></div>
+    <div class="mx-where"><a href="${webHref(link)}" data-action="link" data-url="${esc(link)}">${esc(d.name)}</a>${d.commit ? ` · ${T("looked at commit", "看的是 commit")} <code>${esc(d.commit.slice(0, 9))}</code>` : ""}</div>
+    ${gone ? `<div class="mx-warn">${T("The author has rewritten the PR since: the commit this is about is no longer in it. Have it looked at again before you approve", "写完之后作者重写了提交（force push），这段说的那个 commit 已经不在 PR 里了。要批准，先让它再看一遍")}</div>` : n ? `<div class="mx-warn">${T(`The author has pushed ${n} commit${n === 1 ? "" : "s"} since: this is about the older code`, `写完之后作者又推了 ${n} 个 commit，这段说的是之前的代码`)}</div>` : ""}${d.err ? `<div class="mx-warn bad">${esc(mxErr(d.err, d.ch))}</div>` : ""}
+    <textarea class="grow" data-key="${esc(key)}" rows="4" aria-label="${T("The review for", "要发的 review：")} ${esc(d.name)}" placeholder="${T("What goes to GitHub…", "要发到 GitHub 的内容…")}">${esc(text)}</textarea>
+    <div class="mx-row">${[...new Set([said, "COMMENT", ...(said === "COMMENT" ? ["REQUEST_CHANGES"] : [])])].map(btn).join("")}<button class="btn small" data-action="mx-drop" data-id="${id}">${T("Don't post", "先不发")}</button><span class="src">${from || T("posted as it stands here", "发的就是这段文字")}</span></div></article>`;
+}
 // `inTask`: in its task's window, where whose it is needs no saying.
 function mxDraft(d, inTask) {
   const id = esc(d.id), going = d.state === "queued" || d.state === "sending";
-  const head = `<div class="mx-top"><span class="mx-ch">${MX_CH[d.ch] || "Zulip"}</span><b title="${esc(d.name)}">${esc(d.name)}</b>${going ? "" : `<button class="btn small ghost end" data-action="mx-drop" data-id="${id}">${T("Discard", "丢掉")}</button>`}</div>${d.to && d.to.url ? `<div class="mx-where">${T("Comment", "评论")} · <a href="${webHref(d.to.url)}" data-action="link" data-url="${esc(d.to.url)}">${esc(d.to.title)}</a></div>` : ""}`;
+  const head = `<div class="mx-top"><span class="mx-ch">${MX_CH[d.ch] || "Zulip"}</span><b title="${esc(d.name)}">${esc(d.name)}</b>${going ? "" : `<button class="btn small ghost end" data-action="mx-drop" data-id="${id}">${T("Discard", "丢掉")}</button>`}</div>${d.to && d.to.url ? `<div class="mx-where">${d.ch === "github" ? "" : `${T("Comment", "评论")} · `}<a href="${webHref(d.to.url)}" data-action="link" data-url="${esc(d.to.url)}">${esc(d.to.title || d.to.url)}</a></div>` : ""}`;
   if (going) {
     return `<article class="mx" id="mxd-${id}">${head}<div class="mx-body">${esc(d.body)}</div><div class="mx-row">${d.state === "queued"
-      ? `<button class="btn small primary" data-action="mx-undo" data-id="${id}">${T("Take back", "撤回")}</button>` : ""}<span class="mx-st run" data-mxleft="${d.state === "queued" ? d.send_at : 0}">${mxLeft(d.state === "queued" ? d.send_at : 0)}</span></div></article>`;
+      ? `<button class="btn small primary" data-action="mx-undo" data-id="${id}">${T("Take back", "撤回")}</button>` : ""}${d.ch === "github" ? `<b>${mxVerdict(d.verdict)}</b>` : ""}<span class="mx-st run" data-mxleft="${d.state === "queued" ? d.send_at : 0}">${mxLeft(d.state === "queued" ? d.send_at : 0)}</span></div></article>`;
   }
   const key = `mx:${d.id}`, text = ui.drafts[key] ?? d.body, toKey = `mxto:${d.id}`, to = d.to ? d.name : ui.drafts[toKey] ?? d.name;
   const from = d.by === "me" ? T("written by you", "你写的") : d.by === "claude" ? T("drafted by Claude", "Claude 起草") : d.by === "hq" ? T("a reminder, from the review queue", "催一句，来自 review 队列")
     : inTask ? "" : `<button class="linkish" data-action="goto" data-task="${esc(d.task || "")}">${T(`from ${esc(d.task || "")}'s session`, `${esc(d.task || "")} 的 session`)}</button>`;
   if (d.ch === "email") return mxMail(d, head, from);
+  if (d.ch === "github") return mxReview(d, from);
   return `<article class="mx" id="mxd-${id}">${head}
     ${d.late ? `<div class="mx-warn">${d.late.n > 1 ? T(`${d.late.n} more messages came in after this was written, the last: “${esc(d.late.text)}”`, `写完草稿后，对方又发了 ${d.late.n} 条，最后一条：“${esc(d.late.text)}”`)
       : T(`Another message came in after this was written: “${esc(d.late.text)}”`, `写完草稿后，对方又发了一条：“${esc(d.late.text)}”`)}</div>` : ""}${d.fixed ? `<div class="mx-warn">${d.fixed.n > 1 ? T(`${d.fixed.n} messages were edited after this was written; the last now says: “${esc(d.fixed.text)}”`, `写完草稿后，对方改过前面的 ${d.fixed.n} 条消息，最后一条现在是：“${esc(d.fixed.text)}”`)
@@ -575,7 +591,7 @@ function mxKeepBox(box, page) {
 }
 // The Send button says what the boxes beside it do.
 function mxCheckSend(card) {
-  const send = card.querySelector('[data-action="mx-send"]'), to = card.querySelector("input"), mail = card.querySelector('[data-action="mx-mail"]');
+  const sends = card.querySelectorAll('[data-action="mx-send"]'), send = sends[0], to = card.querySelector("input"), mail = card.querySelector('[data-action="mx-mail"]');
   if (mail) {
     const lost = card.querySelector(".mx-lost");
     lost.textContent = mxNoAddress(to.value, lost.dataset.cc, lost.dataset.bcc);
@@ -583,7 +599,7 @@ function mxCheckSend(card) {
   }
   if (!send) return;
   if (to) { send.dataset.name = to.value; send.innerHTML = mxSendTo(to.value, send.dataset.ch); }
-  send.disabled = mx.busy.has(send.dataset.id) || !card.querySelector("textarea").value.trim() || !send.dataset.name.trim();
+  for (const b of sends) b.disabled = mx.busy.has(b.dataset.id) || !card.querySelector("textarea").value.trim() || !b.dataset.name.trim();
 }
 
 // ---- doing
@@ -705,7 +721,7 @@ async function messagesAction(d, el) {
     case "mx-back": return mxDone("back", { id });
     case "mx-drop":
       await mxSave(id);     // Undo brings back what was typed too
-      return mxDone("drop", { id }, T("Draft discarded", "草稿丢掉了"), () => mxDone("restore", { id }));
+      return mxDone("drop", { id }, ((mx.v.drafts || []).find((d) => d.id === id) || {}).ch === "github" ? T("Not posted; the card says so", "没有发，卡片上记了一笔") : T("Draft discarded", "草稿丢掉了"), () => mxDone("restore", { id }));
     case "mx-send": {
       const card = el.closest(".mx"), box = card.querySelector("textarea"), who = card.querySelector("input"), key = `mx:${id}`;
       const text = box.value, shown = el.dataset.name;      // as on screen, not as in mx.v
@@ -715,7 +731,7 @@ async function messagesAction(d, el) {
       delete mx.save[id];
       return mxBusy(id, "send", async () => {
         await mx.saving[id];      // one under way must not land after this text
-        const r = await mxAct("queue", Object.assign({ id, text, shown }, who ? { to: shown } : {}));
+        const r = await mxAct("queue", Object.assign({ id, text, shown }, who ? { to: shown } : {}, el.dataset.verdict ? { verdict: el.dataset.verdict } : {}));
         mx.savedNo[id] = ui.readNo;     // its text stays in ui.drafts until a later read has it
         if (r.to) delete ui.drafts[`mxto:${id}`];
         saveDrafts();

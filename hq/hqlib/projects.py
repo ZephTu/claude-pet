@@ -81,13 +81,14 @@ PROJECT_SECTIONS = {            # heading words (either language; "A / B" headin
     "done_when": re.compile(r"^(?:done when|healthy when|完成标准|健康标准)$", re.I),
     "templates": re.compile(r"^(?:templates|task templates|常见的活|模板)$", re.I),
     "intake": re.compile(r"^(?:auto intake|comes in by itself|自动来活)$", re.I),
+    "memory": re.compile(r"^(?:what it remembers|它记得的)$", re.I),
     "brief": re.compile(r"^(?:brief|project brief|简报|项目简报)$", re.I),
 }
 # The heading a section gets when `hq project section` writes one the file doesn't have yet
 # (in the file's language): {key: (zh, en)}; done_when depends on the kind.
 PROJECT_HEADINGS = {"goal": ("目标", "Goal"), "out": ("不管", "Out of scope"),
                     "done_when": ("完成标准", "Done when"), "templates": ("常见的活", "Templates"),
-                    "intake": ("自动来活", "Auto intake"), "brief": ("简报", "Brief")}
+                    "intake": ("自动来活", "Auto intake"), "memory": ("它记得的", "What it remembers"), "brief": ("简报", "Brief")}
 DUTY_HEALTH_HEADING = ("健康标准", "Healthy when")
 PROJECT_END_RE = re.compile(r"^(?:log|decision log|decisions|决策记录|日志)$", re.I)
 PROJECT_SET_KEYS = ("title", "kind", "status", "due", "jira", "fixVersions", "parent", "phases", "auto")
@@ -99,7 +100,7 @@ AUTO_SOURCES = ("qahub-ci", "github-review", "jira-filter")
 OUT_LINE_RE = re.compile(r"^\s*(?:不管|out of scope)\s*[:：]\s*(.+)$", re.I)
 # Sections added after briefs were in use: inside a brief, a "## Templates" is the brief's own
 # heading, not the start of one of these.
-LATE_SECTIONS = ("out", "templates", "intake")
+LATE_SECTIONS = ("out", "templates", "intake", "memory")
 CRIT_RE = re.compile(r"^(\s*)[-*] (?:\[([ xX])\] )?(.*\S)\s*$")
 BRIEF_CHARS = 2000              # of the brief a session is given; the rest: read PROJECT.md
 
@@ -284,6 +285,22 @@ def as_list(v):
     return [x.strip() for x in str(v or "").split(",") if x.strip()]
 
 
+MEMORY_FROM_RE = re.compile(r"\s*<!--\s*(.*?)\s*-->\s*$")
+
+
+def memory_rules(raw):
+    """[{text, from}] of the section as written: a rule a bullet, where it came from in a comment after it."""
+    out = []
+    for line in str(raw or "").split("\n"):
+        m = re.match(r"^\s*[-*]\s+(.*\S)", line)
+        if m:
+            src = MEMORY_FROM_RE.search(m[1])
+            text = re.sub(r"<!--.*?-->", "", m[1]).strip()
+            if text:
+                out.append({"text": text, **({"from": src[1]} if src and src[1] else {})})
+    return out
+
+
 def load_project(name):
     """What PROJECT.md says about a project, or None when it has none."""
     path = project_file(name)
@@ -315,7 +332,7 @@ def load_project(name):
             "goal": goal, "out": out, "done_when": sec.get("done_when", ""),
             "criteria": project_criteria(sec.get("done_when", "")),
             "templates": project_templates(sec.get("templates", "")),
-            "intake": project_intake(intake_raw),
+            "intake": project_intake(intake_raw), "memory": memory_rules(raw.get("memory", "")),
             "lang": "zh" if re.search(r"^## .*[\u4e00-\u9fff]", body, re.M) else "en",
             "brief": sec.get("brief", ""), "raw": raw}
 
@@ -326,7 +343,7 @@ def project_info(pr, icon=False):
     p = load_project(pr["name"])
     base = {"title": "", "kind": "", "status": "active", "due": "", "jira": [], "fixVersions": [],
             "updated": "", "parent": "", "phases": [], "auto": [], "goal": "", "out": "", "done_when": "",
-            "criteria": [], "templates": [], "intake": {}, "lang": "", "raw": {}, "brief": "", "file": None}
+            "criteria": [], "templates": [], "intake": {}, "memory": [], "lang": "", "raw": {}, "brief": "", "file": None}
     return {**base, **(p or {}), "name": pr["name"], "paths": pr.get("paths", []), "defined": bool(p),
             "icon": project_icon(pr["name"]) if icon else None}
 
@@ -922,6 +939,8 @@ def cmd_project(args):
         else:
             save_projects(projects + [{"name": new, "paths": []}])
         reparent(name, new, [n for n in names if n != name])
+        from .memory import memory_renamed
+        memory_renamed(name, new)
         print(f"renamed {name!r} → {new!r} ({relabel('project', name, new, 'project renamed')} task(s) updated)")
     elif a == "remove":
         n_used = usage.get(name, 0)
