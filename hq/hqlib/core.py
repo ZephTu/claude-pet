@@ -306,25 +306,27 @@ def atomic_write(path, text):
         raise
 
 
-def read_text(path):
+def read_text(path, errors=None):
     """A file's text. On Windows, opening a file just as another process replaces it (atomic_write
     above, under a lock this reader doesn't hold — a hook reading the card while another hook writes
     it) fails with PermissionError for a moment: wait that out, as atomic_write waits for readers."""
     if os.name == "nt":
         for _ in range(100):
             try:
-                with open(path, encoding="utf-8") as f:
+                with open(path, encoding="utf-8", errors=errors) as f:
                     return f.read()
             except PermissionError:
                 time.sleep(0.02)
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors=errors) as f:
         return f.read()
 
 
 def load_json(path, default):
+    """A JSON file's content, `default` when there is none or it is damaged. Read with read_text: on Windows
+    a file being replaced must not pass for a missing one (a session would look unbound, and what its
+    reply asked or wrote would be left out)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(path))
     except (OSError, ValueError):
         return default
 

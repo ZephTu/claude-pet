@@ -6,12 +6,19 @@ import os
 import re
 import time
 
-from .core import atomic_write, HOME_DIR, load_json, now_iso, STATE, strip_hq_blocks
+from .core import atomic_write, HOME_DIR, load_json, now_iso, read_text, STATE, strip_hq_blocks
 
 
 # ---------------------------------------------------------------- session state
 def load_state():
-    return load_json(STATE, {})
+    """The bindings. A file that is there and can't be opened is an error, not "none": whoever changes them
+    writes back what was read here, and would unbind every session."""
+    try:
+        return json.loads(read_text(STATE))
+    except PermissionError:
+        raise
+    except (OSError, ValueError):
+        return {}
 
 
 def save_state(state):

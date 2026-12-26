@@ -9,7 +9,7 @@ import sys
 import time
 
 from .core import (CONFIG, HOME_DIR, HQ_BIN, LOCK_DIR, OPEN_STATUSES, STATE, atomic_write, card_lock, die, gist,
-                   hq_root, load_json, local_time)
+                   hq_root, load_json, local_time, read_text)
 from .sessions import PET_SESSIONS, load_state, save_state, session_alive, state_lock
 from .cards import card_paths, parse_card
 from .projects import load_projects, projects_dir
@@ -255,7 +255,7 @@ def gather_doctor(days=DOCTOR_DAYS):
     # Bindings.
     raw = None
     try:
-        raw = json.load(open(STATE, encoding="utf-8")) if os.path.exists(STATE) else {}
+        raw = json.loads(read_text(STATE)) if os.path.exists(STATE) else {}
         if not isinstance(raw, dict):
             raise ValueError("not a JSON object")
     except (OSError, ValueError) as e:
