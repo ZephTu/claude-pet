@@ -102,7 +102,7 @@ function progress(pr) {
 const bigProg = (p) => (p.n ? `<div class="bigprog" title="${esc(p.what)}"><span class="bar"><i style="width:${Math.round(100 * p.d / p.n)}%"></i></span>${p.d}/${p.n}</div>` : "");
 
 // ------------------------------------------------------------------ the list
-// The tasks a card names: waiting on you, then running — up to CARD_TASKS, then "+N more" (a click
+// The tasks a card names: waiting on you, then running (with something for you first) — up to CARD_TASKS, then "+N more" (a click
 // there opens the project). The other lanes are only counted. The order holds while the pointer
 // is over the list (steady()), so a refresh doesn't move the line you are about to click.
 const CARD_TASKS = 4;
@@ -110,7 +110,7 @@ const CARD_LANES = ["you", "run"];
 function cardTasks(name, open) {
   const key = `plist:t:${name}`;
   const pick = steady(key, open.filter((t) => CARD_LANES.includes(lane(t))),
-    (a, b, was) => CARD_LANES.indexOf(lane(a)) - CARD_LANES.indexOf(lane(b)) || laneOrder(a, b, was));
+    (a, b, was) => CARD_LANES.indexOf(lane(a)) - CARD_LANES.indexOf(lane(b)) || !forYou(a) - !forYou(b) || laneOrder(a, b, was));
   if (!pick.length) return "";
   const shown = pick.slice(0, CARD_TASKS), more = pick.length - shown.length;
   return `<div class="ptasks" data-okey="${esc(key)}">${shown.map((t) => { const l = lane(t);

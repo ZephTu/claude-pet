@@ -3043,7 +3043,7 @@ function filterNote(shown, total) {
 const LANES = ["you", "run", "ready", "blocked"];
 const LANE_NAME = { you: T("Needs you", "等你"), run: T("Running", "在跑"), ready: T("Ready", "待推进"), blocked: T("Blocked", "等别人"), done: T("Recently done", "最近完成") };
 const LANE_HINT = {
-  you: T("Something you can do now, with nothing running", "你现在能动手的，又没有 session 在跑"),
+  you: T("Something you can do now, or a session stopped for you", "你现在能动手的，或 session 停下来等你"),
   run: T("A session is working on it, or something it started runs in the background", "有 session 在干活，或它起的东西还在后台跑"),
   ready: T("Nothing running — start or resume a session", "没在跑——开一个或接上 session"),
   blocked: T("Waiting on someone or something else", "在等别人或别的事"),
@@ -3262,7 +3262,7 @@ function kcReplyBox(t) {
 const owedIn = (items) => items.filter((t) => lane(t) === "run" && forYou(t)).length;
 function laneHead(ln, items) {
   const n = items.length, owed = ln === "run" ? owedIn(items) : 0;
-  return `<div class="lane-h l-${ln}" title="${esc(LANE_HINT[ln])}"><span class="ld"></span><span class="name">${LANE_NAME[ln]}</span><span class="cnt">${n}</span>${owed ? `<span class="owed" title="${T("These have something for you to do now", "这些卡有你现在能动手的事")}">${T(`${owed} with something for you`, `${owed} 张有事等你`)}</span>` : ""}</div>`;
+  return `<div class="lane-h l-${ln}" title="${esc(LANE_HINT[ln])}"><span class="ld"></span><span class="name">${LANE_NAME[ln]}</span><span class="cnt">${n}</span>${owed ? `<span class="owed" title="${T("These have something for you to do now", "这些卡有你现在能动手的事")}">${T(`${owed} for you`, `${owed} 张有事等你`)}</span>` : ""}</div>`;
 }
 function laneCol(ln, items, opt = {}) {
   return `<section class="lane l-${ln}${opt.fold && !items.length ? " slim" : ""}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items)}

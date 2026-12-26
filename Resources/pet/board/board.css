@@ -399,7 +399,8 @@ select.place { max-width: 100px; }
 .stag.active, .stag.running { color: var(--teal); }
 .stag.needs { color: var(--amber); border-color: currentColor; }
 .lane-h .owed, .ptask .owed { color: var(--amber); font-size: 11.5px; white-space: nowrap; flex: none; }
-.lane-h .owed { margin-left: auto; }
+.lane-h .owed { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) { .swim-cols .lane-h .owed { display: none; } }   /* four heads side by side: the cards say it */
 /* task body */
 .row.nowrap { flex-wrap: nowrap; }
 .row.nowrap input { flex: 1; min-width: 0; }
