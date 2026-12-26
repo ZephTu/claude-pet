@@ -62,7 +62,7 @@ log: <a decision and why>
 chose: <what you settled without asking, why, and what else it could have been>
 ref: <short title> <full URL>
 watch: <PR, Jenkins build or Jira link, or a task: T-n> ~12h => <what to do once it has a result>
-wait: @Name <what they are to do> <the PR it is about> => <what to do once they have>
+wait: @Name <what they are to do> <the PR, Jira issue or Confluence page it is about> ~01-09 => <what to do once they have>
 workdir: <absolute path you started working in>
 project: <an existing project's name — only to move the task to it>
 task: <title of a new task> => <why it came up, what done looks like> => <its first step>
@@ -87,9 +87,11 @@ background: <what whoever takes up the `task:` or `to:` line above has to know; 
    Waiting on a build, a PR, an issue or another task: write `watch:` (`~12h`, how long it should take, is
    optional) instead of polling or asking the user to report back. HQ looks every few minutes and
    sends you a message when it finishes, fails or runs far too long. `unwatch: <link>` stops it.
-   Waiting for a person to act (change their PR, answer a comment, rerun its tests): write `wait:`. HQ
-   tells you when there are new commits, replies or builds on that PR; one the user asked changes on is
-   waited for without a line. Whatever has no PR link is only listed. Once it has come: `unwait: <link>`.
+   Waiting for a person to act (change their PR, answer, fix an issue, rerun tests): write `wait:`, one
+   line per thing. HQ looks for new commits, replies and builds on that PR; a Jira issue's status,
+   comments and the PRs that name it; a page's edits and comments. It tells the user, who decides when
+   you are to look: you get a message then. A PR the user asked changes on is waited for without a line. `~01-09` (optional) is the day to ask them again; what has no such link
+   gets one three days on. Once it has come: `unwait: <link, or its words>`.
    Before `status: done` or `abandoned`, settle the card's open todos: `done:`, `drop:`, or tell
    the user what is left.
 2. An ask is only for an answer you are blocked on and only the user can give: a choice that is

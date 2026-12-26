@@ -3162,19 +3162,19 @@ wq() { env PATH="$(pd "$WT/bin"):$PATH" WT_PR="$WT/pr.json" HQ_JENKINS_SITE= HQ_
 wpr quiet; wq watch --json --skip watch,wake,stale,tidy run | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["tell"]==[] and r["say"]==[] and r["asked"]==1, r' \
   && grep -q 'number:51' "$WT/pr.json.asked" && ok "watch run looks at what is waited for, and says nothing when nothing happened" || fail "waits quiet"
 wpr reply; wq watch --json --skip watch,wake,stale,tidy run > "$WT/w.json"
-python3 - "$WT/w.json" "$WA" <<'PY' && ok "watch run: news on what is waited for, for the session and one line for the pet" || fail "waits news: $(cat "$WT/w.json")"
+python3 - "$WT/w.json" "$WA" <<'PY' && ok "watch run: news on what is waited for: one line for the pet, and no session told by itself" || fail "waits news: $(cat "$WT/w.json")"
 import json, sys
-r = json.load(open(sys.argv[1])); t, = r["tell"]
-assert t["task"] == sys.argv[2] and t["session"] == "sess-wait" and "What you were to do: check the numbers" in t["text"] and "the user's review was asked for again" in t["text"], t
+r = json.load(open(sys.argv[1]))
+assert r["tell"] == [], r
 assert [x["task"] for x in r["say"]] == [sys.argv[2]] and r["say"][0]["text"].startswith(sys.argv[2] + ": PR r#51: "), r
-open(sys.argv[1] + ".id", "w").write(t["ids"][0])
 PY
 "$HQ" board --json | python3 -c '
 import json, sys
 w, = next(x for x in json.load(sys.stdin)["tasks"] if x["id"] == sys.argv[1])["watch"]
-assert w["kind"] == "wait" and w["who"] == "Ann" and w["what"] == "rerun the tests" and w["event"]["status"] == "new" and "你要做的：check the numbers" in w["msg"]["zh"], w' "$WA" && ok "board --json: what a task waits for, with its news" || fail "waits board"
-[ "$("$HQ" watch seen "$(tr -d '\r' < "$WT/w.json.id")" | tr -d '\r')" = "1 seen" ] && wq watch --json --skip watch,wake,stale,tidy pending | python3 -c 'import json,sys; assert json.load(sys.stdin)["tell"]==[]' \
-  && ok "hq watch seen: news the user has read is told to nobody" || fail "waits seen"
+assert w["kind"] == "wait" and w["who"] == "Ann" and w["what"] == "rerun the tests" and w["event"]["status"] == "new" and w["event"]["calls"] and "你要做的：check the numbers" in w["msg"]["zh"] and "asked for again" in w["msg"]["en"], w
+open(sys.argv[2], "w").write(w["event"]["id"])' "$WA" "$WT/w.json.id" && ok "board --json: what a task waits for, with its news" || fail "waits board"
+[ "$("$HQ" watch seen "$(tr -d '\r' < "$WT/w.json.id")" | tr -d '\r')" = "1 seen" ] && "$HQ" board --json | python3 -c 'import json,sys; w,=next(x for x in json.load(sys.stdin)["tasks"] if x["id"]==sys.argv[1])["watch"]; assert w["event"]["status"]=="dismissed", w' "$WA" \
+  && ok "hq watch seen: news the user has read is news no more" || fail "waits seen"
 "$HQ" watch add "$WA" "@Bob look at it https://github.com/o/r/pull/53" >/dev/null && "$HQ" watch add "$WA" "https://github.com/o/r/pull/54 ~2d => install" >/dev/null \
   && grep "^waits:" "$WAC" | grep -q "pull/53" && ! grep "^waits:" "$WAC" | grep -q "pull/54" && grep "^watch:" "$WAC" | grep -q "pull/54" \
   && "$HQ" watch drop "$WA" "https://github.com/o/r/pull/53" >/dev/null && ! grep "^waits:" "$WAC" | grep -q "pull/53" && ok "hq watch add: words around a PR are something to wait for, a bare link something to watch" || fail "waits add: $(head -20 "$WAC")"

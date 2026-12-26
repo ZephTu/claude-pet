@@ -554,6 +554,7 @@ def jira_conf():
 
 
 def jira_get(conf, path, **params):
+    import http.client
     import urllib.error
     import urllib.parse
     url = f"{conf['site']}/rest/api/2/{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
@@ -569,7 +570,7 @@ def jira_get(conf, path, **params):
         if e.code == 401:
             msg = f"{msg or 'unauthorized'} (check the API token and the email)"
         raise FeedError(f"Jira {path}: HTTP {e.code} {msg}", e.code)
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         raise FeedError(f"Jira {path}: {getattr(e, 'reason', e)}")
 
 
