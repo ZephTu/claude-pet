@@ -1795,7 +1795,7 @@ function paintTaskIds() {
 function needCount() {
   const open = tasks().filter(isOpen);
   return unsortedNotes().length + tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length +
-    open.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0) + freshWaits().length;
+    open.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0) + freshWaits().length + freshWraps().length;
 }
 // The status bar at the bottom: where things stand, at a glance — sessions by state, tasks by
 // status, what is waiting on you (click → Needs you), and the quota on the right.
@@ -2542,10 +2542,12 @@ function renderMyTodos() {
   const off = items.filter(([, x]) => putOff(x)).sort((a, b) => a[1].later.localeCompare(b[1].later));
   const src = (t) => `<div class="meta src"><span class="tid link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span> ${esc(t.title)}</div>`;
   const grp = (name, n) => `<div class="tgrp">${name} <span>${n}</span></div>`;
-  // What you wait for that has moved, when no session is there to take it: first, with its buttons.
+  // What you wait for that has moved: first, with its buttons.
   const fresh = freshWaits().filter(([t, w]) => taskMatches(t, `${w.who} ${w.what || ""} ${w.name}`));
   const news = fresh.length ? `<div class="inbox-list">${grp(T("What you wait for has moved", "等的事有新进展"), fresh.length)}${fresh.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
-  const note = filterNote(items.length + legacy.length, total) + news;
+  const wraps = freshWraps().filter(([t, w]) => taskMatches(t, w.name));
+  const ends = wraps.length ? `<div class="inbox-list">${grp(T("Ready to close", "可以收尾了"), wraps.length)}${wraps.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
+  const note = filterNote(items.length + legacy.length, total) + news + ends;
   if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
   const row = ([t, x]) => `
     <div class="todo it">
@@ -2606,7 +2608,7 @@ function renderNeeds() {
   const rec = recAll(), recN = rec.asks.length + rec.prompts.reduce((n, x) => n + x.n, 0);
   $("#asks-h").innerHTML = h("you", T("Answer", "回答"), asks, T("Claude is asking", "Claude 在问")) + (recN ? `<button class="btn small all-rec" data-action="all-rec"
     title="${T("Send every choice as it stands — untouched ones as Claude recommended — and every question menu waiting in a terminal that has an answer for each question. Yes/No questions are left for you", "把每道选择题按现在的样子发出——没动过的按 Claude 的推荐；终端在等的提问，每题都有答案的也一起交回。只回答可以/不要的问题不动，留给你")}">${T(`All as recommended (${recN})`, `全部按推荐（${recN}）`)}</button>` : "");
-  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos + freshWaits().length, T("what is due comes first", "有日期的在前"));
+  $("#mytodos-h").innerHTML = h("ready", T("Do", "去做"), todos + freshWaits().length + freshWraps().length, T("what is due comes first", "有日期的在前"));
   $("#notes-h").innerHTML = h("run", T("Jotted", "记下的"), unsorted, T("unsorted, and the last two days", "未分拣的，和最近两天的"));
   $("#asks").innerHTML = asks ? renderAsks() : "";
   $("#asks-lane").hidden = !asks;
@@ -3079,7 +3081,9 @@ const waitTodos = (t) => myOpen(t).filter((x) => !putOff(x) && waitsFor(x));
 const laterTodos = (t) => myOpen(t).filter(putOff);
 const isRunning = (t) => liveFor(t.id).some((s) => liveState(s) === "busy" || bgRunning(s));
 // What a task has for you to do now, wherever its card is.
-const forYou = (t) => openAsks(t).length + myTodos(t).length + (t.waiting_on_me ? 1 : 0);
+// News on what it waits for, and that it can be closed, are yours to pass on.
+const forYou = (t) => openAsks(t).length + myTodos(t).length + (t.waiting_on_me ? 1 : 0)
+  + waitNews(t).length + watched(t).filter((w) => w.kind === "wrap" && untold(w)).length;
 function lane(t) {
   if (!isOpen(t)) return "done";
   const live = liveFor(t.id);
@@ -3087,8 +3091,6 @@ function lane(t) {
   if (isRunning(t)) return "run";
   // Whatever you can do now, as Needs you counts it: a status of blocked doesn't hide it.
   if (forYou(t)) return "you";
-  // News on what it waits for, and no session to take it: yours to pass on.
-  if (!live.length && waitNews(t).length) return "you";
   if (t.status === "blocked" || (t.status === "waiting-on-me" && waitTodos(t).length)) return "blocked";
   // Waiting on you only for what you put off: not yet.
   if (t.status === "waiting-on-me" && !laterTodos(t).length) return "you";
@@ -3292,6 +3294,7 @@ function laneWhy(t, ln) {
   if (ln !== "you") return "";
   if (liveFor(t.id).some((s) => liveState(s) === "waiting")) return T("a session stopped to wait on you (a permission or a question)", "有 session 停下来等你（授权或提问）");
   if (openAsks(t).length || myTodos(t).length) return T("it has an open ask or a todo you can do now", "它有没答的问题，或你现在能做的待办");
+  if (forYou(t) && !t.waiting_on_me) return T("there is news on what it waits for, or it can be closed", "它等的事有新进展，或者它可以收尾了");
   return T("its card says it waits on you", "任务卡上写着在等你");
 }
 function drawerStatus(t, ln) {
@@ -6732,6 +6735,7 @@ document.addEventListener("click", async (ev) => {
     case "watch-drop": return act("watch", { action: "drop", task: d.task, url: d.url }, T("Not watched any more", "不盯了"));
     case "watch-seen": return act("watch", { action: "seen", ids: [d.id] }, T("Still waiting: HQ goes on looking", "接着等，有新的再告诉你"));
     case "watch-wake": return watchWake(d.task, d.key);
+    case "wrap-close": return setStatus(d.task, "done");
     case "close-left": return askClose(d.task, "");
     case "close-pick": return pickClose(d.k, d.key);
     case "close-all": return pickClose(d.k);

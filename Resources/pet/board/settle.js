@@ -77,6 +77,7 @@ const watchLen = (sec) => {
 function watchWords(w) {
   if (w.kind === "wait") return waitWords(w);
   if (w.kind === "day") return ["late", daysTo(w.day) ? T(`Was for ${dayWord(w.day)}`, `定在${dayWord(w.day)}，已经过了`) : T("For today", "定在今天")];
+  if (w.kind === "wrap") return ["ok", T("its PRs are done and nothing is left on the card", "PR 都结束了，卡上也没有剩下的事")];
   if (w.kind === "next") return ["late", T("“Next” waits on you, but nothing here is yours to do", "“下一步”说等你，但没有要你做的事")];
   const ran = w.started ? ((w.finished ? Date.parse(w.finished) : Date.now()) - Date.parse(w.started)) / 1000 : 0;
   const took = ran > 0 ? T(` after ${watchLen(ran)}`, `，跑了 ${watchLen(ran)}`) : "";
@@ -103,63 +104,86 @@ function watchWords(w) {
   return [w.late || w.checks === "failed" ? "late" : "run", T("Waiting to merge", "等合并") + ci + over];
 }
 // Its links, and what the housekeeper brought up (helpers.js) while that is switched on.
-const watched = (t) => list(t.watch).filter((w) => w.kind === "day" ? pref("hq-wake", "1") !== "0" : w.kind === "next" ? pref("hq-stale", "1") !== "0" : w.kind !== "wait" || waitsOn() || w.explicit);
+const watched = (t) => list(t.watch).filter((w) => w.kind === "day" ? pref("hq-wake", "1") !== "0" : w.kind === "next" ? pref("hq-stale", "1") !== "0" : w.kind === "wrap" ? waitsOn() : w.kind !== "wait" || waitsOn() || w.explicit);
 const waitsOn = () => pref("hq-waits", "1") !== "0";
 // What it waits for from other people that has moved (hqlib/waits.py).
-const waitNews = (t) => (isOpen(t) && waitsOn() ? list(t.watch).filter((w) => w.kind === "wait" && untold(w)) : []);
+const waitNews = (t) => (isOpen(t) && waitsOn() ? list(t.watch).filter((w) => w.kind === "wait" && calls(w)) : []);
+const justDue = (e) => Boolean(e.due) && !e.commits && !list(e.builds).length;
 // [class, words] of something waited for: what is new, else the last thing known.
 function waitWords(w) {
   const e = w.event || {}, pr = w.pr || {}, run = w.run;
   if (untold(w)) {
     const out = [], n = list(e.builds).length, ok = list(e.builds).filter((b) => b.result === "SUCCESS").length;
-    if (e.over) return e.over === "merged" ? ["ok", T("Merged", "已合并")] : ["late", T("Closed without merging", "没有合并就关闭了")];
+    if (justDue(e)) { const why = e.why ? ` · ${T(e.why.en, e.why.zh)}` : "";
+      return ["late", (w.due && daysTo(e.due) ? T(`Time to ask: was for ${dayWord(e.due)}`, `该问一次了，定在${dayWord(e.due)}`) : T("Time to ask", "该问一次了")) + why]; }
+    if (e.over && e.over !== "done") return e.over === "merged" ? ["ok", T("Merged", "已合并")] : ["late", T("Closed without merging", "没有合并就关闭了")];
+    if (e.moved) out.push(T(`${e.moved_from} → ${e.moved}`, `状态 ${e.moved_from} → ${e.moved}`));
+    if (list(e.prs).length) out.push(T(`${e.prs.length} PR${e.prs.length === 1 ? " names" : "s name"} it`, `有 ${e.prs.length} 个 PR 的标题里写了它`));
+    if (e.edits) out.push(T(`edited ${e.edits === 1 ? "once" : `${e.edits} times`}`, `页面改了 ${e.edits} 次`));
     if (e.asked) out.push(T("Your review was asked for again", "又请你 review"));
     if (e.commits) out.push(T(`${e.commits} new commit${e.commits === 1 ? "" : "s"}`, `${e.commits} 个新 commit`));
     if (e.replies) out.push(T(`${e.replies} new repl${e.replies === 1 ? "y" : "ies"}`, `${e.replies} 条新回复`));
     if (n) out.push(ok === n ? T(`${n} build${n === 1 ? "" : "s"} passed`, `${n} 个构建都通过了`) : ok ? T(`${ok} of ${n} builds passed`, `${n} 个构建里 ${ok} 个通过`) : T(`${n} build${n === 1 ? "" : "s"} finished, none passed`, `跑完 ${n} 个构建，都没通过`));
-    return [n && !ok && !e.asked && !e.commits ? "bad" : "ok", T("New: ", "有新进展：") + out.join(T(", ", "，"))];
+    if (ok && ok < n && e.passed) out.push(T("the last one did", "最后一次通过了"));
+    if (e.idle) out.push(T("nothing more for a day", "一天没有再动了"));
+    if (e.due) out.push(T("the day to ask is here", "到了该问的日子"));
+    return e.calls ? [n && !ok ? "late" : "ok", T("New: ", "有新进展：") + out.join(T(", ", "，"))] : ["run", T("Still at it: ", "对方还在改：") + out.join(T(", ", "，"))];
   }
-  if (!w.looks) return ["run", T("HQ can't look this one up: say so when it has come", "HQ 查不到它的进展，等到了说一声")];
+  const due = w.due ? T(` · reminds you to ask ${dayWord(w.due)}`, ` · ${dayWord(w.due)}提醒你问一次`) : "";
+  if (!w.looks) return ["run", (w.url && /^https?:/.test(w.url) ? T("HQ can't look this one up", "HQ 查不到它的进展") : T("HQ can't look this one up: say so when it has come", "HQ 查不到它的进展，等到了说一声")) + (waitsOn() ? due : "")];
   if (!waitsOn()) return ["run", T("Not looked at: switched off under Helpers", "没有在看：在「帮手」里关掉了")];
   if (!w.looked) return ["run", T("Just added — not looked at yet", "刚加上，还没看过")];
-  const since = w.added ? T(` · waiting since ${dayWord(w.added.slice(0, 10))}`, ` · 从${dayWord(w.added.slice(0, 10))}开始等`) : "";
+  const since = (w.added ? T(` · waiting since ${dayWord(w.added.slice(0, 10))}`, ` · 从${dayWord(w.added.slice(0, 10))}开始等`) : "") + due;
+  if (w.info && w.info.status) return ["run", T(`Still ${w.info.status}, nothing new`, `还是 ${w.info.status}，没有新动静`) + since];
   if (pr.draft) return ["run", T("The PR is a draft now", "PR 改成草稿了") + since];
   if (!run) return ["run", T("Nothing new yet", "还没有新动静") + since];
   const how = run.running ? T("is running", "正在跑") : run.result === "SUCCESS" ? T("passed", "通过") : run.result === "ABORTED" ? T("was stopped", "被中止") : T("did not pass", "没通过");
   return ["run", (run.head ? T(`Newest commit: ${run.name} ${how}`, `最新 commit：${run.name} ${how}`) : T(`Newest commit not run yet; last was ${run.name}, on an older one`, `最新 commit 还没跑过，上次 ${run.name} 跑的是旧的`)) + since];
 }
 const untold = (w) => Boolean(w.event && w.event.status === "new");
+// Worth calling you for: not the pushes and failed builds of somebody still trying (waits.calls_you).
+const calls = (w) => untold(w) && (w.kind !== "wait" || w.event.calls !== false);
 // The ended session a result is for: the task's last one. The message waits in that session's outbox.
 const watchSession = (t) => (liveFor(t.id).length ? null : earlierSessions(t)[0] || null);
+// News from other people, and closing the card, are yours to pass on: to the session at work on it too.
+const passSession = (t, w) => (["wait", "wrap"].includes(w.kind) && liveFor(t.id)[0]) || watchSession(t);
 const wakeItem = (sid, w) => obList(sid).find((x) => list(x.watch).includes(w.event.id));
 // Resume the task's last session with it; for dated work with no session to resume, start one.
 function wakeButton(t, w) {
-  const r = untold(w) ? watchSession(t) : null;
+  const r = untold(w) ? passSession(t, w) : null, live = r && liveFor(t.id).includes(r);
   if (!r) return untold(w) && w.kind === "day" && !liveFor(t.id).length ? `<button class="btn small" data-action="do-todo" data-task="${esc(t.id)}" data-text="${esc(w.name)}">▶ ${T("Do it", "去做")}</button>` : "";
   const going = wakeItem(r.sessionId, w);
   // (Behind a message that failed it waits on you, not on the session: the button says so when clicked.)
   const busy = going && (going.state === "sending" || (going.state === "wait" && !obTrouble(r.sessionId)));
   return `<button class="btn small" data-action="watch-wake" data-task="${esc(t.id)}" data-key="${esc(w.key)}" ${busy ? "disabled" : ""}
-      title="${esc(T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background and tell it this`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这件事告诉它`))}">${busy ? T("Resuming…", "正在恢复…") : w.kind === "wait" ? T("Have the session check", "让 session 复查") : T("Resume and tell it", "恢复并告诉它")}</button>`;
+      title="${esc(live ? T("Tell its session, which is open, to look at this", "它的 session 开着：把这件事告诉它") : T(`Its session has ended: resume "${r.title || r.sessionId.slice(0, 8)}" in the background and tell it this`, `它的 session 已结束：在后台恢复「${r.title || r.sessionId.slice(0, 8)}」，并把这件事告诉它`))}">${busy ? live ? T("Telling it…", "正在告诉它…") : T("Resuming…", "正在恢复…") : w.kind === "wrap" ? T("Have the session check", "让 session 核对") : w.kind === "wait" && justDue(w.event) ? T("Have the session draft it", "让 session 起草消息") : w.kind === "wait" ? T("Have the session check", "让 session 复查") : T("Resume and tell it", "恢复并告诉它")}</button>`;
 }
 // "Who: what", its PR, and since when; with news, a button to have it checked and one to go on waiting.
 function waitRow(t, w, full) {
-  const [cls, words] = watchWords(w), news = untold(w), live = liveFor(t.id).length;
-  const what = w.what || (w.pr && w.pr.own ? T("to review", "review") : T("to update", "更新"));
+  const [cls, words] = watchWords(w), news = untold(w);
+  const what = w.what || (w.of !== "pr" ? T("news of it", "有更新") : w.pr && w.pr.own ? T("to review", "review") : T("to update", "更新"));
   const link = w.url ? ` <a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name ? w.name.replace(/^PR [^/]+\//, "PR ") : w.url)}</a>` : "";
-  const more = !full ? "" : `${news ? (live ? T(" · its session hasn't been told yet", " · 还没告诉 session") : watchSession(t) ? "" : T(" · no session to tell", " · 没有可以告诉的 session")) : w.event && w.event.status === "sent" ? T(` · last news ${ago(w.event.sent)}, its session was told`, ` · 上次有进展是${ago(w.event.sent)}，已告诉 session`) : ""}
+  const more = !full ? "" : `${news ? (passSession(t, w) ? "" : T(" · no session to tell", " · 没有可以告诉的 session")) : w.event && w.event.status === "sent" ? T(` · last news ${ago(w.event.sent)}, its session was told`, ` · 上次有进展是${ago(w.event.sent)}，已告诉 session`) : ""}
     ${list((w.event || {}).builds).slice(0, 8).map((b) => `<br><a href="${webHref(b.url)}" data-action="link" data-url="${esc(b.url)}">${esc(b.name)}</a> ${esc(b.result)}`).join("")}
+    ${news ? list(w.event.prs).slice(0, 8).map((b) => `<br><a href="${webHref(b.url)}" data-action="link" data-url="${esc(b.url)}">${esc(b.name)}</a>${b.base ? ` → ${esc(b.base)}` : ""}`).join("") : ""}
     ${news && w.event.reply ? `<br><a href="${webHref(w.event.reply)}" data-action="link" data-url="${esc(w.event.reply)}">${T("The latest reply", "最近一条回复")}</a>` : ""}
     ${w.then ? `<br>${T("Then: ", "等到后：")}${esc(w.then)}` : ""}`;
   return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t"${w.auto ? ` title="${esc(T("Added by HQ: you reviewed this PR and have not approved it", "HQ 自己加的：你 review 过这个 PR，还没批准"))}"` : ""}>${w.who ? `<b>${esc(w.who)}</b>${T(": ", "：")}` : ""}${esc(what)}${link}<small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${more}</small>
-    ${news && !live ? `<div class="w-acts">${wakeButton(t, w)}<button class="lnk" data-action="watch-seen" data-id="${esc(w.event.id)}" title="${esc(T("You have seen it: HQ goes on looking for what comes after", "你看过了：HQ 接着看后面的"))}">${T("Seen, still waiting", "知道了，接着等")}</button></div>` : ""}</div>
-    ${full ? `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(`wait:${w.key}`)}" title="${esc(T("HQ stops looking, until you review the PR again", "HQ 不再查它，等你再次 review 这个 PR 才重新开始"))}">${T("Stop waiting", "不等了")}</button>` : ""}</div>`;
+    ${news && (full || calls(w)) ? `<div class="w-acts">${wakeButton(t, w)}<button class="lnk" data-action="watch-seen" data-id="${esc(w.event.id)}" title="${esc(justDue(w.event) ? T("HQ reminds you again in three days", "三天后再提醒你") : T("You have seen it: HQ goes on looking for what comes after", "你看过了：HQ 接着看后面的"))}">${justDue(w.event) ? T("Three more days", "再等三天") : T("Seen, still waiting", "知道了，接着等")}</button></div>` : ""}</div>
+    ${full ? `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(`wait:${w.key}`)}" title="${esc(w.of === "pr" ? T("HQ stops looking, until you review the PR again", "HQ 不再查它，等你再次 review 这个 PR 才重新开始") : T("HQ stops looking and takes it off the card", "HQ 不再查它，并从卡上去掉"))}">${T("Stop waiting", "不等了")}</button>` : ""}</div>`;
 }
-// On Needs you: news no session can take by itself.
-const freshWaits = () => tasks().filter((t) => isOpen(t) && t.id !== secId() && !liveFor(t.id).length).flatMap((t) => waitNews(t).map((w) => [t, w]));
+// On Needs you: news, for you to have looked at or not.
+const freshWaits = () => tasks().filter((t) => isOpen(t) && t.id !== secId()).flatMap((t) => waitNews(t).map((w) => [t, w]));
+// A task whose PRs are all merged or closed, with nothing left on its card: close it, or say there is more.
+const freshWraps = () => tasks().filter(isOpen).flatMap((t) => watched(t).filter((w) => w.kind === "wrap" && untold(w)).map((w) => [t, w]));
+function wrapRow(t, w) {
+  return `<div class="wrow ok"><span class="dot"></span><div class="w-t">${T("Ready to close: ", "可以收尾了：")}${esc(watchWords(w)[1])}<small>${w.name ? `${T("Its next step says: ", "“下一步”写着：")}${esc(w.name)}` : ""}</small>
+    <div class="w-acts"><button class="btn small" data-action="wrap-close" data-task="${esc(t.id)}">${T("Close the task", "关掉这张卡")}</button>${wakeButton(t, w)}<button class="lnk" data-action="hp-dismiss" data-id="${esc(w.key)}">${T("Not done yet", "还有事")}</button></div></div></div>`;
+}
 function watchRow(t, w, full) {
   if (w.kind === "wait") return waitRow(t, w, full);
-  const [cls, words] = watchWords(w), own = w.kind === "day" || w.kind === "next";
+  const [cls, words] = watchWords(w), own = ["day", "next", "wrap"].includes(w.kind);
+  if (w.kind === "wrap") return wrapRow(t, w);
   const wake = wakeButton(t, w), r = untold(w) ? watchSession(t) : null;
   const told = !full || !w.event ? "" : w.event.status === "sent" ? T("Its session was told", "已告诉 session")
     : liveFor(t.id).length ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
@@ -180,7 +204,7 @@ function watchOnCard(t, max) {
   if (!isOpen(t)) return "";
   const rank = { bad: 0, ok: 1, late: 2, run: 3 };
   const xs = watched(t).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || (w.state === "none" && w.event)))
-    .sort((a, b) => untold(b) - untold(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
+    .sort((a, b) => calls(b) - calls(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
   return xs.slice(0, max).map((w) => watchRow(t, w)).join("") + (xs.length > max ? `<div class="w-more">${T(`${xs.length - max} more waited for`, `还在等 ${xs.length - max} 件`)}</div>` : "");
 }
 function watchSection(t) {
@@ -188,8 +212,8 @@ function watchSection(t) {
   if (!isOpen(t) && !xs.length) return "";
   return `<div class="sec-h"><h3>${T("Waiting for", "在等什么")} ${xs.length ? `<span class="meta">${xs.length}</span>` : ""}</h3>
       ${isOpen(t) ? `<button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="watch" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ Add one", "＋ 加一件")}</button>` : ""}</div>
-    ${on ? `<div class="row nowrap addbox"><input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="addwatch" placeholder="${T("@Name what they are to do, with the PR’s link; or a PR, build, issue or T-12 to see finished", "@谁 要做什么 加 PR 链接；或只写 PR、构建、Jira 链接、T-12，等它结束")}" value="${esc(draft(k))}"
-        title="${T("Optional at the end: what to do then — => check it again. After a bare link also how long it should take: ~12h", "末尾可以写等到后做什么，如 => 再复查一遍；只写链接时还可以写预计时长 ~12h")}">
+    ${on ? `<div class="row nowrap addbox"><input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="addwatch" placeholder="${T("@Name what they are to do, with a PR, Jira or Confluence link; or a PR, build, issue or T-12 to see finished", "@谁 要做什么 加 PR、Jira 或 Confluence 链接；或只写 PR、构建、Jira 链接、T-12，等它结束")}" value="${esc(draft(k))}"
+        title="${T("Optional: the day to ask them again, ~12-28 or ~3d; and at the end what to do then, => check it again. After a bare link, how long it should take: ~12h", "可以写哪天提醒你问一次，如 ~12-28 或 ~3d；末尾可以写等到后做什么，如 => 再复查一遍。只写链接时，还可以写预计时长 ~12h")}">
       <button class="btn small primary" data-action="watch-add" data-task="${esc(t.id)}">${T("Add", "加上")}</button></div>` : ""}
     ${xs.map((w) => watchRow(t, w, true)).join("") || `<div class="empty">${T("Waiting for nothing. A PR you asked changes on comes here by itself, and Claude adds what it waits for.", "没有在等的事。你要求修改过的 PR 会自己出现在这里，Claude 在等什么时也会加上。")}</div>`}`;
 }
@@ -270,10 +294,10 @@ async function spinOff(task) {
   await refresh();
 }
 
-// Resumes the task's last session with the result, as a message sent from its conversation does.
+// Tells the task's session, resuming the last one when it has ended, as a message sent from its conversation does.
 function watchWake(task, key) {
   const t = taskById(task), w = t && list(t.watch).find((x) => x.key === key);
-  const r = w && untold(w) && w.msg ? watchSession(t) : null;
+  const r = w && untold(w) && w.msg ? passSession(t, w) : null;
   if (!r) return refresh();
   const sid = r.sessionId, was = wakeItem(sid, w), text = w.msg[T("en", "zh")];
   const stuck = obTrouble(sid);

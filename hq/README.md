@@ -1281,9 +1281,9 @@ a **Resume and tell it** button.
 
 ### Waiting for people: `waits`
 
-What a task waits for from somebody: the card's `waits:` list, `"@Name what they are to do <PR link> [=> what
-to do then]"`, from a session's `wait:` line, the board or `hq watch add` (words around a PR link, or words and
-no link; a bare link is watched). `unwait:` ends a written one; `hq watch drop T-012 <link | its words>` also
+What a task waits for from somebody: the card's `waits:` list, `"@Name what they are to do <link> [~2026-12-28] [=> what
+to do then]"`, from a session's `wait:` line, the board or `hq watch add` (words around a link to a PR, a Jira issue or a
+Confluence page, words and no link, or a bare page link; any other bare link is watched). `~12-28` and `~3d` are written to the card as the full date. `unwait:` ends a written one; `hq watch drop T-012 <link | its words>` also
 stops the PR being waited for as below, until the user reviews it again (`wait:<link>` / `watch:<link>` drops only that of the two). An open card with
 someone else's open PR in its `refs`, reviewed by the user and not approved, waits for its author without a line; a
 PR on several cards is waited for on one (the card that says so, else the one made for it, else the newest).
@@ -1293,16 +1293,32 @@ PRs, and, with the Jenkins credentials of autoclose, one request that lists ever
 that has a new one; nothing is asked for later than 80 seconds into the run. News is new commits that are not merges (30 minutes after the last push; a draft's are held), replies (the
 author's; for a written wait anybody's; no bots), the user's review asked for again, and builds that checked out the
 PR's head commit, once none is running, not started by the user. Each kind counts from the later of what was last told of it (so what is held back isn't lost), the user's own
-last review or comment, and the commits and builds the card names. It goes out in the same `tell` list (ids `wait:…`) with
-counts and links, none of what others wrote; `say` holds one line each for the pet to show, given once;
-`$HQ_WATCH_SAY` is how many it has room for (none without it). `hq watch seen ID…` marks news the user has read. A wait ends when the user approves or merges the PR; a written one
-is told a last time when somebody else merges it, or it has been closed for an hour. One without a PR link is only listed. State is
+last review or comment, and the commits and builds the card names. No session is told by itself (it is not in `tell`): the board
+has the message (counts and links, none of what others wrote) and a button that sends it, then runs `hq watch sent`. `say` holds one line each for the
+pet to show, given once; `$HQ_WATCH_SAY` is how many it has room for (none without it). Commits and builds that did not pass are somebody still
+trying: only listed on the board (`event.calls` false), until the last build of each job on the newest commit passed, there is any other news, or nothing more
+came for 24 hours (`event.idle`). `hq watch seen ID…` marks news the user has read. A wait ends when the user approves or merges the PR; a written one
+is told a last time when somebody else merges it, or it has been closed for an hour. State is
 `<root>/secretary/waits.json`.
+
+- **Jira issue** (on `hq site jira`, with the feed's token; GET only): a status change, comments (no bots), and PRs with its key in
+  the title that are open, or merged since the wait was written, not the user's own and not named on the card. They are
+  searched for with `gh` in the (up to 8) GitHub accounts the cards' PR links are of. Counted from the user's own last
+  change or comment. Moved to a Done status by somebody else, it is told a last time; by the user, it just ends.
+- **Confluence page** (the same site and token): edits that are not minor, 30 minutes after the last, and comments and
+  replies, since the user last edited or commented.
+- **The day to ask**: from 09:00 on the day written, when there is no other news to call the user for (what is only
+  listed goes along with it), the event is `due`, until it is acted on: the session is to look, then draft a message
+  for the user to send. What HQ can't look up (no such link, another site, a 404 three times over half an hour, no
+  answer for a day) and an issue that was Done before anybody waited for it have a day without one written: 3 days
+  after it was added. After any news was told or seen, it comes again 3 days later, for these and for a wait with a
+  day. News held back for a moment, or one look that failed, is not silence. Never on a weekend, unless the date
+  written is one. A PR HQ added by itself has no such day.
 
 ### The housekeeper: `hq house`
 
 What HQ does by rule, with no model. `hq watch run` also looks for the following, and gives what is to be told
-in the same `tell` list (ids `day:…`, `next:…`); `--skip watch,waits,wake,stale,tidy` leaves parts out, and
+in the same `tell` list (ids `day:…`, `next:…`; `wrap:…` is only on the board); `--skip watch,waits,wake,stale,tidy` leaves parts out, and
 the pet passes the ones switched off on the board's Helpers page.
 
 - **wake**: an open Claude todo on an open task whose day has come, from 08:00. The day is the todo's `due:` /
@@ -1310,6 +1326,9 @@ the pet passes the ones switched off on the board's Helpers page.
   ends with as a limit (`…（01-05 前）`, `… (by 01-05)`); "before" is the day before. A date elsewhere in the
   text, or not after the day the todo was written, doesn't count. Told once; more than 7 days past, only listed.
 - **stale**: `next:` waits on the user, and for a day the card has had no ask, `@me` todo or watched link.
+- **wrap** (left out with `waits`): an open card links PRs, all merged or closed for 2 hours (looked up with `gh`, an open one once an
+  hour; one that is another open card's to follow doesn't count), was not written to for as long, and has no open todo, ask, unsent message draft, watched link or anything waited for. The board offers to
+  close it, or to have the session check first; HQ never closes it. Brought up once for the same PRs.
 - **tidy**: once a day, `hq doctor --fix` with two limits: only sessions whose card is there and finished, quiet for 7
   days, are unbound, and no ask is touched. No folder is ever deleted.
 
