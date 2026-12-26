@@ -337,7 +337,7 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    A session's new ask (no `status:` written) also moves a `blocked` task to `waiting-on-me`; a
    new `@me` todo doesn't — the session rules ask for `status: blocked` when all that is left
    waits on someone else, `@me` todos for afterwards included (each opening with what it waits for:
-   an open ask or an `@me` todo to do now keeps the task in the board's Needs you). `done` and `abandoned` are never changed automatically, and
+   with an open ask or an `@me` todo to do now the board shows the task in Needs you, or in Running while a session works on it). `done` and `abandoned` are never changed automatically, and
    `blocked` only by a new ask. Each move is logged on the card with `(auto, <via>)`.
 
    **A reply can't close its task over an open question.** When a session's `hq-update` says

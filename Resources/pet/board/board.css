@@ -397,6 +397,9 @@ select.place { max-width: 100px; }
 .stag.waiting-on-me { color: var(--amber); }
 .stag.blocked { color: var(--red); }
 .stag.active, .stag.running { color: var(--teal); }
+.stag.needs { color: var(--amber); border-color: currentColor; }
+.lane-h .owed, .ptask .owed { color: var(--amber); font-size: 11.5px; white-space: nowrap; flex: none; }
+.lane-h .owed { margin-left: auto; }
 /* task body */
 .row.nowrap { flex-wrap: nowrap; }
 .row.nowrap input { flex: 1; min-width: 0; }

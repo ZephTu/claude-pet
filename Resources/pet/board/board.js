@@ -3034,16 +3034,16 @@ function filterNote(shown, total) {
 
 // ------------------------------------------------------------------ lanes
 // Focus and a project's page are boards of four columns, worked out from what the card and its sessions say —
-// never stored: anything you can do now (an open ask, a todo of yours, a session stopped on you) puts a
-// task in Needs you; else a session working, or something it started still running in the background, in
-// Running; else a status of blocked, or of needs-you with only todos that wait for something, in Blocked; the
+// never stored: a session stopped on you puts a task in Needs you; else a session working, or something it
+// started still running in the background, in Running (the card and the column say what it has for you); else
+// anything you can do now (an open ask, a todo of yours) in Needs you; else a status of blocked, or of needs-you with only todos that wait for something, in Blocked; the
 // rest is Ready to push on.
 // Dragging a card into another column sets the status that belongs there (Running is the
 // sessions' to decide). Recently done is a fifth, optional column.
 const LANES = ["you", "run", "ready", "blocked"];
 const LANE_NAME = { you: T("Needs you", "等你"), run: T("Running", "在跑"), ready: T("Ready", "待推进"), blocked: T("Blocked", "等别人"), done: T("Recently done", "最近完成") };
 const LANE_HINT = {
-  you: T("Something you can do now, running or not", "你现在能动手的，不管是不是在跑"),
+  you: T("Something you can do now, with nothing running", "你现在能动手的，又没有 session 在跑"),
   run: T("A session is working on it, or something it started runs in the background", "有 session 在干活，或它起的东西还在后台跑"),
   ready: T("Nothing running — start or resume a session", "没在跑——开一个或接上 session"),
   blocked: T("Waiting on someone or something else", "在等别人或别的事"),
@@ -3078,16 +3078,17 @@ const myTodos = (t) => myOpen(t).filter((x) => !putOff(x) && !waitsFor(x));
 const waitTodos = (t) => myOpen(t).filter((x) => !putOff(x) && waitsFor(x));
 const laterTodos = (t) => myOpen(t).filter(putOff);
 const isRunning = (t) => liveFor(t.id).some((s) => liveState(s) === "busy" || bgRunning(s));
+// What a task has for you to do now, wherever its card is.
+const forYou = (t) => openAsks(t).length + myTodos(t).length + (t.waiting_on_me ? 1 : 0);
 function lane(t) {
   if (!isOpen(t)) return "done";
   const live = liveFor(t.id);
   if (live.some((s) => liveState(s) === "waiting")) return "you";
-  // Whatever you can do now, as Needs you counts it: a session at work beside it (the card says so)
-  // or a status of blocked doesn't hide it.
-  if (openAsks(t).length || myTodos(t).length || t.waiting_on_me) return "you";
+  if (isRunning(t)) return "run";
+  // Whatever you can do now, as Needs you counts it: a status of blocked doesn't hide it.
+  if (forYou(t)) return "you";
   // News on what it waits for, and no session to take it: yours to pass on.
   if (!live.length && waitNews(t).length) return "you";
-  if (isRunning(t)) return "run";
   if (t.status === "blocked" || (t.status === "waiting-on-me" && waitTodos(t).length)) return "blocked";
   // Waiting on you only for what you put off: not yet.
   if (t.status === "waiting-on-me" && !laterTodos(t).length) return "you";
@@ -3176,6 +3177,7 @@ function kcard(t, opt = {}) {
     <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
       ${ln === "you" && isRunning(t) ? `<span class="stag running" title="${T("A session is working on it as well", "同时有 session 在干活")}">● ${T("running", "同时在跑")}</span>` : ""}
+      ${ln === "run" && forYou(t) ? `<span class="stag needs" title="${T("It has something for you to do now as well", "它同时有你现在能动手的事")}">${T(`${forYou(t)} for you`, `${forYou(t)} 件等你`)}</span>` : ""}
       ${t.stale && isOpen(t) ? `<span class="stag stale" title="${esc(T(`Nobody has updated this card since ${t.updated}: move it on, close it, or turn a recurring todo into a scheduled job`, `这张卡从 ${t.updated} 起没人更新：推进它、关掉它，或者把周期性的待办改成定时任务`))}">${T(`${t.stale}d untouched`, `${t.stale} 天没动`)}</span>` : ""}
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
@@ -3256,13 +3258,16 @@ function kcReplyBox(t) {
     </div>${attachStrip(sid)}</div>`;
 }
 
-function laneHead(ln, n) {
-  return `<div class="lane-h l-${ln}" title="${esc(LANE_HINT[ln])}"><span class="ld"></span><span class="name">${LANE_NAME[ln]}</span><span class="cnt">${n}</span></div>`;
+// Among the tasks of a column that are running, those with something for you.
+const owedIn = (items) => items.filter((t) => lane(t) === "run" && forYou(t)).length;
+function laneHead(ln, items) {
+  const n = items.length, owed = ln === "run" ? owedIn(items) : 0;
+  return `<div class="lane-h l-${ln}" title="${esc(LANE_HINT[ln])}"><span class="ld"></span><span class="name">${LANE_NAME[ln]}</span><span class="cnt">${n}</span>${owed ? `<span class="owed" title="${T("These have something for you to do now", "这些卡有你现在能动手的事")}">${T(`${owed} with something for you`, `${owed} 张有事等你`)}</span>` : ""}</div>`;
 }
 function laneCol(ln, items, opt = {}) {
-  return `<section class="lane l-${ln}${opt.fold && !items.length ? " slim" : ""}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items.length)}
+  return `<section class="lane l-${ln}${opt.fold && !items.length ? " slim" : ""}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items)}
     <div class="lane-hint">${esc(LANE_HINT[ln])}</div>
-    <div class="lane-body">${items.length ? items.map((t) => kcard(t, opt)).join("") : `<div class="lane-empty">${ln === "you" ? T("Nothing waiting on you", "没有在等你的") : "—"}</div>`}</div></section>`;
+    <div class="lane-body">${items.length ? items.map((t) => kcard(t, opt)).join("") : `<div class="lane-empty">${ln === "you" ? opt.owed ? T("What waits on you is in Running", "等你的事都在「在跑」那一列") : T("Nothing waiting on you", "没有在等你的") : "—"}</div>`}</div></section>`;
 }
 const showDoneToggle = () => `<label class="toggle" title="${T("Show a column of tasks finished in the last 3 days", "多一列：3 天内完成的任务")}"><input type="checkbox" data-action="show-done" ${ui.showDone ? "checked" : ""}> ${T("recently done", "最近完成")}</label>`;
 
@@ -3602,7 +3607,7 @@ function renderToday() {
   const dim = focusDim(picked);
   const fold = cols.some((l) => by[l].length);   // an empty column is a strip, still there to drop a card on
   return head + focusProjBar(picked) + filterNote(shown.length, picked.length) +
-    `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : `minmax(0, ${{ you: 1.25, done: .7 }[l] || 1}fr)`)).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim, fold })).join("")}</div>`;
+    `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : `minmax(0, ${{ you: 1.25, done: .7 }[l] || 1}fr)`)).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim, fold, owed: owedIn(by.run) })).join("")}</div>`;
 }
 
 // What `hq status` found off about the task — the card behind its session, idle while the card says
@@ -7993,7 +7998,7 @@ document.addEventListener("drop", async (ev) => {
   if (now && now !== at.lane && isOpen(taskById(id))) {
     const lead = changed ? T(`${id}: status saved, but`, `${id}：状态已改，但`)
       : T(`${id} is already ${STATUS_SHORT[status] || status}, but`, `${id} 本来就是「${STATUS_SHORT[status] || status}」，但`);
-    toast(now === "you" ? T(`${lead} it stays in Needs you — it has an open ask or a todo you can do now, or a session waiting on you`, `${lead}它还有没答的问题、你现在能做的待办，或有 session 停下来等你，所以留在「等你」`)
+    toast(now === "you" ? T(`${lead} it stays in Needs you — it has an open ask or a todo you can do now, or a session stopped to wait on you`, `${lead}它还有没答的问题、你现在能做的待办，或有 session 停下来等你，所以留在「等你」`)
       : now === "run" ? T(`${lead} a session is working on it, so it stays in Running`, `${lead}有 session 在干活，所以留在「在跑」`)
       : T(`${lead} it is in ${LANE_NAME[now]}: ${laneWhy(taskById(id), now)}`, `${lead}它在「${LANE_NAME[now]}」：${laneWhy(taskById(id), now)}`));
   }
