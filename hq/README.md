@@ -1313,7 +1313,7 @@ is told a last time when somebody else merges it, or it has been closed for an h
   answer for a day) and an issue that was Done before anybody waited for it have a day without one written: 3 days
   after it was added. After any news was told or seen, it comes again 3 days later, for these and for a wait with a
   day. News held back for a moment, or one look that failed, is not silence. Never on a weekend, unless the date
-  written is one.
+  written is one. A PR HQ added by itself has no such day.
 
 ### The housekeeper: `hq house`
 

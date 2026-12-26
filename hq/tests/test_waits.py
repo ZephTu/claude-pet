@@ -1041,6 +1041,70 @@ def _():
         del os.environ["HQ_WATCH_SAY"]
 
 
+@case("passed waits for the builds still running, and an older commit's builds are not the newest one's")
+def _():
+    card("T-1", [url(1)]), pr(1)
+    look(T0)
+    push(1, "b", T0 + HOUR), build("mit", 3, "b", T0 + HOUR, result="FAILURE")
+    assert look(T0 + 2 * HOUR)["T-1"]["event"]["builds"]
+    push(1, "c", T0 + 3 * HOUR), look(T0 + 3 * HOUR + MIN)
+    build("lint", 9, "c", T0 + 3 * HOUR + 2 * MIN, took=60), build("mit", 4, "c", T0 + 3 * HOUR + 2 * MIN, result=None)
+    it = look(T0 + 3 * HOUR + 10 * MIN).get("T-1")
+    assert not it or not it["event"].get("builds") and not waits.calls_you(it["event"], it), it
+    JOBS["mit"][-1].update(result="SUCCESS", building=False)
+    it = look(T0 + 5 * HOUR)["T-1"]
+    assert len(it["event"]["builds"]) == 2 and waits.calls_you(it["event"], it), it
+
+
+@case("a reminder that is up stays when something is held back, and nothing more coming goes along with it")
+def _():
+    import datetime as dt
+    fri = next(d for d in range(1, 9) if dt.date.fromisoformat(day_of(at_hour(d, 12))).weekday() == 4)
+    for tid, n in (("T-1", 1), ("T-2", 2)):
+        waits.add_wait(card(tid), f"@Ann fix it {url(n)} ~{day_of(at_hour(fri, 12))}"), pr(n)
+    look(at_hour(1, 9))
+    first = look(at_hour(fri, 9) + MIN)
+    push(1, "b", at_hour(fri, 23) + 40 * MIN), push(2, "b", at_hour(fri, 23) + 40 * MIN)
+    new = look(at_hour(fri, 23) + 45 * MIN)
+    assert new["T-1"]["event"]["id"] == first["T-1"]["event"]["id"], new
+    new = look(at_hour(fri + 1, 1))
+    assert new["T-1"]["event"]["due"] and new["T-1"]["event"]["commits"] and waits.calls_you(new["T-1"]["event"], new["T-1"]), new
+    tell(first, "T-1")          # (the button of a board drawn before the push)
+    it = look(at_hour(fri + 1, 2))["T-1"]
+    assert "due" not in it["event"] and not waits.calls_you(it["event"], it), it
+    e = look(at_hour(fri + 2, 1))["T-2"]["event"]
+    assert e["due"] and e["idle"], e
+
+
+@case("news that was only listed doesn't silence the reminder when nothing can be read any more")
+def _():
+    waits.add_wait(card("T-1"), f"@Ann fix it {url(1)} ~{day_of(at_hour(3, 12))}"), pr(1), card("T-2", [url(2)]), pr(2)
+    look(at_hour(1, 9))
+    push(1, "b", at_hour(2, 9)), look(at_hour(2, 9)), look(at_hour(2, 11))
+    was = waits.pr_facts
+    waits.pr_facts = lambda *a, **k: ("", {})
+    try:
+        for i in range(6 * 24):
+            NOW[0] = at_hour(2, 12) + i * HOUR
+            waits.waits_run(NOW[0])
+        # (PR 2, which HQ added by itself, is nothing to ask about.)
+        it, = waits.waits_events(all_cards())
+        assert it["task"] == "T-1" and it["event"]["due"] and it["event"]["commits"] == 1, it
+    finally:
+        waits.pr_facts = was
+
+
+@case("why there is nothing to tell is said as it is")
+def _():
+    waits.add_wait(card("T-1"), f"@Ann fix it {url(1)} ~{day_of(at_hour(1, 12))}"), pr(1)
+    waits.add_wait(card("T-2"), f"@Ann fix it {url(2)} ~{day_of(at_hour(1, 12))}"), pr(2, isDraft=True)
+    new = look(at_hour(1, 10))
+    assert "HQ has seen nothing of it." in waits.waits_text(new["T-1"], "en") and "is a draft now" in waits.waits_text(new["T-2"], "en"), new
+    tell(new, "T-1")
+    it = next(look(at_hour(d, 10)).get("T-1") for d in range(4, 9) if look(at_hour(d, 10)).get("T-1"))
+    assert f"nothing new of it after {day_of(at_hour(1, 12))}" in waits.waits_text(it, "en"), it
+
+
 @case("a push that settles nothing doesn't put off the day to ask")
 def _():
     waits.add_wait(card("T-1"), f"@Ann fix it {url(1)} ~{day_of(at_hour(3, 12))}"), pr(1)
@@ -1086,6 +1150,7 @@ def _():
     assert known("see o/r#34", "o/r#34") and known("PR 34 is in", "o/r#34") and known(url(34), "o/r#34")
     assert not known("o/other#34", "o/r#34") and not known("PR 345", "o/r#34") and not known("#34 https://github.com/o/other/pull/34", "o/r#34")
     assert known("PR 31、#34", "o/r#34") and not known("smoke #34 failed on the lab host", "o/r#34")
+    assert known("- #34 is Ann's", "o/r#34") and known("PRs #33, #34", "o/r#33") and not known("builds smoke #33, #34 failed", "o/r#34")
 
 
 @case("odd links and older lines break nothing; what the reminder says to write ends the wait")

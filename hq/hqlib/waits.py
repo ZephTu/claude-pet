@@ -549,8 +549,9 @@ def _names_pr(text, name):
     repo, n = name.rsplit("#", 1)
     if re.search(rf"(?<![\w.-]){re.escape(repo)}(?:#|/pull/){n}(?!\d)", text, re.I):
         return True
-    # ("smoke #34" is a build)
-    return bool(re.search(rf"(?:(?:^|[、,，;；(（]\s*)#|\bPR\s?#?){n}(?!\d)", text, re.I | re.M)) and not re.search(rf"/pull/{n}(?!\d)|[\w.-]#{n}(?!\d)", text)
+    # ("smoke #33, #34" are builds)
+    lists = re.findall(r"(?:^[\s*-]*(?=#)|\bPRs?\s*(?=#?\d))(#?\d+(?:\s*(?:[、,，;；/&和]|and)\s*#\d+)*)", text, re.I | re.M)
+    return any(n in re.findall(r"\d+", x) for x in lists) and not re.search(rf"/pull/{n}(?!\d)|[\w.-]#{n}(?!\d)", text)
 
 
 def _again(was, now):
@@ -570,8 +571,8 @@ def ask_day(it, w):
     if w["due"] and (not last or last.isoformat() < w["due"]):
         return dt.date.fromisoformat(w["due"])
     unread = it["unread"]["since"] if _believed(it.get("unread"), UNREAD_LOOKS, UNREAD_SECONDS) else None
-    if not w["due"] and w["url"] and not (it.get("blind") or it.get("done") or unread):
-        return None
+    if not w["due"] and (w["auto"] or w["url"] and not (it.get("blind") or it.get("done") or unread)):
+        return None         # (one HQ added by itself: nobody wrote it down to be asked about)
     d = max([last or dt.date.fromtimestamp(_at(it["added"]))] + [dt.date.fromtimestamp(_at(x)) for x in (it.get("done"), unread) if x]) + dt.timedelta(days=ASK_DAYS)
     return d + dt.timedelta(days=max(0, 7 - d.weekday()) if d.weekday() > 4 else 0)       # (not on a weekend)
 
@@ -617,15 +618,16 @@ def what_is_new(it, f, builds, names, now):
     told = seen.get("builds") or []
     mine = [b for b in builds if b["head"] and not b["mine"]]
     fresh = [b for b in mine if not b["running"] and b["url"] not in told and str(b["n"]) not in numbers and b["end"] > (f["mine_at"] or added)]
-    if any(b["running"] and now - b["start"] < RUN_SECONDS for b in mine) or held and not fresh:
-        held = True
-        fresh = [b for b in old.get("builds") or [] if b["url"] not in told and b["url"].rsplit("/", 1)[-1] not in numbers and f["mine_at"] <= _at(old.get("at"))]
+    going = any(b["running"] and now - b["start"] < RUN_SECONDS for b in mine)
+    if going or held and not fresh:
+        held, newest = True, {b["url"] for b in mine}
+        fresh = [b for b in old.get("builds") or [] if b["url"] in newest and b["url"] not in told and b["url"].rsplit("/", 1)[-1] not in numbers and f["mine_at"] <= _at(old.get("at"))]
     if fresh:
         e["builds"] = [{k: b[k] for k in ("name", "url", "result")} for b in fresh]
     if not held and (e.get("commits") or fresh) and now - max(([pushed] if e.get("commits") else []) + [b["end"] for b in fresh]) >= WAIT_IDLE:
         e["idle"] = True
     it["held"] = late or held and not f["draft"]
-    it["passed"] = _passed(b for b in builds if b["head"] and not b["running"])
+    it["passed"] = not going and _passed(b for b in builds if b["head"] and not b["running"])
     return e or None
 
 
@@ -728,7 +730,8 @@ def _put_event(it, new, at):
 def _settle_event(it, w, new, looked, now, at):
     """Makes `new` the item's event; with no news, a reminder to ask once its day is here. `looked`: whether
     this look could see it, so that what it doesn't find any more is taken back. One that could not be read, or
-    whose news is held back for a moment, is not said to be silent. News that is only listed doesn't put the day off."""
+    whose news is held back for a moment, is not said to be silent; a reminder already up stays all the same. News
+    that is only listed, or that nothing more came, doesn't put the day off."""
     held = it.pop("held", False)
     if looked:
         it.pop("unread", None)
@@ -736,10 +739,13 @@ def _settle_event(it, w, new, looked, now, at):
         it["unread"] = _again(it.get("unread"), now)
     e = it.get("event") or {}
     waiting = e.get("status") == "new"
-    if not (new and calls_you(new, it)) and (new or not held) and (looked or not waiting and _believed(it["unread"], UNREAD_LOOKS, UNREAD_SECONDS)):
+    if not looked and waiting and not new:
+        new = {k: v for k, v in e.items() if k not in ("id", "at", "status")}       # (what was found before stands)
+    if not (new and calls_you({k: v for k, v in new.items() if k not in ("idle", "due")}, it)):
         day, t = ask_day(it, w), dt.datetime.fromtimestamp(now)
-        up = waiting and day and e.get("due") == day.isoformat()       # (stays up overnight)
-        if day and t.date() >= day and (up or t.hour >= ASK_HOUR and (t.weekday() < 5 or w["due"] and t.date() == day)):
+        up = waiting and day and e.get("due") == day.isoformat()       # (overnight too)
+        silent = (new or not held) if looked else _believed(it["unread"], UNREAD_LOOKS, UNREAD_SECONDS)
+        if day and t.date() >= day and (up or silent and t.hour >= ASK_HOUR and (t.weekday() < 5 or w["due"] and t.date() == day)):
             new = dict(new or {}, due=day.isoformat())
     if new:
         if e.get("id") != _event_id(it, new):
@@ -933,6 +939,12 @@ def _wait_silence(it, zh):
         return f"从 {day} 起 HQ 一直没能查到它" if zh else f"HQ could not read it since {day}"
     if it.get("done"):
         return "单子已经是完成状态" if zh else "the issue is Done already"
+    if (it.get("pr") or {}).get("draft"):
+        return "PR 现在是草稿" if zh else "the PR is a draft now"
+    last = _num(it.get("seen") or {}, "last")
+    if last:
+        day = _iso(last)[:10]
+        return f"{day} 之后 HQ 没有看到新的进展" if zh else f"HQ has seen nothing new of it after {day}"
     return "HQ 没有看到进展" if zh else "HQ has seen nothing of it"
 
 
