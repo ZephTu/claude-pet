@@ -1720,9 +1720,10 @@ function render() {
   if (!["today", "projects", "needs", "jobs"].includes(ui.mode) && !(ui.mode === "messages" && (withMsgs || !ui.board))) ui.mode = "today";
   const need = needCount();
   // Each tab carries its count; only Needs you's is lit, because only it asks something of you.
-  // (Helpers': dated work whose day has come and that no running session has taken.)
+  // (Helpers': dated work whose day has come and that no running session has taken, and PRs that wait
+  // for the user's review and have no card.)
   // Projects & duties counts the open tasks, as All did.
-  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0, jobs: dueNow().length };
+  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0, jobs: dueNow().length + reviewCount() };
   $("#mode").innerHTML = [["today", T("Focus", "今天")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", T("Helpers", "帮手")]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
@@ -7316,6 +7317,7 @@ document.addEventListener("click", async (ev) => {
     default:
       if (d.action.startsWith("mx-") && typeof messagesAction === "function") return messagesAction(d, el);
       if (d.action.startsWith("hp-")) return helpersAction(d);
+      if (d.action.startsWith("rv-")) return reviewAction(d);
       if (d.action.startsWith("lk-")) return lookAction(d);
       if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
       // Project icons: the Focus filter and the icon window (icons.js).

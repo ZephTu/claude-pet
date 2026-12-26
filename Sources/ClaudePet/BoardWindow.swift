@@ -476,6 +476,15 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard ["take", "refuse", "undo", "say", "unsay", "allow"].contains(act), !what.isEmpty else { return (nil, "unknown look action") }
             let why = ["handled", "minor", "never"].contains(str("reason")) ? ["--reason=\(str("reason"))"] : []
             return await hq(["look", "--json"] + why + ["--", act, what])
+        case "review-do":
+            // The review queue: start a look, leave a PR alone, draft a reminder, a setting. None posts on GitHub.
+            let act = str("action"), key = str("key")
+            if act == "scan" { return await hq(["intake"], timeout: 300) }
+            guard ["start", "leave", "unleave", "nudge", "set"].contains(act), !key.isEmpty else { return (nil, "unknown review action") }
+            var args = ["intake", "--lang=\(str("lang") == "zh" ? "zh" : "en")"]
+            // Its folder wasn't trusted yet, and the user said to trust it (see `untrusted`).
+            if str("trust") == "yes", !str("folder").isEmpty { args.append("--trust=\(str("folder"))") }
+            return await hq(args + ["--", act, key] + (act == "set" ? [str("set")] : []), timeout: 120)
         case "worktrees": return await hq(["worktrees", "--json", "--", "list"])
         case "worktrees-do":
             // Cleaning up after finished work: the user picked it on the board. hq looks at a folder

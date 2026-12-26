@@ -13,6 +13,7 @@ from .history import history_info, read_history
 from .projects import load_projects, project_info, project_stats, task_repo
 from .asks import read_asks
 from .protocol import open_asks_text
+from .review import review_view
 from .focus import focus_state
 from .inbox import inbox_view
 from .reports import closed_time, todo_closed_times
@@ -88,7 +89,7 @@ def cmd_board(args):
         links = cfg.get("links", []) if isinstance(cfg, dict) else []
         projects = [dict(project_info(pr, icon=True), stats=project_stats(pr["name"], metas)) for pr in load_projects()]
         print(json.dumps({"root": hq_root(), "focus": focus_state(), "projects": projects,
-                          "links": links, "secretary": secretary_task_id(), "inbox": inbox_view(), "look": look_view(metas), "worktrees": worktrees_view(), "tasks": out},
+                          "links": links, "secretary": secretary_task_id(), "inbox": inbox_view(), "look": look_view(metas), "reviews": review_view(metas, watching), "worktrees": worktrees_view(), "tasks": out},
                          ensure_ascii=False, separators=(",", ":")))
         return
     open_asks = [(m, a) for m in metas for a in m["asks"] if a["state"] == "open" and not snoozed(a)]

@@ -1085,9 +1085,7 @@ def msg_review(key, url, claude=None, lang="en", note="", trust=""):
     existing}. In a folder Claude Code doesn't trust yet nothing is made: {untrusted, folder, repo, home}, for
     the board to ask and come back with `trust`, that folder. Otherwise returns {task, error?, left?: new
     messages the session was not given}."""
-    from .intake import (gh_json, intake_duties, intake_lock, intake_make, intake_state, intake_workdir, IntakeError, linked_urls,
-                         repo_matches, save_intake_state)
-    from .trust import accept, look
+    from .intake import intake_start
     m = MSG_PR_RE.match(url or "")
     if not m:
         die("not a GitHub PR link")
@@ -1107,48 +1105,16 @@ def msg_review(key, url, claude=None, lang="en", note="", trust=""):
                 x.setdefault("reviews", {})[pr_key.lower()] = {"task": tid, "seen": seen, "cut": cut, "at": began}
                 msg_give(x, tid, seen, cut, began, left=left)
 
-    source = "github-review"
-    try:
-        with intake_lock():
-            for p in card_paths():
-                card = parse_card(p)
-                if card.get("status") in OPEN_STATUSES and (
-                        str(card.get("intake_key") or "").lower() == pr_key.lower()
-                        or url.lower() in linked_urls(card)):
-                    return {"task": card["id"], "existing": True}
-            v = gh_json(["pr", "view", str(n), "-R", repo, "--json", "title,author,state,headRefOid,headRefName,baseRefName"]) or {}
-            if v.get("state") not in (None, "OPEN"):
-                die(f"{pr_key} is {str(v['state']).lower()} already")
-            item = {"repo": repo, "number": n, "title": v.get("title", ""), "url": url, "author": (v.get("author") or {}).get("login", ""),
-                    "branch": v.get("headRefName", ""), "base": v.get("baseRefName", "")}
-            duty, cfg = next(((d, x) for d, x in intake_duties(source) if repo_matches(repo, x["repos"])), (None, None))
-            if not duty:
-                duty = {"name": "", "lang": lang, "paths": [msg_repo_dir(repo)]}
-                duty["paths"] = [p for p in duty["paths"] if p]
-                # Someone else's code: read-only tools, and nothing to ask.
-                cfg = {"repos": [repo], "permissions": "review", "done": "manual", "focus": True}
-            wd = intake_workdir(duty, cfg)
-            at = look(wd) if wd else {}
-            if at.get("trusted") is False:
-                if not trust:
-                    return {"untrusted": True, "folder": at["folder"], "repo": at["repo"], "home": at["home"]}
-                accept(wd, trust)
-            st = intake_state()
+    def check():
+        with hand_lock():
+            msg_free(msg_conv(msg_state(), key), seen)      # handed over while GitHub was asked
 
-            def record(tid):
-                st.setdefault(source, {}).setdefault("items", {})[pr_key] = {
-                    "task": tid, "head": v.get("headRefOid", ""), "at": now_iso(), "duty": duty["name"]}
-                save_intake_state(st)
-                link(tid)
-            with hand_lock():
-                msg_free(msg_conv(msg_state(), key), seen)      # handed over while GitHub was asked
-            extra = (MSG_REVIEW_EXTRA.get(duty.get("lang")) or MSG_REVIEW_EXTRA["en"]).replace("{to}", c["name"])
-            made = intake_make(source, duty, dict(cfg, run=True), item, claude=claude, record=record,
-                               extra=extra.replace("{talk}", msg_talk(ask, duty.get("lang"))) + (
-                                   ("\n\n我补充：" if duty.get("lang") == "zh" else "\n\nI would add: ") + note.strip() if (note or "").strip() else ""))
-            return dict(made, left=left) if left else made
-    except IntakeError as e:
-        die(str(e))
+    def extra(duty):
+        zh = duty.get("lang") == "zh"
+        text = (MSG_REVIEW_EXTRA.get(duty.get("lang")) or MSG_REVIEW_EXTRA["en"]).replace("{to}", c["name"]).replace("{talk}", msg_talk(ask, duty.get("lang")))
+        return text + (("\n\n我补充：" if zh else "\n\nI would add: ") + note.strip() if (note or "").strip() else "")
+    made = intake_start(repo, n, extra, claude=claude, lang=lang, trust=trust, before=check, made=link)
+    return dict(made, left=left) if left and not made.get("existing") and not made.get("untrusted") else made
 
 
 def msg_give(c, tid, seen, cut, at, auto=False, left=0, waited=None):
