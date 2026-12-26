@@ -19,8 +19,8 @@ const HELPERS = () => [
   ["house", T("Housekeeper", "管家"), T("Follows rules", "有规矩的手"), T("Passes on results, brings up dated work, tidies", "盯结果、到点叫醒、清理、标过期"), T("No model", "不用模型"), true],
   ["secretary", T("Secretary", "秘书"), T("Knows your work", "懂你的脑子"), T("Answers about the board, looks for what was missed", "回答看板上的事、找漏掉的事"),
     secGo() ? T("On call", "随叫随到") : T("Not set up", "没设置"), secGo()],
-  ["duty", T("Duty officer", "值班员"), T("One duty each", "一项职责一个"), T("Makes a task when work is due, or when you are asked to review a PR", "到点的活、请你 review 的 PR，都由它建卡"),
-    dutyOn() ? T("On", "开着") : T("Off", "没启用"), dutyOn()],
+  ["duty", T("Duty officer", "值班员"), T("One duty each", "一项职责一个"), T("Makes a task when work is due, looks first at the PRs you are to review", "到点的活建好卡，请你 review 的 PR 先看一遍"),
+    dutyOn() ? (reviewsYours() ? T(`${reviewsYours()} for you`, `${reviewsYours()} 个该你动`) : T("On", "开着")) : T("Off", "没启用"), dutyOn()],
 ];
 const dutyOn = () => Boolean((intakeJob() || {}).enabled) || allRecur().some((j) => j.enabled);
 const secGo = () => Boolean(ui.secretary && ui.secretary.ready && ui.secretary.job);
@@ -109,19 +109,17 @@ function secretaryPanel() {
 }
 
 function dutyPanel() {
-  const all = list((ui.board || {}).projects), duties = all.filter((p) => list(p.auto).length);
+  const all = list((ui.board || {}).projects);
   const jobs = allRecur(), noRunner = (jui.data || {}).runner === false && !jobs.length, can = all.filter((p) => p.kind === "duty" && !["done", "abandoned"].includes(p.status));
-  return `<p class="hp-lead">${T("Looks after one duty. For now it takes work in: a task is made in the duty when its time comes, or when someone asks for your review on GitHub. What goes out (comments, approvals, merges) stays with you.", "管一项职责。现在做的是接活：到了时间，或者有人在 GitHub 上请你 review，就在这项职责里建卡。对外的一步（评论、批准、合并）都留给你。")}</p>
+  return `<p class="hp-lead">${T("Looks after one duty. It makes a task when its time comes, and has a first look at the PRs you are asked to review. What goes out (comments, approvals, merges) waits for you.", "管一项职责：到点的活由它建卡，请你 review 的 PR 由它先看一遍。对外的一步（评论、批准、合并）都等你点。")}</p>
+    ${hpHead(T("When asked for your review", "有人请你 review"))}
+    ${reviewPanel()}
     ${hpHead(T("On a timetable", "定期的活"), jobs.length)}
     ${noRunner ? hpNote(T("Scheduled jobs can't run here: not on Windows yet; on a Mac, reinstall Claude Pet.", "这里跑不了定时任务：Windows 上还没有这个功能；Mac 上请重新安装 Claude Pet。")) : `
     ${jobs.map(recurRow).join("") || hpNote(T("None. A weekly report, a hand-over, a check: you write what is to be done and when, and the task is made then.", "没有。周报、交接、巡检都行：做什么、什么时候做由你写，到点就建卡。"))}
     ${can.length ? `<div class="hp-row"><div class="hp-t"><small>${T("Add another:", "再加一件：")} ${can.map((p) => `<button class="lnk" data-action="p-recur-add" data-p="${esc(p.name)}">＋ ${esc(p.title || p.name)}</button>`).join(" · ")}</small></div></div>`
       : `<div class="hp-row"><div class="hp-t"><small>${T("It belongs to a duty: make one with ＋ New first.", "它归在一项职责下：先点 ＋ 新建 建一项。")}</small></div></div>`}`}
-    ${hpHead(T("When asked for your review", "有人请你 review"))}
-    ${hui.secError ? hpNote(esc(hui.secError)) : intakeScanRow()}
-    ${hpHead(T("Duties that take these in", "由这些职责接"), duties.length)}
-    ${duties.map((p) => hpRow(esc(p.title || p.name), list(p.auto).map((k) => intakeSummary(p, k)).join(""), `<button class="btn small" data-action="p-open" data-p="${esc(p.name)}">${T("Open", "打开")}</button>`)).join("")
-      || hpNote(T("None. Switch it on in a duty's page, under How work comes in.", "还没有。在职责页的「来活方式」里打开。"))}`;
+`;
 }
 
 function recurRow(j) {

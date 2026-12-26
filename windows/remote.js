@@ -351,7 +351,7 @@ const PHONE_OPS = new Set([
   "answer-question", "plan-feedback", "plan-approve",
   "secretary", "secretary-setup", "secretary-send", "secretary-stop", "secretary-reports",
   "secretary-feed", "secretary-feed-now", "secretary-autoclose", "secretary-autoclose-now",
-  "intake-job", "intake-job-set", "intake-job-now",
+  "intake-job", "intake-job-set", "intake-job-now", "review-do",
   "jobs", "job-save", "job-enable", "job-delete", "job-run", "job-stop", "job-preview",
   "job-detail", "job-seen", "job-resume", "recur-save",
 ]);

@@ -468,7 +468,7 @@ function mxDraft(d, inTask) {
       ? `<button class="btn small primary" data-action="mx-undo" data-id="${id}">${T("Take back", "撤回")}</button>` : ""}<span class="mx-st run" data-mxleft="${d.state === "queued" ? d.send_at : 0}">${mxLeft(d.state === "queued" ? d.send_at : 0)}</span></div></article>`;
   }
   const key = `mx:${d.id}`, text = ui.drafts[key] ?? d.body, toKey = `mxto:${d.id}`, to = d.to ? d.name : ui.drafts[toKey] ?? d.name;
-  const from = d.by === "me" ? T("written by you", "你写的") : d.by === "claude" ? T("drafted by Claude", "Claude 起草")
+  const from = d.by === "me" ? T("written by you", "你写的") : d.by === "claude" ? T("drafted by Claude", "Claude 起草") : d.by === "hq" ? T("a reminder, from the review queue", "催一句，来自 review 队列")
     : inTask ? "" : `<button class="linkish" data-action="goto" data-task="${esc(d.task || "")}">${T(`from ${esc(d.task || "")}'s session`, `${esc(d.task || "")} 的 session`)}</button>`;
   if (d.ch === "email") return mxMail(d, head, from);
   return `<article class="mx" id="mxd-${id}">${head}

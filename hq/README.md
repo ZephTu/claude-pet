@@ -1168,10 +1168,10 @@ sent or dropped draft after 7.
 
 ### Work that comes in by itself: `hq intake`
 
-A duty with a source switched on in `auto:` and set up in its Auto intake section gets a task for
-each new thing the source has for you. `github-review` is the one that does so far: every open PR
-that asks for your review (`gh search prs --review-requested=@me`, drafts left out) in a repository
-the section names. The section holds a `### <source>` block of `key: value` lines:
+A duty with a source switched on in `auto:` and set up in its Auto intake section takes in each new
+thing the source has for you. `github-review` is the one that does so far: every open PR that asks
+for your review (`gh search prs --review-requested=@me`, drafts left out) in a repository the
+section names joins the review queue (below) and, with `run: yes`, gets a task and a session. The section holds a `### <source>` block of `key: value` lines:
 
 ```
 ## Auto intake
@@ -1179,7 +1179,10 @@ the section names. The section holds a `### <source>` block of `key: value` line
 repos: tigergraph/bigtest, tigergraph/mit-devops   # comma-separated; * for any repository
 workdir: ~/code/bigtest     # where the task's work and its session happen (default: the duty's first path;
                             #   one written here must exist — never another folder instead)
-run: yes                    # start a background session on each new task (default: no)
+run: yes                    # have a first look at each new PR by itself: a task, and a background session on
+                            #   it (default: no: it is only listed in the review queue)
+ask_over: 1000              # … but not at one that changes more lines than this (default: 1000; 0: any size)
+per_day: 6                  # … nor at more than this many a day (default: 6)
 permissions: review         # that session asks nothing but may only read: --permission-mode dontAsk with
                             #   read-only tools, /code-review and gh on that PR
                             #   (default: ask; `skip`, its old name, means review too)
@@ -1197,8 +1200,8 @@ are listed as `problems` (the board shows them in red); `repos: *` with `permiss
 `## ` line inside the prompt still ends the section. The
 first active duty, in `hq.json`'s order, whose repos match takes the PR. Its task: `project` the
 duty, the PR as a ref (`PR owner/repo#n <url>`), a log line, and the frontmatter `intake:
-github-review`, `intake_key: owner/repo#n`, `intake_done: manual|auto`. Without `run: yes` it is
-waiting-on-me. With it, `hq intake` starts `claude --bg --name "<id> <title>"` in the workdir (in a
+github-review`, `intake_key: owner/repo#n`, `intake_done: manual|auto`. `hq intake`
+starts `claude --bg --name "<id> <title>"` in the workdir (in a
 session of its own, and without the pet job's `CLAUDE_PET_JOB` / `CLAUDE_PET_RUN`, so the pet sees
 it), never with `--dangerously-skip-permissions`: the PR's title, branch and diff come from whoever
 asked for the review. With `permissions: review` it adds `--permission-mode dontAsk` and an
@@ -1226,15 +1229,35 @@ that card gets a log line, another when the PR asks again, and the scan says `1 
 A follow-up made by `hq finish --move` from a review isn't one. Once that task is closed (or
 deleted), the PR makes a new one only when it asked for your review again after that: a
 `review_requested` event (`gh api repos/O/R/issues/N/events`) for your login or a team, newer than
-the card's `closed_at` (or the task's making). A scan makes at most 3 new tasks; the rest wait for
-the next one. The state entry is written as soon as the card exists, before its session starts.
+the card's `closed_at` (or the task's making). At most 2 first looks go on at a time and none starts
+once 90% of the week's quota is used (`CLAUDE_PET_WEEK_PCT`, from the pet's job runner); the rest wait
+for a later scan. A PR you have reviewed before is never looked at again by itself. The state entry is written as soon as the card exists, before its session starts.
+
+The review queue is every open PR in those repositories that asks for your review or has had it
+(`--reviewed-by=@me`), by whose move it is. Each scan reads them (one GraphQL request per 20 or so)
+into `<root>/secretary/intake/queue.json`; `hq intake queue [--json]`, and `reviews` in `hq board
+--json`, sort them without asking GitHub again. `yours`: an open ask on its card (`answer`), a card
+with nothing under way (`card`), reviewed and since then new commits, an answer from the author or
+another request (`again`), or never reviewed (`first`, with `held` saying why it didn't start:
+`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it. `author`: reviewed, nothing new.
+`left`: left alone. New commits are those after the one you reviewed, merges not counted; for a PR that a
+card follows (`hq waits`), what that says is new. Left out: drafts, your own, approved with nothing new,
+and those whose card you closed since the request.
+
+- `hq intake start OWNER/REPO#N` looks at one now, whatever the limits; one you reviewed before gets
+  the commit you saw and its last card in the prompt. An open card that has it is only named.
+- `hq intake leave` / `unleave OWNER/REPO#N` takes it off the list until its author does something,
+  or brings it back.
+- `hq intake nudge OWNER/REPO#N` drafts a reminder to its author on the Messages page (Messages off:
+  prints the text). Nothing is sent.
+- `hq intake set DUTY run=yes|no ask_over=N per_day=N` writes those lines of the section.
 
 `hq intake [scan] [--dry-run] [--json] [--claude PATH]` scans; `--dry-run` lists what it would make.
 The last line sums it up (`github-review: 3 waiting, 1 new task (T-112)`); it exits 1 when a source
 or a task failed. `hq intake status [--json]` shows each duty's setup, the last scan, and `recent`:
 the tasks that came in by themselves, open or closed in the last 14 days. State is
-`<root>/secretary/intake/state.json` (per source: `items` {key: {task, head, at, duty}},
-`last_scan`, `last`), written under a lock; a second scan while one runs exits at once. Card ids
+`<root>/secretary/intake/state.json` (per source: `items` {key: {task, head, at, duty,
+auto, session}}, `held`, `left`, `last_scan`, `last`), written under a lock; a second scan while one runs exits at once. Card ids
 are picked under a lock too, since the board, feeds and scans make cards unattended. Claude
 Pet runs it as the "Auto intake: scan GitHub" shell job, every 10 minutes, turned on from a duty's
 page (switching GitHub on does it too).

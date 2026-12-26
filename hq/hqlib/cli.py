@@ -87,8 +87,10 @@ def main():
     p.add_argument("--claude", help="the claude CLI to use (default: found on PATH)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="messages.cmd_messages")
     p = sub.add_parser("intake", help="work that comes in by itself (a duty's Auto intake): hq intake [scan] "
-                                        "[--dry-run] [--json] | status [--json]")
-    p.add_argument("action", nargs="?", choices=["scan", "status"], default="scan")
+                                        "[--dry-run] [--json] | status | queue [--json] | start | leave | unleave | nudge OWNER/REPO#N | "
+                                        "set DUTY run=yes|no ask_over=N per_day=N")
+    p.add_argument("action", nargs="?", choices=["scan", "status", "queue", "start", "leave", "unleave", "nudge", "set"], default="scan")
+    p.add_argument("rest", nargs="*"); p.add_argument("--lang", choices=["zh", "en"], default="en"); p.add_argument("--trust", default="")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--claude", help="the claude CLI to start sessions with (default: found on PATH)")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="intake.cmd_intake")

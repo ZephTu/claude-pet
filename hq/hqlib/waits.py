@@ -52,7 +52,7 @@ GONE_KEEP = 14 * 86400      # what is known of a wait that no open card has: it 
 PR_BATCH = 20
 JENKINS_TREE = ("builds[number,url,result,building,timestamp,duration,actions[parameters[name,value],"
                 "lastBuiltRevision[SHA1,branch[name]],remoteUrls,causes[userId]]]")
-PR_FIELDS = """state isDraft headRefName headRefOid closedAt mergedBy{login} author{login}
+PR_FIELDS = """state isDraft headRefName headRefOid baseRefName title url additions deletions closedAt mergedBy{login} author{login ... on User{name}}
 viewerLatestReview{state submittedAt commit{oid}}
 latestOpinionatedReviews(first:50){nodes{author{login} state submittedAt commit{oid}}}
 commits(last:50){nodes{commit{oid committedDate parents{totalCount}}}}

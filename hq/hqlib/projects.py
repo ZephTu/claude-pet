@@ -992,7 +992,8 @@ GRANT_SUGGEST_RE = re.compile(r"\s*\[(?:grant|授权)[:：][^\[\]]*\]\s*$", re.I
 
 # A duty's Auto intake section (intake.py says what it holds), read here with the rest of PROJECT.md.
 INTAKE_SOURCES = ("github-review",)         # the auto sources that make tasks so far
-INTAKE_KEYS = ("repos", "workdir", "run", "permissions", "done", "focus", "title", "goal", "prompt")
+INTAKE_KEYS = ("repos", "workdir", "run", "ask_over", "per_day", "permissions", "done", "focus", "title", "goal", "prompt")
+INTAKE_NUMBERS = {"ask_over": 1000, "per_day": 6}     # what they are when not written
 INTAKE_YES = ("yes", "on", "true", "1", "是", "开")
 INTAKE_NO = ("no", "off", "false", "0", "否", "关")
 INTAKE_MANUAL_DONE = {
@@ -1005,7 +1006,7 @@ INTAKE_MANUAL_DONE = {
 
 def project_intake(text):
     """An Auto intake section, as written → {source: {key: value, "problems": [...]}}. `repos` is a
-    list; run, focus are booleans; permissions is ask|review (`skip` is read as review); done is
+    list; run, focus are booleans; ask_over and per_day are numbers; permissions is ask|review (`skip` is read as review); done is
     manual|auto; the rest are
     strings. Comments are skipped outside the prompt; the prompt keeps every line as written until
     a `### <source>` line (so a `### Steps` of its own stays in it)."""
@@ -1024,7 +1025,7 @@ def project_intake(text):
         vis, inc = visible_text(line, inc)
         if not vis.strip():
             continue
-        m = re.match(r"^\s*([A-Za-z]+)\s*[:：]\s*(.*?)\s*$", vis)
+        m = re.match(r"^\s*([A-Za-z_]+)\s*[:：]\s*(.*?)\s*$", vis)
         if m and m.group(1).lower() in INTAKE_KEYS:
             key = m.group(1).lower()
             # The prompt's first line as written (comments and all); the others' without comments.
@@ -1045,6 +1046,12 @@ def project_intake(text):
             if v and v not in INTAKE_YES + INTAKE_NO:
                 c["problems"].append(f"{k}: yes or no (got {v!r})")
             c[k] = (v in INTAKE_YES) if v else default
+        for k, default in INTAKE_NUMBERS.items():
+            v = str(c.get(k, "")).strip()
+            good = v.isdigit() and (int(v) > 0 or k == "ask_over")
+            if v and not good:
+                c["problems"].append(f"{k}: a number (got {v!r})")
+            c[k] = int(v) if good else default
         for k, allowed in (("permissions", ("ask", "review")), ("done", ("manual", "auto"))):
             v = str(c.get(k, "")).strip().lower()
             if k == "permissions" and v == "skip":
@@ -1065,6 +1072,36 @@ def project_intake(text):
         if src not in INTAKE_SOURCES:
             c["problems"].append(f"{src}: makes no tasks yet (sources that do: {', '.join(INTAKE_SOURCES)})")
     return out
+
+
+def set_intake_line(text, source, key, value):
+    """An Auto intake section, as written, with `key: value` in its `### <source>` block: over the line
+    that says it now, else after the block's `repos:` (or its heading). The rest stays as it is."""
+    lines, at, after, inc = text.split("\n"), None, None, False
+    for i, line in enumerate(lines):
+        h = re.match(r"^###\s+(.+?)\s*$", line)
+        if h:
+            if at is not None:
+                break
+            at = after = i if h.group(1).strip().lower() == source else None
+            inc = False
+            continue
+        if at is None:
+            continue
+        vis, inc = visible_text(line, inc)
+        m = re.match(r"^\s*([A-Za-z_]+)\s*[:：]", vis)
+        word = m.group(1).lower() if m else ""
+        if word == key:
+            note = re.search(r"\s*<!--.*-->\s*$", line)
+            lines[i] = f"{key}: {value}" + (note.group(0) if note else "")
+            return "\n".join(lines)
+        if word == "prompt":
+            break                       # it takes the rest of the block
+        if word == "repos":
+            after = i
+    if after is None:
+        die(f"no `### {source}` in the Auto intake section")
+    return "\n".join(lines[:after + 1] + [f"{key}: {value}"] + lines[after + 1:])
 
 
 def intake_lang(card):

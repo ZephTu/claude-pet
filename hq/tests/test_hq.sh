@@ -3168,6 +3168,10 @@ while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - 
 LK="$T/look"; mkdir -p "$LK/home/.claude/hq" "$LK/root/tasks"; cp -R "$HOME/.claude/hq/template" "$LK/home/.claude/hq/"
 env HOME="$LK/home" USERPROFILE="$(wp "$LK/home")" HQ_ROOT="$LK/root" python3 "$SRC/tests/test_look.py" "$(dirname "$HQ")/.." > "$LK/out" 2>&1 || { cat "$LK/out"; fail "test_look.py"; }
 while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$LK/out"
+# ---- the review queue. The rules in test_review.py, on an HQ of its own.
+RQ="$T/reviews"; mkdir -p "$RQ/home/.claude/hq" "$RQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$RQ/home/.claude/hq/"
+env HOME="$RQ/home" USERPROFILE="$(wp "$RQ/home")" HQ_ROOT="$RQ/root" python3 "$SRC/tests/test_review.py" "$(dirname "$HQ")/.." > "$RQ/out" 2>&1 || { cat "$RQ/out"; fail "test_review.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$RQ/out"
 WA="$("$HQ" new "等人改 PR" --no-focus | head -1)"; WAC="$(ls "$T"/root/tasks/"$WA"-*/TASK.md)"
 hook '{"hook_event_name":"SessionStart","session_id":"sess-wait"}' >/dev/null; "$HQ" bind "$WA" --session sess-wait >/dev/null
 wstop() { python3 -c 'import json,sys; print(json.dumps({"session_id":"sess-wait","hook_event_name":"Stop","last_assistant_message":sys.argv[1]}))' "$1" | "$HQ" hook; }
@@ -3581,9 +3585,10 @@ IK="$T/intake"; mkdir -p "$IK/bin" "$T/work-rev"
 cat > "$IK/bin/gh" <<'SH'
 #!/bin/sh
 case "$1 $2" in
-  "search prs") echo "$*" > "$IK/search-args"; cat "$IK/search.json" ;;
+  "search prs") case "$*" in *--reviewed-by=*) cat "$IK/reviewed.json" 2>/dev/null || echo "[]" ;; *) echo "$*" > "$IK/search-args"; cat "$IK/search.json" ;; esac ;;
   "pr view") printf '{"headRefOid":"%s","headRefName":"feat-%s","baseRefName":"main"}\n' "$(cat "$IK/head" 2>/dev/null || echo abc)" "$3" ;;
   "api user") echo me ;;
+  "api graphql") python3 "$IK/graphql.py" "$IK" ;;
   api*) cat "$IK/events" 2>/dev/null ;;
   *) exit 1 ;;
 esac
@@ -3593,6 +3598,17 @@ cat > "$IK/claude" <<'SH'
 if [ "$1" = agents ]; then echo '[{"id":"abcd1234","sessionId":"abcd1234-0000-4000-8000-000000000001"}]'; exit 0; fi
 printf '%s\n' "$@" > "$IK/claude-args"; pwd -P > "$IK/claude-cwd"; echo "${CLAUDE_PET_JOB:-none} ${ORCA_TERMINAL_HANDLE:-none} ${TERM_PROGRAM:-none} ${ITERM_SESSION_ID:-none}" > "$IK/claude-env"; echo "Started background session abcd1234"
 SH
+cat > "$IK/graphql.py" <<'PY'
+import json, os, re, sys      # the PRs of search.json, as GitHub's GraphQL gives them
+ik, data = sys.argv[1], {"viewer": {"login": "me"}}
+prs = {(p["repository"]["nameWithOwner"].lower(), p["number"]): p for p in json.load(open(os.path.join(ik, "search.json")))}
+head = open(os.path.join(ik, "head")).read().strip() if os.path.exists(os.path.join(ik, "head")) else "abc"
+for a, o, r, n in re.findall(r'(p\d+):repository\(owner:"(.*?)",name:"(.*?)"\)\{pullRequest\(number:(\d+)\)', json.load(sys.stdin)["query"]):
+    p = prs[(f"{o}/{r}".lower(), int(n))]
+    data[a] = {"pullRequest": {"state": "OPEN", "isDraft": False, "title": p["title"], "url": p["url"], "author": p["author"], "headRefOid": head,
+                               "headRefName": f"feat-{n}", "baseRefName": "main", "additions": p.get("additions", 5), "deletions": 1}}
+print(json.dumps({"data": data}))
+PY
 fake_exe "$IK/bin/gh"; fake_exe "$IK/claude"; IKC="$(exe_of "$IK/claude")"
 cat > "$IK/search.json" <<'JS'
 [{"repository":{"nameWithOwner":"acme/web"},"number":12,"title":"Fix login","url":"https://github.com/acme/web/pull/12","author":{"login":"ann"},"isDraft":false},
@@ -3709,19 +3725,28 @@ import json, sys
 json.dump([{"repository": {"nameWithOwner": "acme/web"}, "number": n, "title": f"PR {n}", "url": f"https://github.com/acme/web/pull/{n}",
             "author": {"login": "ann"}, "isDraft": False} for n in range(20, 25)], open(sys.argv[1], "w"))
 PY
-ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 3 new tasks (.*), 2 left for the next scan" \
-  && ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 2 new tasks" && ok "intake: at most 3 new tasks a scan; the rest come next time" || fail "intake cap"
+free() { for f in $(grep -l '^intake: github-review' "$T"/root/tasks/*/TASK.md | xargs grep -l '^status: active'); do "$HQ" set "$(sed -n 's/^id: //p' "$f" | tr -d '\r')" status=waiting-on-me >/dev/null; done; }
+ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 2 new tasks (.*), 3 in the queue" && ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 0 new tasks" \
+  && free && ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 2 new tasks" && ok "intake: at most 2 first looks at a time; the rest start as those are through" || fail "intake at once"
+free
+"$HQ" intake queue --json | python3 -c '
+import json,sys; v=json.load(sys.stdin); rows={r["key"]: r for r in v["prs"]}
+assert len(rows)==5 and sum(r["why"]=="card" for r in rows.values())==4 and v["count"]==0 and v["duties"][0]["per_day"]==6, v
+assert [r["held"] for r in rows.values() if r["why"]=="first"]==["busy"], rows' && "$HQ" intake queue | grep -q "^Yours (5)" && "$HQ" board --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["reviews"]["prs"])==5' \
+  && ok "hq intake queue: the PRs by whose move it is, on the board too" || fail "intake queue: $("$HQ" intake queue --json)"
+"$HQ" intake set rev per_day=20 ask_over=0 >/dev/null && "$HQ" project show rev --json | python3 -c 'import json,sys; c=json.load(sys.stdin)["intake"]["github-review"]; assert c["per_day"]==20 and c["ask_over"]==0 and c["prompt"].endswith("Keep it short."), c' \
+  && { "$HQ" intake set rev per_day=0 2>&1 || true; } | grep -q "1 or more" && ok "hq intake set: a setting of the queue, the rest of the section as it was" || fail "intake set"
 IC="$("$HQ" intake status --json | python3 -c 'import json,sys; print([t["id"] for t in json.load(sys.stdin)["recent"] if t["status"]!="done"][0])')"
 ICN="$("$HQ" continue "$IC" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["to"])')"
 grep -q '^intake_key: acme/web#' "$T"/root/tasks/$ICN-*/TASK.md && grep -q '^intake_done: manual' "$T"/root/tasks/$ICN-*/TASK.md && ok "hq continue carries what came in by itself" || fail "intake continue"
-printf '### github-review\nrepos: acme/web\nworkdir: %s/nope\nrun: yes\n' "$T" | "$HQ" project section rev intake >/dev/null
+printf '### github-review\nrepos: acme/web\nworkdir: %s/nope\nrun: yes\nper_day: 20\n' "$T" | "$HQ" project section rev intake >/dev/null
 "$HQ" project show rev --json | python3 -c 'import json,sys; c=json.load(sys.stdin)["intake"]["github-review"]; assert "no folder" in c["problems"][0], c' \
   && python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"acme/web"},"number":30,"title":"X","url":"https://github.com/acme/web/pull/30","author":{"login":"ann"},"isDraft":False}]))' > "$IK/search.json" \
   && rm -f "$IK/claude-args" && ! ik intake --claude "$IKC" >/dev/null 2>&1 && [ ! -f "$IK/claude-args" ] \
   && IB="$(grep -l '^intake_key: acme/web#30' "$T"/root/tasks/*/TASK.md)" && grep -q '^status: waiting-on-me' "$IB" && grep -q 'could not start a background session: no folder to run in' "$IB" \
   && grep -q 'ann asked you to review https://github.com/acme/web/pull/30 (feat-30 → main)' "$IB" \
   && ok "intake: a workdir written wrong is flagged; no session starts anywhere else, the task (default goal) waits on you" || fail "intake bad workdir"
-printf '### github-review\nrepos: *\nworkdir: %s\nrun: yes\npermissions: review\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
+printf '### github-review\nrepos: *\nworkdir: %s\nrun: yes\nper_day: 20\npermissions: review\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
 "$HQ" project show rev --json | python3 -c 'import json,sys; c=json.load(sys.stdin)["intake"]["github-review"]; assert c["permissions"]=="review" and any(p.startswith("repos: *") for p in c["problems"]), c' \
   && python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"zed/x"},"number":31,"title":"X","url":"https://github.com/zed/x/pull/31","author":{"login":"eve"},"isDraft":False}]))' > "$IK/search.json" \
   && rm -f "$IK/claude-args" && ! ik intake --claude "$IKC" >/dev/null 2>&1 && [ ! -f "$IK/claude-args" ] \

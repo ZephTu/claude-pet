@@ -2552,6 +2552,9 @@ button.mx-st:hover { text-decoration: underline; }
 .hp-t small { display: block; margin-top: 1px; color: var(--faint); font-size: 12px; }
 .hp-t .lnk { font-size: inherit; text-decoration: underline; }
 .hp-ctl { flex: none; display: flex; align-items: center; gap: 10px; }
+.rv-dim { opacity: .8; }
+.hp-ctl.rv-step { flex-direction: row; flex-wrap: nowrap; align-items: center; }
+.rv-step b { min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
 .hp-day { color: var(--dim); }
 .hp-day.hp-now { color: var(--amber); }
 .jobs-h2 { font-size: 17px !important; }
