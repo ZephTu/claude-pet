@@ -721,6 +721,11 @@ async function perform(body, win) {
       for (const k of ["move", "drop", "done"]) for (const t of Array.isArray(body[k]) ? body[k] : []) args.push(`--${k}=${t}`);
       return hq(args.concat(["--", str(body, "task")]));
     }
+    case "look-do": {
+      const act = str(body, "action"), what = str(body, act === "say" ? "text" : "id"), why = str(body, "reason");
+      if (!["take", "refuse", "undo", "say", "unsay", "allow"].includes(act) || !what) return { error: "unknown look action" };
+      return hq(["look", "--json"].concat(["handled", "minor", "never"].includes(why) ? [`--reason=${why}`] : [], ["--", act, what]));
+    }
     case "worktrees": return hq(["worktrees", "--json", "--", "list"]);
     case "house": return hq(["house", "--json"]);
     case "house-do":

@@ -470,6 +470,12 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "house-do":
             guard ["undo", "dismiss"].contains(str("action")), !str("id").isEmpty else { return (nil, "unknown house action") }
             return await hq(["house", "--", str("action"), str("id")])
+        case "look-do":
+            // The user's answer to one of the secretary's proposals, or what they tell it.
+            let act = str("action"), what = str(act == "say" ? "text" : "id")
+            guard ["take", "refuse", "undo", "say", "unsay", "allow"].contains(act), !what.isEmpty else { return (nil, "unknown look action") }
+            let why = ["handled", "minor", "never"].contains(str("reason")) ? ["--reason=\(str("reason"))"] : []
+            return await hq(["look", "--json"] + why + ["--", act, what])
         case "worktrees": return await hq(["worktrees", "--json", "--", "list"])
         case "worktrees-do":
             // Cleaning up after finished work: the user picked it on the board. hq looks at a folder
@@ -646,6 +652,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "secretary-reports": return await secretary.setReports(on: body["on"] as? Bool == true)
         case "secretary-feed": return await secretary.setFeed(on: body["on"] as? Bool == true)
         case "secretary-feed-now": return await secretary.feedNow()
+        case "secretary-look": return await secretary.setLook(on: body["on"] as? Bool == true)
+        case "secretary-look-now": return await secretary.lookNow()
         case "secretary-autoclose": return await secretary.setAutoclose(on: body["on"] as? Bool == true)
         case "secretary-autoclose-now": return await secretary.autocloseNow()
         case "intake-job": return secretary.intakeStatus()

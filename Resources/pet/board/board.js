@@ -2621,6 +2621,7 @@ function renderNeeds() {
   $("#chose-h").innerHTML = h("done", T("Decided for you", "替你定的"), chose.length, T("settled without asking", "没问你、直接定的"));
   $("#chose").innerHTML = renderChose(chose);
   $("#notes").innerHTML = renderNotes();
+  renderLook();
 }
 
 // ---- "Decided for you": what sessions settled without asking (`chose:` in an hq-update, a log line
@@ -7314,6 +7315,7 @@ document.addEventListener("click", async (ev) => {
     default:
       if (d.action.startsWith("mx-") && typeof messagesAction === "function") return messagesAction(d, el);
       if (d.action.startsWith("hp-")) return helpersAction(d);
+      if (d.action.startsWith("lk-")) return lookAction(d);
       if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
       // Project icons: the Focus filter and the icon window (icons.js).
       if (d.action.startsWith("pi-") && typeof iconAction === "function") return iconAction(d, el, ev);
@@ -7838,6 +7840,7 @@ document.addEventListener("keydown", async (ev) => {
     if (el.dataset.enter === "chose") { ui.drafts[el.dataset.key] = text; return choseSend(el.dataset.ckey); }
     if (el.dataset.enter === "addtodo") return act("addtodo", { task: el.dataset.task, text }, T("Todo added", "待办已添加"));
     if (el.dataset.enter === "addref") return act("ref", { action: "add", task: el.dataset.task, ref: text }, T("Added", "已添加"));
+    if (el.dataset.enter === "look-say") return lookSay(text);
     if (el.dataset.enter === "phrase-add") { if (!addPhrase(text)) ui.drafts[el.dataset.key] = text; saveDrafts(); return render(); }
   }
 });

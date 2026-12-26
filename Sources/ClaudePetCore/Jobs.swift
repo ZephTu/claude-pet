@@ -246,17 +246,17 @@ public struct Schedule: Codable, Equatable, Sendable {
                   minute: v(.minute, d.minute), days: v(.days, d.days), cron: v(.cron, d.cron))
     }
 
-    /// The fixed-time schedules as a cron spec; nil for "every N minutes", which launchd runs as
-    /// an interval instead.
-    public func spec() throws -> CronSpec? {
+    /// The fixed-time schedules as cron specs; nil for "every N minutes", which launchd runs as
+    /// an interval instead. A cron schedule may be several, with ";" between them.
+    public func specs() throws -> [CronSpec]? {
         switch kind {
         case .every: return nil
-        case .daily: return CronSpec(minutes: [minute], hours: [hour])
-        case .weekdays: return CronSpec(minutes: [minute], hours: [hour], weekdays: [1, 2, 3, 4, 5])
+        case .daily: return [CronSpec(minutes: [minute], hours: [hour])]
+        case .weekdays: return [CronSpec(minutes: [minute], hours: [hour], weekdays: [1, 2, 3, 4, 5])]
         case .weekly:
             let wd = Set(days.map { $0 % 7 }).sorted()     // 7 (Sunday) → 0, as cron counts
-            return CronSpec(minutes: [minute], hours: [hour], weekdays: wd)
-        case .cron: return try CronSpec.parse(cron)
+            return [CronSpec(minutes: [minute], hours: [hour], weekdays: wd)]
+        case .cron: return try CronSpec.parseAll(cron)
         }
     }
 
@@ -270,8 +270,7 @@ public struct Schedule: Codable, Equatable, Sendable {
             return nil
         case .cron:
             do {
-                let s = try CronSpec.parse(cron)
-                _ = try s.launchdIntervals()
+                _ = try CronSpec.launchdIntervals(CronSpec.parseAll(cron))
                 return nil
             } catch let e as CronSpec.ParseError { return e.message } catch { return "\(error)" }
         }
@@ -286,8 +285,8 @@ public struct Schedule: Codable, Equatable, Sendable {
             if t <= after { t = t.addingTimeInterval((after.timeIntervalSince(t) / step).rounded(.down) * step + step) }
             return (0..<count).map { t.addingTimeInterval(Double($0) * step) }
         }
-        guard let spec = try? spec() else { return [] }
-        return spec.nextRuns(after: after, count: count, calendar: calendar)
+        guard let specs = try? specs() else { return [] }
+        return Array(Set(specs.flatMap { $0.nextRuns(after: after, count: count, calendar: calendar) }).sorted().prefix(count))
     }
 }
 
@@ -308,6 +307,11 @@ public struct CronSpec: Equatable, Sendable {
 
     static let monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
     static let dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+    /// Several expressions with ";" between them: "30 8 * * 1-5; 0 14 * * 1-5" is 8:30 and 14:00 on weekdays.
+    public static func parseAll(_ text: String) throws -> [CronSpec] {
+        try text.split(separator: ";", omittingEmptySubsequences: false).map { try parse(String($0)) }
+    }
 
     public static func parse(_ text: String) throws -> CronSpec {
         let f = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
@@ -409,11 +413,23 @@ public struct CronSpec: Equatable, Sendable {
         case let (d?, w?): out = product(base, "Day", d) + product(base, "Weekday", w)
         default: out = product(product(base, "Day", days), "Weekday", weekdays)
         }
+        try Self.checkCount(out)
+        return out
+    }
+
+    /// Those of several expressions; one time named twice is one.
+    public static func launchdIntervals(_ specs: [CronSpec]) throws -> [[String: Int]] {
+        var out: [[String: Int]] = []
+        for i in try specs.flatMap({ try $0.launchdIntervals() }) where !out.contains(i) { out.append(i) }
+        try checkCount(out)
+        return out
+    }
+
+    private static func checkCount(_ out: [[String: Int]]) throws {
         guard out.count <= 1000 else {
             throw ParseError(message: L("That expression matches too many separate times for macOS to schedule (\(out.count)); use \"every N minutes\" instead.",
                                         "这个表达式对应的时间点太多（\(out.count) 个），macOS 排不过来；改用“每 N 分钟”吧。"))
         }
-        return out
     }
 }
 
@@ -444,8 +460,8 @@ public enum LaunchAgent {
         if let home = ProcessInfo.processInfo.environment["PET_HOME"] {
             p["EnvironmentVariables"] = ["PET_HOME": home]
         }
-        if let spec = try job.schedule.spec() {
-            p["StartCalendarInterval"] = try spec.launchdIntervals()
+        if let specs = try job.schedule.specs() {
+            p["StartCalendarInterval"] = try CronSpec.launchdIntervals(specs)
         } else {
             p["StartInterval"] = max(1, job.schedule.everyMinutes) * 60
         }
