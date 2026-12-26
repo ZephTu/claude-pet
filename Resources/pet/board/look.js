@@ -7,6 +7,9 @@ const lookData = () => (ui.board && ui.board.look) || {};
 const lookItems = () => list(lookData().items);
 const lookOpen = () => lookItems().filter((x) => x.status === "new").length;
 const LOOK_WHY = () => [["handled", T("Already dealt with", "已经处理了")], ["minor", T("Not important", "不重要")], ["never", T("Never this sort of thing", "以后别提这类")]];
+// A proposal the program held back.
+const LOOK_CUT = () => ({ unproven: T("What it said didn't pass the check, so you weren't shown it", "它的说法没通过核对，所以没给你看"), changed: T("It changed while the secretary was looking", "看的时候情况已经变了"),
+  unread: T("GitHub couldn't be read to check it: tried again next time", "核对时 GitHub 读不到，下次再看"), room: T("Three were up already", "已经有 3 条了") });
 const lookPR = (url) => { const m = /github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/.exec(url || ""); return m ? `${m[1]}#${m[2]}` : ""; };
 
 // The button is the program's own words, and says what it does; the model writes only the reason.
@@ -27,7 +30,7 @@ function lookSources(x) {
     const name = f.url ? lookPR(f.url) || f.src : f.task || f.src;
     if (seen.has(name)) return "";
     seen.add(name);
-    return f.url ? `<a class="lnk" href="${esc(f.url)}" title="${esc(f.text)}">${esc(name)}</a>`
+    return f.url ? `<a class="lnk" href="${webHref(f.url)}" data-action="link" data-url="${esc(f.url)}" title="${esc(f.text)}">${esc(name)}</a>`
       : f.task ? `<button class="lnk" data-action="goto" data-task="${esc(f.task)}" title="${esc(f.text)}">${esc(name)}</button>` : `<span title="${esc(f.text)}">${esc(name)}</span>`;
   }).filter(Boolean).join(" · ");
 }
@@ -53,7 +56,7 @@ function renderLook() {
   box.innerHTML = `<div class="lk-h"><span class="name">${T("The secretary suggests", "秘书提议")}</span><span class="cnt">${lookOpen()}</span>
       ${last.at ? `<span class="hint">${T(`Looked ${jwhen(last.at)} at ${last.cards} tasks and ${last.prs} PRs, changed nothing`, `${jwhen(last.at)} 看过 ${last.cards} 张卡和 ${last.prs} 个 PR，只读`)}</span>` : ""}</div>
     ${items.map(lookRow).join("")}
-    ${passed.length ? `<details ${wasOpen ? "open" : ""}><summary>${T(`${passed.length} seen and left out`, `看过但没提的 ${passed.length} 条`)}</summary>${passed.map((p) => `<p class="lk-w">${esc(p.text)}<br><span class="meta">${esc(p.why || (p.unproven ? T("What it said of this wasn't in its source", "它的说法在依据里查不到，所以没给你看") : ""))}</span></p>`).join("")}</details>` : ""}`;
+    ${passed.length ? `<details ${wasOpen ? "open" : ""}><summary>${T(`${passed.length} seen and left out`, `看过但没提的 ${passed.length} 条`)}</summary>${passed.map((p) => `<p class="lk-w">${esc(p.text)}<br><span class="meta">${esc(p.why || LOOK_CUT()[p.cut] || "")}</span></p>`).join("")}</details>` : ""}`;
 }
 
 /** Its rows on the Helpers page: the switch and the trial, then what it was told. */
@@ -82,17 +85,20 @@ function lookTold(st) {
       <button class="btn small" data-action="lk-say">${T("Tell it", "告诉它")}</button></div>`;
 }
 
-async function lookDo(id, args, ok) {
+async function lookDo(id, args, ok, then) {
   if (lui.busy.has(id)) return;
   lui.busy.add(id);
   render();
   try {
     const r = await apiObj("look-do", args);
+    if (then) then();
     if (r && r.left) toast(r.left, true); else if (ok) toast(ok);
     return r || {};
   } catch (e) { toast(String(e.message || e), true); }
   finally { lui.busy.delete(id); await refresh(true); }
 }
+// Said by the program, whatever the model wrote.
+const LOOK_CARE = "This was suggested by the board's secretary: check it against the card first, and don't send, post, approve, merge or delete anything without asking me.";
 async function lookGo(id) {
   const x = lookItems().find((y) => y.id === id);
   if (!x || x.status !== "new" || lui.busy.has(id)) return;
@@ -101,17 +107,17 @@ async function lookGo(id) {
     const t = taskById(d.task);
     if (!t) return refresh(true);
     // Recorded once somebody has it: a click that reached no session leaves the proposal there.
-    const got = await handOff(t, "look|" + id, `[HQ board] ${d.text}`,
-      `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then do this (I picked it on the board; if the card shows it is already dealt with, say so and stop): ${d.text}`, (place) => T(`Started a session in ${place}`, `已在 ${place} 开了 session`));
+    const got = await handOff(t, "look|" + id, `[HQ board] ${d.text}\n\n${LOOK_CARE}`,
+      `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then do this (I picked it on the board; if the card shows it is already dealt with, say so and stop): ${d.text}\n\n${LOOK_CARE}`, (place) => T(`Started a session in ${place}`, `已在 ${place} 开了 session`));
     return got && lookDo(id, { action: "take", id });
   }
   const r = await lookDo(id, { action: "take", id }, d.kind === "open" ? "" : did);
   if (r && d.kind === "open") openTaskAt(d.task);
 }
 function lookSay(text) {
-  if (!text.trim()) return;
-  delete ui.drafts["look-say"];
-  return lookDo("say", { action: "say", text: text.trim() }, T("It will keep to that", "记住了，下次照这个来"));
+  if (!text.trim() || lui.busy.has("say")) return;
+  ui.drafts["look-say"] = text;       // kept until it is saved
+  return lookDo("say", { action: "say", text: text.trim() }, T("It will keep to that", "记住了，下次照这个来"), () => { if (ui.drafts["look-say"] === text) delete ui.drafts["look-say"]; });
 }
 function lookAction(d) {
   switch (d.action) {

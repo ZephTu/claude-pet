@@ -17,7 +17,8 @@ from .cards import (
     append_log, card_todos, date_todo, find_card, parse_card, put_off, root_config_path, secretary_task_id, set_fields,
     todo_fields, waits_for,
 )
-from .refs import REF_URL_RE, canonical_url
+from .refs import canonical_url
+from .sessions import PET_SESSIONS
 
 # secretary/look.json: {"last": {"at", "cards", "prs", "asked", "skipped", "errors", …}, "items": [a
 # proposal: {"id", "at", "title", "why", "do", "facts", "status": new | done | refused | expired | gone,
@@ -60,7 +61,7 @@ not send, post, approve, merge or delete anything without asking the user.
   card: make one new task from the PRs cited: `text` is its title, `project` one of the projects listed, or empty.
   todo: add `text` to `task` as a todo of the user's.
   open: only open `task`, when they have to look for themselves.
-  `task` is a task one of the cited facts is about.
+  With wake, todo and open, every fact cited is about `task`.
 - Don't bring up again, in any wording, what they turned down; keep away from the sorts of thing \
 they never want; follow their corrections.
 - passed: for facts you considered and left out, the reason in a few words, at most 5.
@@ -125,10 +126,17 @@ def _undated(cards):
 
 
 def _linking(url, cards):
-    """The open tasks whose card has this link, anywhere on it."""
-    want = canonical_url(url).lower()
+    """The open tasks whose card names this PR anywhere on it: its link, o/r#2 or r#2."""
+    owner, repo, _, n = (re.escape(x) for x in url.rsplit("/", 4)[1:])
+    named = re.compile(rf"(?:github\.com/{owner}/{repo}/pull/|(?<![\w./-])(?:{owner}/)?{repo}#){n}(?!\d)", re.I)
     return [tid for tid, m in cards.items() if m.get("status") in OPEN_STATUSES
-            and any(canonical_url(u).lower() == want for u in REF_URL_RE.findall("\n".join([str(x) for x in m.get("refs") or []] + [str(m.get("next") or ""), m["body"]])))]
+            and named.search("\n".join([str(x) for x in m.get("refs") or []] + [str(m.get("next") or ""), m["body"]]))]
+
+
+def _intake_runs():
+    """Whether the pet's scan that makes a duty's cards is switched on (the Mac's; elsewhere there is none)."""
+    j = load_json(os.path.join(os.path.dirname(PET_SESSIONS), "jobs", "intake-scan", "job.json"), {})
+    return isinstance(j, dict) and j.get("enabled") is True
 
 
 def _pr_name(url):
@@ -136,43 +144,45 @@ def _pr_name(url):
 
 
 def look_facts(cards, lang, errors, now):
-    """What there may be to bring up: [{"key", "text", "src", "task", "url", "sig"}], and how many PRs
-    were looked at. `sig`: what has to be the same for the fact to still hold."""
+    """What there may be to bring up: [{"key", "text", "src", "task", "url", "sig"}], how many PRs
+    were looked at, and what GitHub gave no answer on (a sort of fact, or one fact's key). `sig`:
+    what has to be the same for the fact to still hold."""
     from .autoclose import AUTOCLOSE_GH_PR_RE, pr_states
     from .board import stamp_todos
     from .garden import gather_garden
     from .intake import IntakeError, gh_json, intake_duties, linked_urls, repo_matches
-    from .watch import session_there
     from concurrent.futures import ThreadPoolExecutor
     zh = lang == "zh"
     stamp_todos(list(cards.values()))
     title = lambda t: clip((cards.get(t) or {}).get("title"), 60)
     name = lambda t: f"{t}「{title(t)}」" if zh else f'{t} "{title(t)}"'
     days = lambda at: (now - at).days
-    out, seen = [], set()
+    out, seen, unread = [], set(), set()
 
     def fact(key, text, src, task="", url="", sig=""):
         out.append({"key": key, "text": text, "src": src, "task": task, "url": url, "sig": sig})
 
-    def search(who):
+    def search(who, sort):
         try:
             return [p for p in gh_json(["search", "prs", who, "--state=open", "--limit", "50", "--json",
                                         "repository,number,title,url,author,isDraft,createdAt,updatedAt"]) or [] if not p.get("isDraft")]
         except IntakeError as e:
             errors.append(str(e))
+            unread.add(sort)
             return []
-    # A next step that names a PR; an open session on the task is told how it ended, and writes its card.
+    # A next step that names a PR.
     named = {}
     for tid, m in cards.items():
-        if m.get("status") in OPEN_STATUSES and "#" in str(m.get("next") or "") and not session_there(tid)[1]:
+        if m.get("status") in OPEN_STATUSES and "#" in str(m.get("next") or ""):
             for u in linked_urls(m):
                 g = AUTOCLOSE_GH_PR_RE.match(u)
                 if g and re.search(rf"#{g.group(2)}(?!\d)", str(m["next"])):
                     named.setdefault(u, []).append(tid)
     with ThreadPoolExecutor(max_workers=3) as ex:
-        asked, mine, ends = [f.result() for f in (ex.submit(search, "--review-requested=@me"), ex.submit(search, "--author=@me"), ex.submit(pr_states, list(named)))]
+        asked, mine, ends = [f.result() for f in (ex.submit(search, "--review-requested=@me", "review"), ex.submit(search, "--author=@me", "mine"), ex.submit(pr_states, list(named)))]
     seen |= set(named)
-    repos = [c["repos"] for _, c in intake_duties("github-review")]
+    unread |= {f"over:{tid}:{u}" for u in named if u not in ends for tid in named[u]}
+    repos = [c["repos"] for _, c in intake_duties("github-review")] if _intake_runs() else []
     for p in asked:
         url, repo, up, made = canonical_url(p["url"]), p["repository"]["nameWithOwner"], local_dt(p["updatedAt"]), local_dt(p["createdAt"])
         seen.add(url)
@@ -214,7 +224,7 @@ def look_facts(cards, lang, errors, now):
         if not p["settled"] and not p["mention"] and all((cards.get(t) or {}).get("status") in OPEN_STATUSES for t in (a, b)):
             fact(f"dup:{a}:{b}", f"{name(a)}和 {name(b)}看着是同一件事" + (f"，都链接了 {p['sharedLinks'][0]}" if p["sharedLinks"] else "") if zh else
                  f"{name(a)} and {name(b)} look like the same work" + (f": both link {p['sharedLinks'][0]}" if p["sharedLinks"] else ""), f"{a} · {b}", task=a)
-    return out, len(seen)
+    return out, len(seen), unread
 
 
 def look_holds(f, cards):
@@ -251,16 +261,46 @@ def look_silent(items, now):
     return out
 
 
-_NAMED = re.compile(r"https?://[^\s，。；、）)」]+|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+|\d+(?:[-/.:]\d+)*")
+# A link (with or without https://), an id, a PR's number, a number.
+_NAMED = re.compile(r"https?://[^\s，。；、）)」]+|(?<![A-Za-z0-9.-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[^\s，。；、）)」]*)?|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+|#\d+|\d+(?:[-/.:]\d+)*")
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+_MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_WORDS = dict({w: i + 2 for i, w in enumerate("two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())},
+              thirty=30, forty=40, fifty=50, sixty=60, seventy=70, eighty=80, ninety=90, hundred=100)
+_ZH = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两": 2}
+
+
+def _zh_number(s):
+    if "十" in s:
+        a, b = s.split("十", 1)
+        return _ZH.get(a, 1) * 10 + _ZH.get(b, 0)
+    return int("".join(str(_ZH[c]) for c in s))
+
+
+def _in_digits(text):
+    """Dates as MM-DD and numbers written as words in digits, so they are compared like the rest. A
+    length of time is marked with "~": it is never just a count."""
+    day = lambda m, d: f" {int(m):02d}-{int(d):02d} "
+    text = re.sub(r"(?i)\bPR\s+(\d+)\b", r"PR #\1", text)
+    text = re.sub(r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]", lambda m: day(m[1], m[2]), text)
+    text = re.sub(rf"(?i)\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", lambda m: day(_MONTHS.index(m[1].lower()) + 1, m[2]), text)
+    text = re.sub(rf"(?i)\b(\d{{1,2}})(?:st|nd|rd|th)?\s+{_MONTH}(?![a-z])", lambda m: day(_MONTHS.index(m[2].lower()) + 1, m[1]), text)
+    text = re.sub(r"(?<![\d/.-])(\d{1,2})[-/](\d{1,2})(?![\d/.-])", lambda m: day(m[1], m[2]), text)
+    text = re.sub(r"(?i)\b(" + "|".join(_WORDS) + r")\b", lambda m: str(_WORDS[m[1].lower()]), text)
+    zh = r"([零一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九]+)(?=\s*(?:多)?\s*(?:天|日|周|星期|个|月|年|小时|分钟|条|件|张|位|份|次))"
+    text = re.sub(zh, lambda m: str(_zh_number(m[1])), text)
+    return re.sub(r"(?i)(\d)(?=\s*(?:多|个)?\s*(?:天|日|周|星期|月|年|小时|分钟|(?:-\s*)?(?:day|week|month|year|hour|minute)))", r"\1~", text)
 
 
 def look_unsourced(text, source, n):
     """The first number, date, id or link in `text` that `source` doesn't have. A count of up to `n` things is fine."""
-    have = set(_NAMED.findall(source))
-    have |= {p for x in have for p in re.split(r"[-/.:]", x)} | {x[5:] for x in have if re.fullmatch(r"\d{4}-\d\d-\d\d", x)}
-    for x in _NAMED.findall(text):
-        y = x.rstrip(".,;:")
-        if y not in have and not (y.isdigit() and 0 < int(y) <= n):
+    have = {x.rstrip(".,;:") for x in _NAMED.findall(source) + _NAMED.findall(_in_digits(source))}
+    # The day of a full date may stand without its year, and a PR's number without its link; the parts of a date are no numbers.
+    have |= {x[5:] for x in have if re.fullmatch(r"\d{4}-\d\d-\d\d", x)} | {"#" + x for x in re.findall(r"/pull/(\d+)", source)} | {re.sub(r"^https?://", "", x) for x in have}
+    said = _in_digits(text)
+    for m in _NAMED.finditer(said):
+        y = m.group().rstrip(".,;:")
+        if y not in have and not (y.isdigit() and 0 < int(y) <= n and said[m.end():m.end() + 1] != "~"):
             return y
     return ""
 
@@ -279,8 +319,8 @@ def look_check(p, facts, cards, now, projects):
     do = {"kind": kind}
     if kind in ("wake", "todo", "open"):
         do["task"] = str(d.get("task") or "").strip().upper()
-        if do["task"] not in tasks or (cards.get(do["task"]) or {}).get("status") not in OPEN_STATUSES:
-            raise ValueError(f"{do['task'] or 'no task'} isn't what its facts are about")
+        if any(do["task"] not in [f["task"]] + re.findall(r"T-\d+", f["key"]) for f in fs) or (cards.get(do["task"]) or {}).get("status") not in OPEN_STATUSES:
+            raise ValueError(f"{do['task'] or 'no task'} isn't what all its facts are about")
     if kind in ("wake", "todo", "card"):
         if not text:
             raise ValueError("doesn't say what to do")
@@ -294,8 +334,8 @@ def look_check(p, facts, cards, now, projects):
             day = dt.date.fromisoformat(str(d.get("day")))
         except ValueError:
             raise ValueError(f"not a day: {d.get('day')}")
-        if not all(f["key"].startswith("todo:") for f in fs) or not 0 < (day - now.date()).days <= 60:
-            raise ValueError("only todos get a day, from tomorrow on")
+        if not all(f["key"].startswith("todo:") for f in fs) or not 0 < (day - now.date()).days <= 60 or day.weekday() > 4:
+            raise ValueError("only todos get a day, a workday from tomorrow on")
         do["day"] = day.isoformat()
     source = "\n".join([f["text"] + " " + f["url"] for f in fs] + [str((cards.get(t) or {}).get("title") or "") for t in tasks] + sorted(tasks) + [do.get("day", ""), now.date().isoformat()])
     if re.search(r"(?<![A-Za-z0-9])F\d+(?![A-Za-z0-9])", f"{title} {why} {do.get('text', '')}"):
@@ -334,17 +374,29 @@ def look_stats(st):
     return {"start": since, "days": LOOK_TRIAL_DAYS, "taken": n["done"], "of": sum(n.values())}
 
 
-def _tidy_items(st, cards, facts, blind, now):
-    """Settles what is out of date: `facts` are the ones found just now, by key; with `blind`, GitHub couldn't be read."""
+def _too_old(x, now):
+    at = local_dt(x.get("at"))
+    return at is not None and _workdays(at, now) >= LOOK_EXPIRE_DAYS
+
+
+def _expire(st, now):
+    for x in st["items"]:
+        if x.get("status") == "new" and _too_old(x, now):
+            x.update(status="expired", settled=now.isoformat(timespec="seconds"))
+
+
+def _unread(f, unread):
+    return f["key"] in unread or f["key"].split(":")[0] in unread
+
+
+def _tidy_items(st, cards, facts, unread, now):
+    """Settles what is out of date: `facts` are the ones found just now, by key; `unread`, as look_facts gives it."""
     for x in st["items"]:
         if x.get("status") != "new":
             continue
-        there = lambda f: f["key"] in facts and facts[f["key"]]["sig"] == f.get("sig") or blind and f["src"] == "GitHub"
-        at = local_dt(x.get("at"))
+        there = lambda f: f["key"] in facts and facts[f["key"]]["sig"] == f.get("sig") or _unread(f, unread)
         if not all(there(f) and look_holds(f, cards) for f in x["facts"]):
             x.update(status="gone", settled=now.isoformat(timespec="seconds"))
-        elif at and _workdays(at, now) >= LOOK_EXPIRE_DAYS:
-            x.update(status="expired", settled=now.isoformat(timespec="seconds"))
     old = now - dt.timedelta(days=LOOK_KEEP_DAYS)
     st["items"] = [x for x in st["items"] if x.get("reason") == "never" or (local_dt(x.get("at")) or old) > old]
 
@@ -367,6 +419,7 @@ def _look_run(claude, lang, now, force):
     from .projects import load_projects
     from .reports import report_lang
     from .together import all_cards
+    from .watch import session_there
     now = (now or dt.datetime.now()).astimezone()
     stamp, lang = now.isoformat(timespec="seconds"), lang or report_lang()
 
@@ -375,6 +428,7 @@ def _look_run(claude, lang, now, force):
             st["last"] = dict(st["last"], skipped=why, tried=stamp)
             return {"new": [], "skipped": why, "last": st["last"]}
     with look_state() as st:
+        _expire(st, now)            # (before a skip too)
         st["trial"].setdefault("start", stamp)
         t, start = look_stats(st), local_dt(st["trial"]["start"])
         if not st.get("stopped") and start and now - start >= dt.timedelta(days=LOOK_TRIAL_DAYS) and t["of"] >= LOOK_TRIAL_MIN and t["taken"] * 3 < t["of"]:
@@ -388,12 +442,13 @@ def _look_run(claude, lang, now, force):
             return skip("quota")
     errors = []
     cards = all_cards()
-    found, prs = look_facts(cards, lang, errors, now)
+    found, prs, unread = look_facts(cards, lang, errors, now)
     with look_state() as st:
-        _tidy_items(st, cards, {f["key"]: f for f in found}, bool(errors), now)
+        _tidy_items(st, cards, {f["key"]: f for f in found}, unread, now)
         silent = look_silent(st["items"], now)
         room = LOOK_MAX - sum(x.get("status") == "new" for x in st["items"])
-    fresh = [f for f in found if f["key"] not in silent and look_holds(f, cards)]
+    # A session open on the task is told how the PR ended, and writes its card.
+    fresh = [f for f in found if f["key"] not in silent and look_holds(f, cards) and not (f["key"].startswith("over:") and session_there(f["task"])[1])]
     # Each sort gets its share of the list, so many undated todos don't push out the rest.
     by_kind = {}
     for f in fresh:
@@ -421,15 +476,19 @@ def _look_run(claude, lang, now, force):
             st["last"] = dict(last, asked=was.get("asked"), digest=was.get("digest"), failed=str(e))
         die(str(e))
     # Everything is read again, the cards and GitHub: only what still holds is shown.
-    cards, again = all_cards(), {}
+    cards, again, retry = all_cards(), {}, False
     if ans.get("proposals"):
-        again = {f["key"]: f for f in look_facts(cards, lang, errors, now)[0]}
-    good, dropped, projects = [], {}, {p["name"] for p in load_projects()}
+        found, _, unread = look_facts(cards, lang, errors, now)
+        again = {f["key"]: f for f in found}
+    good, dropped, cut, projects = [], {}, {}, {p["name"] for p in load_projects()}
     for p in ans.get("proposals") or []:
         try:
             x = look_check(p, offered, cards, now, projects)
             if any(f["key"] not in again or again[f["key"]]["sig"] != f["sig"] or not look_holds(f, cards) for f in x["facts"]):
-                raise ValueError("its source has changed, or can't be read")
+                lost = any(_unread(f, unread) for f in x["facts"])      # asked again at the next look
+                retry = retry or lost
+                cut.update({f["key"]: "unread" if lost else "changed" for f in x["facts"]})
+                raise ValueError("its source can't be read" if lost else "its source has changed")
             if any(f["key"] == g["key"] for y in good for g in y["facts"] for f in x["facts"]):
                 raise ValueError("says the same as another")
             good.append(x)
@@ -438,8 +497,10 @@ def _look_run(claude, lang, now, force):
                 dropped[str(k)] = str(e)
     with look_state() as st:
         silent = look_silent(st["items"], now)      # (answered while the model thought)
-        new = []
-        for x in [x for x in good if not any(f["key"] in silent for f in x["facts"])][:room]:
+        new, good = [], [x for x in good if not any(f["key"] in silent for f in x["facts"])]
+        room = max(0, LOOK_MAX - sum(x.get("status") == "new" for x in st["items"]))
+        cut.update({f["key"]: "room" for x in good[room:] for f in x["facts"]})
+        for x in good[:room]:
             st["n"] += 1
             new.append(dict(x, id=f"L{st['n']}", at=stamp, status="new", lang=lang))
         st["items"] += new
@@ -448,9 +509,9 @@ def _look_run(claude, lang, now, force):
             f = offered.get(str(x.get("fact") or "").strip().upper()) if isinstance(x, dict) else None
             if f and x.get("why") and not look_unsourced(str(x["why"]), f["text"], 1):
                 whys[f["key"]] = clip(x["why"], 120)
-        st["passed"] = [{"key": f["key"], "text": f["text"], "why": whys.get(f["key"], ""), **({"unproven": dropped[k]} if k in dropped else {})}
-                        for k, f in offered.items() if f["key"] not in used and (f["key"] in whys or k in dropped)][:8]
-        st["last"] = dict(last, asked=stamp, digest=digest, cost=cost, model=look_model(), errors=errors, dropped=sorted(set(dropped.values())))
+        st["passed"] = [{"key": f["key"], "text": f["text"], "why": whys.get(f["key"], ""), **({"cut": cut.get(f["key"], "unproven")} if k in dropped or f["key"] in cut else {})}
+                        for k, f in offered.items() if f["key"] not in used and (f["key"] in whys or k in dropped or f["key"] in cut)][:8]
+        st["last"] = dict(last, asked=stamp, digest=None if retry else digest, cost=cost, model=look_model(), errors=errors, dropped=sorted(set(dropped.values())))
         return {"new": new, "last": st["last"]}
 
 
@@ -462,20 +523,22 @@ def _look_item(st, i):
 
 def _look_card(x, zh):
     """The new task a proposal asks for: its PRs as links, why it was made, and a first step."""
-    from .focus import new_card
+    from .focus import new_card, set_card_goal
     from .inbox import _add_refs
     d = x["do"]
     tid, card = new_card(d["text"], project=d.get("project") or None)
     goal = x["why"] + "\n\n" + "\n".join(f"- {f['text']}" for f in x["facts"])
-    with card_lock(card):
-        text = open(card, encoding="utf-8").read()
-        atomic_write(card, re.sub(r"(?m)^(##[ \t]*(?:Goal|目标)[^\n]*\n)<[^\n]*>$", lambda m: m.group(1) + goal, text, count=1))
+    set_card_goal(card, goal)
     _add_refs(card, [f"{_pr_name(f['url'])} {f['url']}" for f in x["facts"] if f["url"]])
     review = all(f["key"].startswith("review:") for f in x["facts"])
     set_fields(card, {"next": ("看这些 PR，意见先写在这张卡上，用户同意后再发到 GitHub" if review else "看看这些 PR 现在怎么样：接着做、找人 review，还是关掉") if zh else
                               ("Review them; the comments wait on this card until the user says to post them" if review else "See where these PRs stand: carry on, find a reviewer, or close them")})
     append_log(card, f"秘书提议 {x['id']}，用户同意后建的卡" if zh else f"Made from the secretary's proposal {x['id']}, which the user took")
-    return {"card": card, "task": tid, "created": hashlib.sha256(open(card, "rb").read()).hexdigest(), "why": "the secretary's proposal it was made from was taken back"}
+    return {"card": card, "task": tid, "created": _sha(card), "why": "the secretary's proposal it was made from was taken back"}
+
+
+def _sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
 def _look_date(x, day, was=None):
@@ -500,7 +563,8 @@ def look_take(i):
     from .together import all_cards
     with look_state() as st:
         x = _look_item(st, i)
-        if x["status"] != "new":
+        # (A wake was handed over before this: it counts, also when a look settled it in between.)
+        if x["status"] != "new" and not (x["do"]["kind"] == "wake" and x["status"] in ("gone", "expired")):
             die(f"{i} is already {x['status']}")
         d, cards = x["do"], all_cards()
         if d["kind"] != "wake" and not all(look_holds(f, cards) for f in x["facts"]):
@@ -514,7 +578,8 @@ def look_take(i):
             x["undo"] = {"day": d["day"]}
         elif d["kind"] == "todo":
             card = find_card(d["task"])
-            x["undo"] = {"card": card, "task": d["task"], "todos": [add_todo(card, f"@me {d['text']}")]}
+            was = str(cards[d["task"]].get("updated") or "")
+            x["undo"] = {"card": card, "task": d["task"], "todos": [add_todo(card, f"@me {d['text']}")], "updated": was, "after": _sha(card)}
         x.update(status="done", settled=now_iso())
         return x
 
@@ -536,20 +601,28 @@ def look_undo(i):
         if x["status"] not in ("done", "refused") or x["status"] == "done" and x["do"]["kind"] == "wake":
             die(f"nothing to undo: {i}")
         if x["status"] == "done" and x["do"]["kind"] == "date":
-            _look_date(x, None, was=u["day"])
+            n = len(x["facts"]) - _look_date(x, None, was=u["day"])
+            if n:
+                left = f"{n} 条待办后来改过，日期没有动" if x.get("lang") == "zh" else f"{n} todo{'' if n == 1 else 's'} changed since: the date stays"
         elif u:
+            alone = u.get("after") and os.path.isfile(u["card"]) and _sha(u["card"]) == u["after"]
             left = inbox_undo(u)
+            if alone and u.get("updated"):      # nothing else wrote to it: a quiet task is as quiet as before
+                with card_lock(u["card"]):
+                    text = open(u["card"], encoding="utf-8").read()
+                    atomic_write(u["card"], re.sub(r"(?m)^updated:.*$", lambda m: f"updated: {u['updated']}", text, count=1))
         x.update(status="new", at=now_iso(), settled=None, reason=None)
         return x, left
 
 
-def look_view(metas):
+def look_view(metas, now=None):
     """The board's: what is proposed (or was answered within the hour), and what the Helpers page shows of it."""
     st = load_look()
     if not st["last"] and not st["items"] and not st["said"]:
         return {}
-    cards, hour = {m["id"]: m for m in metas if m.get("id")}, dt.datetime.now().astimezone() - dt.timedelta(hours=1)
-    show = [x for x in st["items"] if x["status"] == "new" and all(look_holds(f, cards) for f in x["facts"])
+    now = now or dt.datetime.now().astimezone()
+    cards, hour = {m["id"]: m for m in metas if m.get("id")}, now - dt.timedelta(hours=1)
+    show = [x for x in st["items"] if x["status"] == "new" and not _too_old(x, now) and all(look_holds(f, cards) for f in x["facts"])
             or x["status"] in ("done", "refused") and (local_dt(x.get("settled")) or hour) > hour]
     items = [dict({k: x.get(k) for k in ("id", "at", "title", "why", "do", "status", "reason")}, made=(x.get("undo") or {}).get("task") if x["do"]["kind"] == "card" else None,
                   facts=[{k: f.get(k) for k in ("text", "src", "task", "url")} for f in x["facts"]]) for x in show]

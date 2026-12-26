@@ -122,7 +122,7 @@ async function helpersAction(d) {
     case "hp-part": savePref("hq-" + d.k, d.on ? "1" : "0"); return render();
     case "hp-more": hui.more = !hui.more; return render();
     case "hp-sec": return run(async () => { ui.secretary = await apiObj(d.op, { on: Boolean(d.on) }); }, d.on ? T("On", "已开启") : T("Off", "已关闭"));
-    case "hp-copy": return apiObj("read-doc", { path: d.path, cwd: "" }).then((r) => copyText(r.text || "", T("Report copied", "周报已复制")), (e) => toast(String(e.message || e), true));
+    case "hp-copy": return apiObj("read-doc", { path: d.path, cwd: "" }).then((r) => (r.text ? copyText(r.text, T("Report copied", "周报已复制")) : toast(T("Nothing to copy: open it with Read", "读不到内容，点「看」打开"), true)), (e) => toast(String(e.message || e), true));
     case "hp-undo": return run(() => api("house-do", { action: "undo", id: d.id }), T("Undone", "已撤销"));
     case "hp-dismiss": return run(() => api("house-do", { action: "dismiss", id: d.id }), T("It won't come up again", "不再提了"));
   }
