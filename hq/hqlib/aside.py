@@ -3,7 +3,7 @@ import datetime as dt
 import hashlib
 import os
 
-from .core import OPEN_STATUSES, die, load_json, local_dt, now_iso, snoozed, today
+from .core import OPEN_STATUSES, die, local_dt, now_iso, snoozed, today
 from .cards import find_card, parse_card, secretary_task_id, waits_for
 from .focus import focus_damaged, focus_edit, focus_part, focus_path, review_kind
 
@@ -54,13 +54,8 @@ def waits_on_others(m, watches):
 
 def _at_work(tid, state):
     """A session of its own in the middle of something, by the pet's record of it."""
-    from .sessions import PET_SESSIONS, pid_alive
-    for sid, d in state.items():
-        if isinstance(d, dict) and d.get("task") == tid:
-            s = load_json(os.path.join(PET_SESSIONS, f"{sid}.json"), None)
-            if isinstance(s, dict) and (s.get("state") in ("busy", "waiting") or s.get("running")) and pid_alive(s.get("pid")):
-                return True
-    return False
+    from .sessions import sessions_at_work
+    return any(sessions_at_work(tid, state))
 
 
 def _why_back(m, p, watches):

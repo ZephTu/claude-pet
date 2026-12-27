@@ -161,18 +161,30 @@ def started_today(st, duty):
     return sum(1 for x in auto_today(st) if x.get("duty") == duty)
 
 
-def being_looked_at(m, item):
-    """Whether a session is at the review this card was made for."""
+def being_looked_at(m, item, f=None, over=False):
+    """Whether a session is at the review this card was made for. Not one at rest once what it was there for is
+    done: the review is posted (`f`: the PR, as the queue has it), or the PR is `over`."""
+    from .sessions import sessions_at_work
     from .watch import session_there
     if not m or m.get("status") != "active" or not m.get("intake_key"):
         return False
     if item and item.get("task") == m["id"] and item.get("session") and time.time() - _secs(item.get("at")) < REVIEW_STARTING:
         return True
-    return bool(session_there(m["id"])[1])
+    if not session_there(m["id"])[1]:
+        return False
+    began = _secs(item.get("at")) if item and item.get("task") == m["id"] else 0      # (0: not known, as on a card continued)
+    if over or f and began and _secs(f.get("reviewed_at")) > began:
+        work = sessions_at_work(m["id"])
+        return not work or any(work)        # (no record of it: it may be at work)
+    return True
 
 
 def looking_now(cards, items):
-    return sum(1 for m in cards.values() if m.get("intake") == REVIEW_SOURCE and being_looked_at(m, items.get(str(m.get("intake_key")))))
+    q = load_queue()
+    def at_it(m):
+        key = str(m.get("intake_key"))
+        return being_looked_at(m, items.get(key), q["prs"].get(key), over=bool(q["at"]) and key not in q["prs"])
+    return sum(1 for m in cards.values() if m.get("intake") == REVIEW_SOURCE and at_it(m))
 
 
 def _by_url(cards, key_of):
@@ -211,7 +223,7 @@ def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None)
         return "yours", "answer", draft_behind(f, draft)
     if card and _asks_about(card, key):
         return "yours", "answer", {}
-    if being_looked_at(card, item):
+    if being_looked_at(card, item, f):
         return "looking", "", {}
     if looked_before(f):
         # What was there when a look began that the user has closed is dealt with, posted on or not.

@@ -1282,7 +1282,7 @@ into `<root>/secretary/intake/queue.json`; `hq intake queue [--json]`, and `revi
 --json`, sort them without asking GitHub again. `yours`: an open ask or a review draft on its card (`answer`; `behind`: how many commits came after the one the draft is about, `gone` when a force push took that one away), a card
 with nothing under way (`card`), reviewed and since then new commits, an answer from the author or
 another request (`again`), or never reviewed (`first`, with `held` saying why it didn't start:
-`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it. `author`: reviewed, nothing new.
+`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it (one at rest once your review is posted isn't). `author`: reviewed, nothing new.
 `left`: left alone. New commits are those after the one you reviewed, merges not counted; for a PR that a
 card follows (`hq waits`), what that says is new. Left out: drafts, your own, approved with nothing new,
 and, of those you never reviewed, the ones whose card you closed since the request. What was there when a
