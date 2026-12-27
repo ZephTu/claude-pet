@@ -1212,7 +1212,7 @@ def msg_hand_waited(key, of=""):
 
 def _msg_hand(key, task=None, title=None, do="", note="", url="", seen=None, lang="en", auto=False, wait=False, session=None, waited=None):
     """Gives a conversation to a task, or to a new one made for it, and returns {task, title, text, prompt,
-    reopened?, made?}: the board (or the pet) delivers it, `text` to a live session, `prompt` to a new
+    reopened?, made?}: the board (or the pet) delivers it, `text` to a session that has been on it (live, or resumed), `prompt` to a new
     one. `seen`: the last message the user saw; what came in after it is left for them."""
     from .focus import new_card, set_card_goal
     from .core import ok_workdir

@@ -316,6 +316,40 @@ function watchWake(task, key) {
   else outboxAdd(sid, { text, atts: [], message: text, watch: [w.event.id], ...obTask(sid, task) });
   render();
 }
+// The last of a task's sessions, when all have ended: read now, not from what was shown a while ago. None when one
+// is open that takes no messages, or when the folder of the last one is gone: it can't be resumed.
+async function lastEnded(t) {
+  if (liveFor(t.id).length) return null;
+  const rows = await apiJSON("history", { task: t.id });
+  ui.history[t.id] = { at: Date.now(), rows: list(rows) };
+  if (liveFor(t.id).length) {           // it came up meanwhile
+    if (doTarget(t) || doBlocked(t)) return null;
+    throw new Error(T("Its session is just coming up: try again in a moment", "它的 session 正在起来，稍等一下再试"));
+  }
+  const last = earlierSessions(t)[0];
+  return last && !last.gone ? last : null;
+}
+// Resumes that session with a message, as one typed to it would (the outbox), and waits for how it went.
+// { session, resumed }, or nothing when it didn't get there: said by then, and not left in the outbox, since
+// what it came from takes it back. (`handed`, on the item: whose it is. So it can't be edited there, and a drop is final.)
+async function tellEnded(t, sid, message, key) {
+  if (obTrouble(sid)) {
+    openTaskAt(t.id, sid);
+    throw new Error(T("An earlier message to its session is stuck here: settle that one first", "之前有一条给它的消息还卡在这里，先处理那条"));
+  }
+  outboxAdd(sid, { text: message, atts: [], message, handed: key, ...obTask(sid, t.id) });
+  const x = obList(sid).slice(-1)[0], there = () => Object.values(ui.outbox).some((l) => l.includes(x));
+  toast(T(`Resuming ${t.id}'s session with it`, `正在恢复 ${t.id} 的 session，并把消息带给它`));
+  openTaskAt(t.id, sid);
+  while (["wait", "sending"].includes(x.state) && there()) await new Promise((ok) => setTimeout(ok, 250));
+  if (["sent", "unsure"].includes(x.state)) return { session: sid, resumed: true };
+  if (there()) {
+    ui.outbox[sid] = obList(sid).filter((y) => y !== x);
+    if (!ui.outbox[sid].length) delete ui.outbox[sid];
+    outboxChanged(sid);
+    pumpOutbox(sid);
+  }
+}
 // The session has it, or is coming up with it: the watcher must not tell it a second time.
 function watchTold(sid, item) {
   if (!item.watch) return;

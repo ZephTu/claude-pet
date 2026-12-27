@@ -43,6 +43,11 @@ function takeMessages(text, readNo) {
   }
   for (const d of v.drafts || []) if (d.state === "queued" || d.state === "sending") mx.going.add(d.id);
   if (!v.convs) return;
+  // Handed over, and not sent when the board went away (restoreDrafts): waiting again.
+  for (const { key, task } of (ui.handBack || []).splice(0)) {
+    const id = /^mx:/.test(key) ? key.slice(3) : "", c = id && v.convs.find((x) => x.key === id);
+    if (c && c.hand && c.hand.task === task) mxAct("unhand", { id, task }).then(() => refresh(), (e) => toast(String(e.message || e), true));
+  }
   // One that waited for a session which has ended since: what was picked and typed is back in its place.
   for (const c of v.convs) {
     const w = c.wait, k = w && w.off && `${c.key} ${w.at}`;
@@ -312,8 +317,8 @@ async function mxHand(d) {
     const r = await mxAct("hand", { id: key, seen: d.seen, aim: d.do, url: d.url, note, ...(d.task ? { task: d.task } : { title: mxNewTitle(c) }) });
     clear(); mxForget(key);
     await refresh();      // a task just made, or opened again
-    const got = await handOff(taskById(r.task), `mx:${key}`, r.text, r.prompt, (place) => T(`${r.task}: a session started with it (${place})`, `${r.task} 新开了一个 session（${place}）来处理`));
-    if (got) { if (got.session && !got.started) openTaskAt(r.task, got.session); return; }
+    const got = await handOff(taskById(r.task), `mx:${key}`, r.text, r.prompt, (place) => T(`${r.task}: a session started with it (${place})`, `${r.task} 新开了一个 session（${place}）来处理`), true);
+    if (got) { if (got.session && !got.started && !got.resumed) openTaskAt(r.task, got.session); return; }
     await back(r.task);
   });
 }
@@ -322,7 +327,7 @@ function mxConv(c) {
   return `<article class="mx" id="mxc-${esc(hashText(c.key))}"><div class="mx-top">${c.new && !c.hand ? `<i class="mx-new" title="${T("New", "新消息")}"></i>` : ""}<span class="mx-av" aria-hidden="true">${esc(c.kind === "channel" ? "#" : [...c.name][0] || "?")}</span><b title="${esc(c.name)}">${esc(c.name)}</b><span class="t">${mxWhen(c.ts)}</span></div>
     ${old.length ? (mx.older.has(c.key) ? old.map(mxMsg).join("") : `<button class="btn small ghost mx-older" data-action="mx-older" data-id="${k}">${T(`${old.length} earlier`, `前面 ${old.length} 条`)}</button>`) : ""}${now.map(mxMsg).join("")}
     ${c.hand ? `<button class="mx-stat ${cls}" ${d ? `data-action="mx-show" data-id="${esc(d.id)}"` : `data-action="mx-open" data-task="${esc(c.hand.task)}"`}><i></i><span><b>${esc(c.hand.task)}</b> ${esc(words)}</span><span class="r">${T("Open →", "打开 →")}</span></button>
-    <div class="mx-chips">${c.hand.left ? `<span class="mx-untold">${mxUntold(c.hand.left)}</span>` : ""}<span class="rest"><button data-action="mx-unhand" data-id="${k}" data-task="${esc(c.hand.task)}" title="${T("Back to waiting, to hand it over again or to another task", "放回「等你处理」，可以重新交，或者换个任务")}">${T("Hand over again", "重新交")}</button>
+    <div class="mx-chips">${c.hand.left ? `<span class="mx-untold">${mxUntold(c.hand.left)}</span>` : ""}<span class="rest"><button data-action="mx-unhand" data-id="${k}" data-task="${esc(c.hand.task)}" ${mx.busy.has(c.key) ? "disabled" : ""} title="${T("Back to waiting, to hand it over again or to another task", "放回「等你处理」，可以重新交，或者换个任务")}">${T("Hand over again", "重新交")}</button>
       <button data-action="link" data-url="${esc(c.url)}">${T("Open in Zulip", "在 Zulip 打开")}</button><button data-action="mx-done" data-id="${k}" title="${T("Folds it here; the task goes on", "只在这里收起来，任务照常进行")}">${T("No reply needed", "不用回")}</button></span></div>` : mxWaits(c) ? `<div class="mx-to"><button data-action="mx-open" data-task="${esc(c.wait.task)}"><b>${esc(c.wait.task)}</b> ${esc((taskById(c.wait.task) || {}).title || "")}</button></div>${mxDo(c)}` : mxDo(c)}</article>`;
 }
 // In a task's window, over the questions and drafts: what came in about it and nobody has taken up yet.

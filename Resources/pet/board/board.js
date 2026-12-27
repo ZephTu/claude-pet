@@ -583,9 +583,11 @@ let outboxSeq = 0;   // the outbox's item ids (see send)
     Object.assign(ui.picks, d.picks || {});
     // Messages that were still in the outbox when the pet quit: never sent by themselves now (it
     // may be much later), but kept for you to send again or take back (for a week). One that was
-    // on its way may have gone in.
+    // on its way may have gone in. One handed over (tellEnded) goes back to what it came from.
     for (const [sid, list] of Object.entries(d.outbox || {})) {
-      const left = (Array.isArray(list) ? list : []).filter((x) => x && x.state !== "sent" && Date.now() - (x.at || 0) < 7 * 86400000).map((x) => Object.assign(x, {
+      const back = (Array.isArray(list) ? list : []).filter((x) => x && x.handed && ["wait", "failed"].includes(x.state));
+      ui.handBack = [...(ui.handBack || []), ...back.map((x) => ({ key: x.handed, task: x.task }))];
+      const left = (Array.isArray(list) ? list : []).filter((x) => !back.includes(x)).filter((x) => x && x.state !== "sent" && Date.now() - (x.at || 0) < 7 * 86400000).map((x) => Object.assign(x, {
         id: ++outboxSeq, hold: false,
         state: sid !== "secretary" && (x.state === "sending" || x.state === "unsure") ? "unsure" : "failed",
         err: x.err || T("The board restarted before it was sent", "还没发出去看板就重启了") }));
@@ -1575,13 +1577,15 @@ const sendOnce = (s, text, queue) => apiObj("send", { session: s.sessionId, text
 // Hand a task something to do: as a message to its live session (queued when it is busy), or
 // to a new session started the way "New session" would, when none can take one. Nothing goes to
 // a session stopped on a prompt. `key` marks the button that asked, so it can say who got it.
-// Returns who has it, { session, started: a new one }, or nothing when nobody does.
-async function handOff(t, key, message, prompt, started) {
+// `resume`: when all its sessions have ended, the last one is resumed with the message (tellEnded):
+// it knows what was done. Returns who has it, { session, started: a new one }, or nothing when nobody does.
+async function handOff(t, key, message, prompt, started, resume) {
   if (!t || ui.handing.has(key)) return;
-  let got;
+  let got, last;
   ui.handing.add(key);
   render();
   try {
+    if (resume && !doTarget(t) && !doBlocked(t)) last = await lastEnded(t);
     const s = doTarget(t);
     if (s) {
       const busy = s.state === "busy";
@@ -1592,6 +1596,9 @@ async function handOff(t, key, message, prompt, started) {
       toast(T(`${busy ? "Queued for" : "Sent to"} ${s.title || s.project}`, `${busy ? "已排队发给" : "已发给"} ${s.title || s.project}`));
     } else if (doBlocked(t)) {
       throw new Error(`${doBlocked(t).title || doBlocked(t).project}: ${ON_PROMPT()}`);
+    } else if (last) {
+      got = await tellEnded(t, last.sessionId, message, key);
+      if (got) ui.handed[key] = { to: last.title || last.sessionId.slice(0, 8), at: Date.now() };
     } else {
       const dir = await ensureLaunchDir(t);
       if (!dir) return toast(T("No folder picked — the session needs one to start in", "没有选目录——session 得有个目录才能开"));
@@ -2696,7 +2703,7 @@ async function choseSend(key) {
   const what = `without asking me: "${x.text}". Change it: ${words}`;
   const got = await handOff(x.t, "chose|" + key, `[HQ board] On ${x.t.id} you settled this ${what}`,
     `This session works on HQ task ${x.t.id}: ${x.t.title}. Read the task card. An earlier session on it settled this ${what}`,
-    (place) => T(`Started a session on ${x.t.id} (${place}) to change it`, `已在 ${x.t.id} 上新开一个 session（${place}）去改`));
+    (place) => T(`Started a session on ${x.t.id} (${place}) to change it`, `已在 ${x.t.id} 上新开一个 session（${place}）去改`), true);
   if (!got) return;                  // nobody took it: what you wrote stays
   delete ui.drafts[k]; saveDrafts();
   ui.choseEdit = null;
@@ -6320,7 +6327,7 @@ function outboxAct(action, sid, id) {
   else if (action === "ob-ok") drop();
   else if (action === "ob-edit") {
     // The ones waiting behind it come back too, after it: left here they would go out before it.
-    const back = [x, ...list.slice(list.indexOf(x) + 1).filter((y) => y.state === "wait")];
+    const back = [x, ...list.slice(list.indexOf(x) + 1).filter((y) => y.state === "wait" && !y.handed)];
     ui.outbox[sid] = list.filter((y) => !back.includes(y));
     if (!ui.outbox[sid].length) delete ui.outbox[sid];
     const key = "msg:" + sid, cur = (ui.drafts[key] || "").trim();
@@ -6337,7 +6344,7 @@ function outboxAct(action, sid, id) {
   } else if (action === "ob-drop") {
     const i = list.indexOf(x);
     drop();
-    toast(T("Message dropped", "已删除这条消息"), false, () => {
+    toast(T("Message dropped", "已删除这条消息"), false, x.handed ? undefined : () => {
       const l = ui.outbox[sid] = ui.outbox[sid] || [];
       l.splice(Math.min(i, l.length), 0, x);
       outboxChanged(sid);
@@ -6357,7 +6364,7 @@ function outboxHtml(sid) {
     const word = { wait: waitWord, sending: x.resume ? T("Resuming it…", "正在恢复…") : T("Sending…", "发送中…"), sent: x.queued ? T("Delivered — queued until its turn ends", "已送达，排队等这一轮结束") : T("Delivered", "已送达"),
                    failed: T("Not sent", "没发出去"), unsure: T("May not have gone in — check its terminal", "可能没提交——去终端看一眼") }[x.state];
     const b = (action, label, title) => `<button class="btn small ${action === "ob-retry" ? "" : "ghost"}" data-action="${action}" data-session="${esc(sid)}" data-id="${x.id}"${title ? ` title="${esc(title)}"` : ""}>${label}</button>`;
-    const edit = b("ob-edit", T("Edit", "放回输入框"), T("Put it back in the box to change it (with the ones waiting after it)", "放回输入框里改（后面等着的也一起放回）"));
+    const edit = x.handed ? "" : b("ob-edit", T("Edit", "放回输入框"), T("Put it back in the box to change it (with the ones waiting after it)", "放回输入框里改（后面等着的也一起放回）"));
     const btns = x.state === "failed" ? b("ob-retry", T("Send again", "重发")) + edit + b("ob-drop", T("Drop", "删除"))
       : x.state === "unsure" ? (sid === SEC ? "" : `<button class="btn small" data-action="jump" data-session="${esc(sid)}">${T("Jump", "跳转")}</button>`) + b("ob-ok", T("It arrived", "已收到"), T("It is there: take it off this list", "终端里有：从这里拿掉"))
         + b("ob-retry", T("Send again", "重发"), T("Only if it is not in the terminal — otherwise it gets it twice", "只在终端里没有时才重发——否则它会收到两遍")) + edit
