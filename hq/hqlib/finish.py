@@ -7,7 +7,7 @@ from .core import atomic_write, card_lock, die, STATUS_ALIASES, STATUSES, TODO_R
 from .cards import _set_fields, append_log, card_todos, find_card, parse_card, set_fields, todo_owner
 from .asks import CLOSED_STATUSES, settle_status
 from .continuation import section_span
-from .focus import focus_add, load_focus, new_card, save_focus, set_card_goal
+from .focus import focus_add, focus_swap, new_card, set_card_goal
 from .history import enforce_budget, log_tick
 from .projects import INTAKE_MANUAL_DONE, intake_lang, intake_manual
 from .watch import carry_watch
@@ -87,10 +87,7 @@ def finish_task(card, status=None, move=(), drop=(), done=(), title=None, via="c
         enforce_budget(card)
     if new:
         # In Focus, the follow-up comes where the task was.
-        f = load_focus()
-        if tid in f and status in ("done", "abandoned"):
-            save_focus([out["to"] if i == tid else i for i in f])
-        else:
+        if status not in ("done", "abandoned") or not focus_swap(tid, out["to"]):
             focus_add([out["to"]])
     return out
 

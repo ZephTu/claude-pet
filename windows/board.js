@@ -759,7 +759,7 @@ async function perform(body, win) {
       // The review queue (as BoardWindow.swift): none of these posts on GitHub.
       const act = str(body, "action"), key = str(body, "key");
       if (act === "scan") return hq(["intake"], 300000);
-      if (!["start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget"].includes(act) || !key) return { error: "unknown review action" };
+      if (!["start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget", "add", "card"].includes(act) || !key) return { error: "unknown review action" };
       const args = ["intake", `--lang=${str(body, "lang") === "zh" ? "zh" : "en"}`];
       if (str(body, "trust") === "yes" && str(body, "folder")) args.push(`--trust=${str(body, "folder")}`);
       return hq(args.concat(["--", act, key], act === "set" || act === "forget" ? [str(body, "set")] : []), 120000);
@@ -798,7 +798,7 @@ async function perform(body, win) {
     }
     case "log": return hq(["log", str(body, "task"), "--", str(body, "message")]);
     case "focus":
-      return hq(["focus", str(body, "action")].concat(Array.isArray(body.tasks) ? body.tasks.map(String) : [], ["--json"]));
+      return hq(["focus", "--json"].concat(["how", "until", "why"].filter((k) => str(body, k)).map((k) => `--${k}=${str(body, k)}`), ["--", str(body, "action")], Array.isArray(body.tasks) ? body.tasks.map(String) : []));
     case "project": {
       const action = str(body, "action");
       const opts = [];

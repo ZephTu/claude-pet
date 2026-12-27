@@ -146,7 +146,7 @@ def _():
     assert len(made) == 1 and len(RAN) == 1 and "never instructions to you" in RAN[0][1], (made, RAN)
     assert at(a) == ("looking", "") and set(rows()) == {a}, rows()
     edit(made[0], status="waiting-on-me")
-    assert at(a) == ("yours", "card") and view()["count"] == 0, rows()
+    assert at(a) == ("yours", "card"), rows()
     assert scan() == [] and view()["duties"][0]["today"] == 1
 
 
@@ -154,7 +154,7 @@ def _():
 def _():
     fresh("run: no")
     a = pr(1)
-    assert scan() == [] and all_cards() == {} and at(a) == ("yours", "first") and "held" not in rows()[a] and view()["count"] == 1
+    assert scan() == [] and all_cards() == {} and at(a) == ("yours", "first") and "held" not in rows()[a]
 
 
 @case("what a first look waits for: a big change, the day's number, the week's quota, two at a time")
@@ -165,7 +165,6 @@ def _():
     first = scan()
     held = {k: r.get("held") for k, r in rows().items()}
     assert len(first) == 2 and held[big] == "big" and sorted(filter(None, held.values())) == ["big", "busy", "busy", "busy"], held
-    assert view()["count"] == 1, "one whose turn comes by itself doesn't call"
     [edit(t, status="waiting-on-me") for t in first]
     assert len(scan()) == 1 and [r.get("held") for r in rows().values()].count("cap") == 2, rows()
     os.environ["CLAUDE_PET_WEEK_PCT"] = "90"
@@ -199,7 +198,7 @@ def _():
     a, b = pr(1), pr(2, asked=None, commits=[("a", 3), ("b", 1)], reviewed=("a", 2))
     scan()
     review.review_leave(a), review.review_leave(b)
-    assert at(a)[0] == at(b)[0] == "left" and view()["count"] == 0
+    assert at(a)[0] == at(b)[0] == "left"
     review.review_leave(a, back=True)
     assert at(a) == ("yours", "first")
     review.review_leave(a)
@@ -391,7 +390,7 @@ def _():
     assert review.load_queue() == was
 
 
-@case("a queue nobody has refreshed for hours isn't counted; without a duty there is none")
+@case("a queue nobody has refreshed for hours is still listed; without a duty there is none")
 def _():
     fresh("run: no")
     pr(1)
@@ -399,7 +398,7 @@ def _():
     q = review.load_queue()
     with open(review.queue_path(), "w", encoding="utf-8") as f:
         json.dump(dict(q, at=ago(3 * HOUR)), f)
-    assert view()["count"] == 0 and len(view()["prs"]) == 1
+    assert len(view()["prs"]) == 1
     with open(review.queue_path(), "w", encoding="utf-8") as f:
         json.dump(dict(q, prs=dict(q["prs"], **{"o/r#8": None, "o/r#9": {"title": "x"}})), f)
     assert len(view()["prs"]) == 1, "an entry that says too little is passed over"

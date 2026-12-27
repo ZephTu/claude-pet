@@ -14,7 +14,8 @@ from .projects import load_projects, project_info, project_stats, task_repo
 from .asks import read_asks
 from .protocol import open_asks_text
 from .review import review_view
-from .focus import focus_state
+from .aside import focus_settle
+from .focus import focus_state, review_kind
 from .inbox import inbox_view
 from .reports import closed_time, todo_closed_times
 from .status import stale_days
@@ -63,6 +64,7 @@ def cmd_board(args):
     stamp_todos(metas)
     if args.json:
         out, watching = [], watch_view(metas)
+        focus_settle(metas, watching)
         for m in metas:
             d = {k: v for k, v in m.items() if k not in ("dir",)}
             # The reply that raised an ask is shown while it is open; once answered it is only
@@ -71,6 +73,7 @@ def cmd_board(args):
             d["asks"] = [_with_options(a) if a.get("state") == "open" else {k: v for k, v in a.items() if k != "context"}
                          for a in m["asks"]]
             d["repo"] = task_repo(m)        # for the board's By repo view: a worktree counts as its repo
+            d["review"] = review_kind(m)    # for somebody else: the To review page, not Focus
             d["stale"] = stale_days(m)      # the board tags a card nobody has moved for a week
             # What the card budget moved to HISTORY.md: the board shows it with the card's own.
             h = read_history(m["path"])

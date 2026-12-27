@@ -95,7 +95,8 @@
         brief: "- Try runner image changes on staging first\n- The backup scripts live in infra/backup",
         stats: { open: 1, done: 6, abandoned: 0, done_7d: 1, on_me: 0 } }),
     ],
-    links: [], focus: { today: new Date().toISOString().slice(0, 10), ids: ["T-014", "T-016", "T-015"], last_day: null, carry: [] }, tasks,
+    links: [], focus: { today: new Date().toISOString().slice(0, 10), ids: ["T-014", "T-016", "T-012"], last_day: null, carry: [], max: 5, back: {},
+      parked: { "T-015": { how: "news", auto: true, at: "2026-11-23" }, "T-011": { how: "date", until: "2026-11-30", at: "2026-11-23" } } }, tasks,
   };
   const orca = (h) => ({ kind: "orca", handle: h });
   const sessions = [

@@ -159,7 +159,7 @@ enum PetWatch {
         // Questions on the HQ board want an answer too (the nap's empty badge is main.js's).
         let badge = PanelModel.badge(
             needsYou: PanelModel.needsYou(sessions).filter { !Snooze.isSnoozed($0, marks: snoozed, now: now) }.count
-                + hq.openAsks.count,
+                + hq.asksForYou.count,
             unreadFinishes: finishedRows.count)
         let look = CatSkin.look(mood: state.mood.rawValue, phase: phase, flash: "", wanted: !badge.isEmpty,
                                 blockedOn: state.waitingOn,
@@ -178,7 +178,7 @@ enum PetWatch {
             "finished": finishedRows.map { finishedRow($0, live: sessions, now: now) },
             "hidden": state.hiddenCount,
             // The list's HQ questions (WebBridge's hqAsks): a click opens the board at the task.
-            "hqAsks": hq.openAsks.map {
+            "hqAsks": hq.asksForYou.map {
                 ["id": $0.id, "task": $0.task, "text": $0.text, "status": hq.statusByTask[$0.task] ?? ""]
             },
             // What resting on the cat shows (the Mac's showQuota): meters, or this line when

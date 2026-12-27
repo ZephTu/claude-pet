@@ -808,20 +808,47 @@ A task's `workdirs` fill themselves: binding a session to a task adds that sessi
 
 ## Focus, Projects & duties, Needs you
 
-The board has three task pages. It opens on **Focus**: the tasks you keep in view
-(`<root>/focus.json`, one list — it doesn't reset each day; a task stays until you take it off),
-each with its asks, open todos and sessions, and a ⚠ line for each `hq status` flag. New tasks join automatically. `hq focus
-[add|remove|order]` (`order T-3 T-1 …` sets the order, as dragging a card on the board does);
-an older per-day `focus.json` carries its latest day's list over. **Projects & duties** is every
+The board opens on **Focus**: the few tasks you can push on now, each with its asks, open todos and
+sessions, and a ⚠ line for each `hq status` flag. New tasks join automatically. What can't move is
+put aside and comes back by itself. All of it is in `<root>/focus.json`, written under a lock:
+
+```json
+{"focus": ["T-012", "T-007"], "max": 5,
+ "parked": {"T-031": {"how": "news", "auto": true, "at": "…"}, "T-032": {"how": "date", "until": "2026-01-09", "at": "…"}, "T-033": {"how": "hand", "at": "…", "asked": "2026-01-05"}},
+ "back": {"T-012": {"why": {"en": "…", "zh": "…"}, "at": "…"}}, "held": {"T-012": "a mark of what its card said"}}
+```
+
+- `hq focus [add|remove|order T-012 …]`: the list (`order T-3 T-1 …` sets its order). An older per-day
+  file carries its latest day's list over.
+- `hq focus park T-012 [--how news|date|hand] [--until YYYY-MM-DD]` puts one aside. `news` (the default):
+  back when something it watches has a result or an answer, a session asks something new, a todo of yours
+  comes due, or the card gets a new one for you; `date`: back that day; `hand`: when you take it back (`hq focus add`). The board goes through
+  those with nothing to bring them back once a week (`hq focus keep T-012`: still aside).
+- A question asked after its task was put aside counts in Needs you and in the pet's number whatever `how` says; those
+  open before that don't until it is back.
+- A `focus.json` that can't be read shows as an empty Focus and is left alone; the next change to Focus keeps it as
+  `focus.json.damaged` and starts a new one.
+- `hq focus max N`: how many Focus is meant to hold (5 to begin with). The board asks which makes room when it
+  is full; hq itself refuses nothing.
+- Each `hq board --json` and `hq watch run` settles it (`aside.py`): what has news or whose day has come goes to the
+  front, with the reason in `back` for 3 days (`hq focus seen T-012` once read); a task that waits for others, with nothing for
+  you or a session to do now, is put aside by itself (`auto`) until it has news or no longer waits. One you took back isn't again until its card
+  says something else (`held`).
+
+**To review** is what others ask you to look at: the review queue (below) and the cards with `review: pr`, `doc` or
+`other` in their frontmatter. A card `hq intake` made for a PR is one without that line; `review: no` makes it a task
+of your own. They stay out of Focus unless you put them there. `hq intake add "LINK, WORDS OR T-012" [--lang en|zh]` makes such a card, with no
+session, or marks the open card that has the link; for a PR the queue lists already it says so (`{"listed": …}`). **Projects & duties** is every
 project and duty: a card each naming the tasks waiting on you and the ones running, and a page
 each with its lanes, PROJECT.md sections, criteria, phases, templates and recurring jobs (the
 guide has the details); while the board's filter is on, it lists every matching task, closed
 ones too. **Needs you** is every unanswered ask and your `@me` todos, counted on its tab
 — not those put off to a later day, nor those that open with what they wait for ("once the PR
-merges, …", "PR 合并后，…") and have no date; `hq watch` dates such a todo today when the
+merges, …", "PR 合并后，…") and have no date, nor any of a task put aside or to be reviewed; only todos of tasks in
+Focus count (the others fold into one line); `hq watch` dates such a todo today when the
 PR or build it names is done, which brings it back: `hq project list` and the owed list leave those out
 too. It also lists, for three days, what sessions decided without asking (`chose:` lines). The
-Chinese board calls Focus 今天, Needs you 等你 and Blocked 等别人.
+Chinese board calls Focus 今天, To review 待审, Needs you 等你 and Blocked 等别人.
 The cat shows each session's task in its list, counts open asks in its badge and announces new
 ones.
 
@@ -1200,7 +1227,7 @@ permissions: review         # that session asks nothing but may only read: --per
                             #   read-only tools, /code-review and gh on that PR
                             #   (default: ask; `skip`, its old name, means review too)
 done: manual                # only the user closes the task (default); auto: the session may
-focus: yes                  # the task joins Focus (default)
+focus: no                   # the task joins Focus (default no: it is on the board's To review page)
 title: Review {name}#{number}: {title}
 goal: {author} asked you to review {url} ({branch} → {base}) …
 prompt: Review {url} with /code-review …   # last: the lines after it, as written, up to the next `### <source>`
@@ -1263,6 +1290,7 @@ look began whose card is closed isn't new any more, posted on or not.
 
 - `hq intake start OWNER/REPO#N` looks at one now, whatever the limits; one you reviewed before gets
   the commit you saw and its last card in the prompt. An open card that has it is only named.
+- `hq intake card OWNER/REPO#N` makes a card for it with no session (the board's Into Focus).
 - `hq intake leave` / `unleave OWNER/REPO#N` takes it off the list until its author does something,
   or brings it back. It starts by itself again only when your review is asked for after that.
 - `hq intake nudge OWNER/REPO#N` drafts a reminder to its author on the Messages page (Messages off:
@@ -1506,6 +1534,8 @@ and reaches a later one with an import inside the function that needs it.
 | `asks` | the asks ledger and the status it moves |
 | `protocol` | the text a bound session is given |
 | `focus` | the Focus list, new cards |
+| `aside` | tasks put aside: what brings them back, what is put aside by itself |
+| `toreview` | adding something to review by hand |
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |
 | `together` | tasks waiting for each other, handing a todo to another task, `hq split` |

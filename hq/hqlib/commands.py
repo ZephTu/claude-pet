@@ -22,7 +22,7 @@ from .asks import (
     snooze_ask, snooze_until,
 )
 from .protocol import card_snapshot, open_asks_text, protocol
-from .focus import _title_key, focus_add, focus_state, load_focus, new_card, save_focus, set_card_goal, spin_off
+from .focus import _title_key, focus_edit, focus_part, focus_state, new_card, set_card_goal, spin_off
 from .peek import pet_session
 
 
@@ -76,19 +76,24 @@ def cmd_category(args):
 
 
 def cmd_focus(args):
-    if args.action in ("add", "remove"):
+    if args.action in ("add", "remove", "park", "keep", "seen", "max"):
+        from .aside import focus_do, focus_limit
         if not args.tasks:
-            die(f"usage: hq focus {args.action} T-012 ...")
-        ids = [parse_card(find_card(x))["id"] for x in args.tasks]
-        if args.action == "add":
-            focus_add(ids)
+            die(f"usage: hq focus {args.action} " + ("N" if args.action == "max" else "T-012 ..."))
+        if args.action == "max":
+            focus_limit(args.tasks[0])
+        elif args.action == "remove":
+            ids = [parse_card(find_card(x))["id"] for x in args.tasks]
+            with focus_edit() as f:
+                f["focus"] = [i for i in f["focus"] if i not in ids]
+                f["parked"] = {i: p for i, p in focus_part(f, "parked").items() if i not in ids}
         else:
-            save_focus([i for i in load_focus() if i not in ids])
+            focus_do(args.action, args.tasks, args.how, args.until, args.why)
     elif args.action == "order":
         # Focus in the given order (the board's drag); anything not named keeps its place after.
         ids = list(dict.fromkeys(parse_card(find_card(x))["id"] for x in args.tasks))   # no repeats
-        cur = load_focus()
-        save_focus([i for i in ids if i in cur] + [i for i in cur if i not in ids])
+        with focus_edit() as f:
+            f["focus"] = [i for i in ids if i in f["focus"]] + [i for i in f["focus"] if i not in ids]
     elif args.action == "carry":
         pass                        # nothing to carry: Focus no longer resets each day
     st = focus_state()
@@ -96,6 +101,8 @@ def cmd_focus(args):
         print(json.dumps(st, ensure_ascii=False))
         return
     print(f"Focus: {', '.join(st['ids']) or '— nothing in Focus yet'}")
+    if st["parked"]:
+        print("Put aside: " + ", ".join(f"{i} ({p.get('until') or p.get('how')})" for i, p in st["parked"].items()))
 
 
 def cmd_new(args):

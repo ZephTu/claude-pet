@@ -45,7 +45,7 @@ from .sessions import PET_SESSIONS, pid_alive
 #   per_day: 6                    … nor at more than this many a day
 #   permissions: review           that session asks nothing: read-only review tools only (default: ask)
 #   done: manual                  only the user closes the task (default); auto: the session may
-#   focus: yes                    the task joins Focus (default)
+#   focus: no                     yes: the task joins Focus too (else it is on the To review page only)
 #   title: Review {repo}#{number}: {title}
 #   goal: …
 #   prompt: Review {url} with /code-review …
@@ -580,7 +580,7 @@ def intake_start(repo, n, extra, claude=None, lang="en", trust="", before=None, 
                 duty = {"name": "", "lang": lang, "paths": [msg_repo_dir(repo)]}
                 duty["paths"] = [p for p in duty["paths"] if p]
                 # Someone else's code: read-only tools, and nothing to ask.
-                cfg = {"repos": [repo], "permissions": "review", "done": "manual", "focus": True}
+                cfg = {"repos": [repo], "permissions": "review", "done": "manual", "focus": False}
             wd = intake_workdir(duty, cfg)
             at = look(wd) if wd else {}
             if at.get("trusted") is False:
@@ -679,6 +679,12 @@ def cmd_intake(args):
         if not what or args.action == "forget" and len(args.rest) < 2:
             die(f"usage: hq intake {args.action} " + ("DUTY RULE" if args.action == "forget" else "M-1"))
         print(json.dumps(memory_do(args.action, what, " ".join(args.rest[1:])), ensure_ascii=False))
+        return
+    if args.action in ("add", "card"):
+        from .toreview import review_add, review_card
+        if not what:
+            die(f"usage: hq intake {args.action} " + ("LINK OR WORDS" if args.action == "add" else "OWNER/REPO#N"))
+        print(json.dumps((review_add if args.action == "add" else review_card)(" ".join(args.rest), args.lang), ensure_ascii=False))
         return
     if args.action in ("start", "leave", "unleave", "nudge", "set"):
         if not what:

@@ -24,7 +24,7 @@ from .refs import merge_refs, ref_key, REF_URL_RE, URL_TAIL
 from .history import history_drop_links, HISTORY_FILE, log_tick, read_history
 from .projects import load_projects, project_info
 from .asks import settle_status
-from .focus import load_focus, new_card, save_focus
+from .focus import focus_edit, new_card
 
 
 # ---------------------------------------------------------------- inbox: quick notes, sorted by a cheap model
@@ -598,7 +598,8 @@ def inbox_undo(u):
         # HISTORY.md may be there too: a process link in the note went there (the card budget).
         if same and set(os.listdir(d)) <= {"TASK.md", HISTORY_FILE}:
             shutil.rmtree(d)
-            save_focus([i for i in load_focus() if i != u.get("task")])
+            with focus_edit() as f:
+                f["focus"] = [i for i in f["focus"] if i != u.get("task")]
             return ""
         set_fields(card, {"status": "abandoned"})
         append_log(card, "Abandoned: " + (u.get("why") or "the quick note it was made from was moved elsewhere"))

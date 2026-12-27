@@ -88,8 +88,8 @@ def main():
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="messages.cmd_messages")
     p = sub.add_parser("intake", help="work that comes in by itself (a duty's Auto intake): hq intake [scan] "
                                         "[--dry-run] [--json] | status | queue [--json] | start | leave | unleave | nudge OWNER/REPO#N | "
-                                        "set DUTY run=yes|no ask_over=N per_day=N | remember|decline M-1 | forget DUTY RULE")
-    p.add_argument("action", nargs="?", choices=["scan", "status", "queue", "start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget"], default="scan")
+                                        "add \"LINK OR WORDS\" | card OWNER/REPO#N | set DUTY run=yes|no ask_over=N per_day=N | remember|decline M-1 | forget DUTY RULE")
+    p.add_argument("action", nargs="?", choices=["scan", "status", "queue", "start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget", "add", "card"], default="scan")
     p.add_argument("rest", nargs="*"); p.add_argument("--lang", choices=["zh", "en"], default="en"); p.add_argument("--trust", default="")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--claude", help="the claude CLI to start sessions with (default: found on PATH)")
@@ -177,8 +177,11 @@ def main():
     p.add_argument("--kind", choices=list(PROJECT_KINDS)); p.add_argument("--title"); p.add_argument("--due")
     p.add_argument("--parent", help="the duty a goal sits under")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="projects.cmd_project")
-    p = sub.add_parser("focus", help="the Focus list: hq focus [add|remove|order T-012 ...] [--json]")
-    p.add_argument("action", nargs="?", choices=["show", "add", "remove", "order", "carry"], default="show")
+    p = sub.add_parser("focus", help="the Focus list: hq focus [add|remove|order T-012 ...] | park T-012 [--how news|date|hand] "
+                                       "[--until YYYY-MM-DD] | keep|seen T-012 | max N [--json]")
+    p.add_argument("action", nargs="?", choices=["show", "add", "remove", "order", "park", "keep", "seen", "max", "carry"], default="show")
+    p.add_argument("--how", choices=["news", "date", "hand"], default="news", help="park: what brings it back"); p.add_argument("--until", default="", help="park --how date: the day")
+    p.add_argument("--why", choices=["", "swap"], default="", help="park: it made room for another task")
     p.add_argument("tasks", nargs="*"); p.add_argument("--json", action="store_true"); p.set_defaults(fn="commands.cmd_focus")
     p = sub.add_parser("ref", help="hq ref add|pin|remove T-1 <url or ticket> | restore T-1 <JSON from remove>")
     p.add_argument("action", choices=["add", "pin", "remove", "restore"]); p.add_argument("task"); p.add_argument("ref")

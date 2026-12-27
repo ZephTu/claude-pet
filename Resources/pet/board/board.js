@@ -1471,7 +1471,7 @@ async function startSession(op, args, call = apiObj) {
   if (!pick) return { cancelled: true };
   return pick === "yes" ? call(op, { ...args, trust: "yes", folder: r.folder }) : there(args);
 }
-const questionUp = () => Boolean(ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk || ui.wtAsk);
+const questionUp = () => Boolean(ui.fullAsk || ui.finishAsk || ui.orcaAsk || ui.closeAsk || ui.trustAsk || ui.wtAsk);
 const ANSWER_THERE = (r) => T(`Answer Claude Code's question in ${r.answerIn}: pick Yes (No is selected)`, `去 ${r.answerIn} 里回答 Claude Code 的提问：选 Yes（默认选中的是 No）`);
 function askTrust(r, noTerminal) {
   const box = $("#confirm");
@@ -1743,20 +1743,22 @@ function render() {
   markDrawerSeen();   // before anything is drawn: the tags it clears don't show
   renderCounts();
   renderUnreadPop();
-  // Four pages: Focus (the tasks you keep in view), Projects & duties (projects.js: every project,
+  // Five pages: Focus (the tasks being pushed on: today.js), To review (what others ask you to look at:
+  // reviews.js), Projects & duties (projects.js: every project,
   // with what is running and waiting on you in each), Needs you (every unanswered ask and your
   // todos) with its count on the tab, and Helpers (helpers.js, with the scheduled jobs of jobs.js).
   const withMsgs = typeof messagesTab === "function" && messagesTab();
-  if (!["today", "projects", "needs", "jobs"].includes(ui.mode) && !(ui.mode === "messages" && (withMsgs || !ui.board))) ui.mode = "today";
+  if (!["today", "review", "projects", "needs", "jobs"].includes(ui.mode) && !(ui.mode === "messages" && (withMsgs || !ui.board))) ui.mode = "today";
   const need = needCount();
   // Each tab carries its count; only Needs you's is lit, because only it asks something of you.
-  // (Helpers': dated work whose day has come and that no running session has taken, and PRs that wait
-  // for the user's review and have no card.)
+  // (Helpers': dated work whose day has come and that no running session has taken.)
   // Projects & duties counts the open tasks, as All did.
-  const tabN = { today: focusIds().filter((id) => id !== secId()).length, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0, jobs: dueNow().length + reviewCount() };
-  $("#mode").innerHTML = [["today", T("Focus", "今天")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", T("Helpers", "帮手")]].map(([m, label]) =>
+  const tabN = { today: focusTasks().length, review: reviewItems().yours, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0, jobs: dueNow().length };
+  $("#mode").innerHTML = [["today", T("Focus", "今天")], ["review", T("To review", "待审")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", T("Helpers", "帮手")]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
+  $("#review").hidden = ui.mode !== "review";
+  $("#review").innerHTML = ui.mode === "review" ? renderReviews() : "";
   $("#needs").hidden = ui.mode !== "needs";
   $("#jobs").hidden = ui.mode !== "jobs";
   $("#msgs").hidden = ui.mode !== "messages";
@@ -1822,20 +1824,19 @@ function paintTaskIds() {
   });
 }
 
-// What Needs you holds: unanswered asks (not the ones put off till later) and your open todos.
+// What Needs you holds: unanswered asks (not the ones put off till later) and your open todos, of the
+// tasks being pushed on (askTasks, todoTasks: today.js).
 function needCount() {
-  const open = tasks().filter(isOpen);
-  return unsortedNotes().length + tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length +
-    open.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0) + freshWaits().length + freshWraps().length;
+  return unsortedNotes().length + askTasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length +
+    todoTasks().reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0) + freshWaits().length + freshWraps().length;
 }
 // The status bar at the bottom: where things stand, at a glance — sessions by state, tasks by
 // status, what is waiting on you (click → Needs you), and the quota on the right.
 function renderCounts() {
-  const all = tasks().filter(isOpen);
   const by = (st) => ui.sessions.filter((x) => x.state === st).length;
-  const asks = tasks().reduce((n, t) => n + openAsks(t).length, 0);
-  const later = tasks().reduce((n, t) => n + laterAsks(t).length, 0);
-  const mine = all.reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
+  const asks = askTasks().reduce((n, t) => n + openAsks(t).length, 0);
+  const later = askTasks().reduce((n, t) => n + laterAsks(t).length, 0);
+  const mine = todoTasks().reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
   const part = (n, label, cls = "") => n ? `<span class="sp ${cls}"><b>${n}</b> ${label}</span>` : "";
   const loose = unsortedNotes().length;
   // Task counts are on the tabs; the status bar says what the sessions are doing, what waits on
@@ -1892,7 +1893,7 @@ function livePrompts() {
 // one of them — often it is a go-ahead (merge, push), which wants a look of its own.
 function recAll() {
   const asks = [];
-  for (const t of tasks()) for (const a of openAsks(t)) if (askOpts(a) && askVerdict(a.id) !== "missing" && taskMatches(t, a.text)) asks.push([t, a]);
+  for (const t of askTasks()) for (const a of openAsks(t)) if (askOpts(a) && askVerdict(a.id) !== "missing" && taskMatches(t, a.text)) asks.push([t, a]);
   const prompts = [];
   for (const { s, p } of livePrompts()) {
     const qs = ui.promptPreview && ui.promptPreview.get(p.promptAsk);
@@ -1925,10 +1926,10 @@ function liveAsk({ s, p }) {
 function renderAsks() {
   const items = [];
   let total = 0;
-  for (const t of tasks()) for (const a of openAsks(t)) { total++; if (taskMatches(t, a.text)) items.push([t, a]); }
+  for (const t of askTasks()) for (const a of openAsks(t)) { total++; if (taskMatches(t, a.text)) items.push([t, a]); }
   const live = livePrompts().map(liveAsk).join("");
   items.sort((x, y) => String(x[1].ts).localeCompare(String(y[1].ts)));
-  const later = tasks().filter((t) => laterAsks(t).length && taskMatches(t, ...laterAsks(t).map((a) => a.text)));
+  const later = askTasks().filter((t) => laterAsks(t).length && taskMatches(t, ...laterAsks(t).map((a) => a.text)));
   const laterHtml = later.map((t) => `<div class="later-of">${t.id === secId() ? secChip() : `<span class="chip link" data-action="goto" data-task="${esc(t.id)}">${esc(t.id)}</span>`}${laterLine(t)}</div>`).join("");
   const head = "";
   if (!items.length && total) return head + live + `<div class="group-title">${T("Claude is asking", "Claude 在问")}</div>` + filterNote(0, total) + laterHtml;
@@ -2540,11 +2541,11 @@ function putOpt(id, was) { OPT_KEYS.forEach((k, i) => { if (was && was[i] !== un
 function renderMyTodos() {
   const items = [];
   let total = 0;
-  for (const t of tasks().filter(isOpen))
+  for (const t of todoTasks())
     for (const x of myTodos(t).concat(waitTodos(t), laterTodos(t))) { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
   // A card may still carry the old free-text "waiting on you" field (written before it was
   // folded into @me todos). Show it here as a todo rather than lose it; ticking clears it.
-  const waiting = tasks().filter((t) => isOpen(t) && t.waiting_on_me);
+  const waiting = todoTasks().filter((t) => t.waiting_on_me);
   total += waiting.length;
   const legacy = waiting.filter((t) => taskMatches(t, t.waiting_on_me));
   // Newest first; each shows how long it has been waiting (amber after STALE_DAYS).
@@ -2579,7 +2580,17 @@ function renderMyTodos() {
   const wraps = freshWraps().filter(([t, w]) => taskMatches(t, w.name));
   const ends = wraps.length ? `<div class="inbox-list">${grp(T("Ready to close", "可以收尾了"), wraps.length)}${wraps.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
   const note = filterNote(items.length + legacy.length, total) + news + ends;
-  if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}`;
+  const others = strayTasks().flatMap((t) => myTodos(t).filter((x) => taskMatches(t, x.text)).map((x) => [t, x]));
+  const loose = strayTasks().filter((t) => t.waiting_on_me && taskMatches(t, t.waiting_on_me)), stray = others.length + loose.length;
+  const legacyRow = (t) => `
+    <div class="todo it">
+      <span class="box" title="${T("Handled (you can undo)", "处理好了（可以撤销）")}" data-action="clear-waiting" data-task="${esc(t.id)}"></span>
+      <div class="it-t"><span class="t clickable" title="${T("Show context", "查看上下文")}" data-action="ctx" data-kind="waiting" data-task="${esc(t.id)}">${esc(t.waiting_on_me)}</span>${src(t)}</div>
+      ${age(t.waiting_since)}
+    </div>`;
+  const open = ui.strayOpen || Boolean(filterText() && stray);
+  const tail = () => `${stray ? `<button class="td-fold stray" data-action="stray-todos" aria-expanded="${open}">${open ? "▾" : "▸"} ${T(`${stray} on tasks outside Focus`, `不在「今天」的任务里还有 ${stray} 条`)}</button>${open ? `<div class="inbox-list">${loose.map(legacyRow).join("")}${others.map(row).join("")}</div>` : ""}` : ""}
+    ${parkedTasks().length || reviewItems().yours ? `<p class="meta td-note">${T("What is put aside or to be reviewed isn't counted here.", "放着的任务里的待办、待审的 PR 和文档都不算在这里的数字里。")}</p>` : ""}`;
   const row = ([t, x]) => `
     <div class="todo it">
       <span class="box" title="${T("Mark done (you can undo)", "标为完成（可以撤销）")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="done" data-from="open" data-text="${esc(x.text)}"></span>
@@ -2587,35 +2598,31 @@ function renderMyTodos() {
       ${age(x.created)}${dateButton(t, x, "needs")}
       <button class="icon x" title="${T("Won't do (you can undo)", "不做（可以撤销）")}" data-confirm="${T("Won't do?", "不做？")}" data-action="todo" data-task="${esc(t.id)}" data-i="${x.i}" data-state="drop" data-from="open" data-text="${esc(x.text)}">✕</button>
     </div>`;
+  if (!items.length && !recent.length && !legacy.length) return `${note || `<div class="empty">${T("Nothing waiting on you.", "没有在等你的事。")}</div>`}${tail()}`;
   // What waits, folded with what it waits for in sight: one filed there wrongly is seen, not lost.
   const conds = [...new Set(held.map(([, x]) => waitsFor(x)))];
   const now = dated.length + legacy.length + undated.length;
-  return `${note}<div class="inbox-list">` + (now && (held.length || off.length) ? grp(T("You can do now", "现在能做"), now) : "") + dated.map(row).join("") + legacy.map((t) => `
-    <div class="todo it">
-      <span class="box" title="${T("Handled (you can undo)", "处理好了（可以撤销）")}" data-action="clear-waiting" data-task="${esc(t.id)}"></span>
-      <div class="it-t"><span class="t clickable" title="${T("Show context", "查看上下文")}" data-action="ctx" data-kind="waiting" data-task="${esc(t.id)}">${esc(t.waiting_on_me)}</span>${src(t)}</div>
-      ${age(t.waiting_since)}
-    </div>`).join("") + undated.map(row).join("") + recent.map((r) => `
+  return `${note}<div class="inbox-list">` + (now && (held.length || off.length) ? grp(T("You can do now", "现在能做"), now) : "") + dated.map(row).join("") + legacy.map(legacyRow).join("") + undated.map(row).join("") + recent.map((r) => `
     <div class="todo it ${r.to === "drop" ? "dropped" : "done"}">
       <span class="box ${r.to === "drop" ? "dropped" : "done"}">${r.to === "drop" ? "–" : "✓"}</span>
       <div class="it-t"><span class="t">${esc(r.text)}</span>
         <div class="meta src">${r.to === "drop" ? T("won't do", "不做") : T("done", "已完成")} ${ago(new Date(r.at).toISOString())} · ${T("undo available for an hour", "1 小时内可以撤销")} · <span class="tid link" data-action="goto" data-task="${esc(r.task)}">${esc(r.task)}</span></div></div>
       <button class="btn small" data-action="undo-todo" data-task="${esc(r.task)}" data-i="${r.i}">${T("Undo", "撤销")}</button>
-    </div>`).join("") + (held.length ? `<button class="tgrp fold" data-action="wait-todos" aria-expanded="${Boolean(ui.waitTodos)}" title="${T("They can't be started yet, so they aren't counted. Give one a day and it moves up", "还不能开始，所以不计入角标。给它定个日期就会移到上面")}">${ui.waitTodos ? "▾" : "▸"} ${T(`Waiting for something ${held.length}`, `等条件 ${held.length}`)}<span class="conds">${esc(conds.join(T(" · ", "、")))}</span></button>${ui.waitTodos ? held.map(row).join("") : ""}` : "") + (off.length ? `<button class="tgrp fold" data-action="later-todos" aria-expanded="${Boolean(ui.laterTodos)}">${ui.laterTodos ? "▾" : "▸"} ${T(`${off.length} for later, not counted`, `以后再提 ${off.length}，不计入角标`)}</button>${ui.laterTodos ? off.map(row).join("") : ""}` : "") + `</div>`;
+    </div>`).join("") + (held.length ? `<button class="tgrp fold" data-action="wait-todos" aria-expanded="${Boolean(ui.waitTodos)}" title="${T("They can't be started yet, so they aren't counted. Give one a day and it moves up", "还不能开始，所以不计入角标。给它定个日期就会移到上面")}">${ui.waitTodos ? "▾" : "▸"} ${T(`Waiting for something ${held.length}`, `等条件 ${held.length}`)}<span class="conds">${esc(conds.join(T(" · ", "、")))}</span></button>${ui.waitTodos ? held.map(row).join("") : ""}` : "") + (off.length ? `<button class="tgrp fold" data-action="later-todos" aria-expanded="${Boolean(ui.laterTodos)}">${ui.laterTodos ? "▾" : "▸"} ${T(`${off.length} for later, not counted`, `以后再提 ${off.length}，不计入角标`)}</button>${ui.laterTodos ? off.map(row).join("") : ""}` : "") + `</div>${tail()}`;
 }
 
-// The scrolling boxes render() rebuilds (Needs you's columns are drawn once): in Focus a lane's card list and the lanes' grid where it scrolls as a
-// whole (narrow windows); on a project's page its two columns too. Keyed by the page (and the
-// project), the lane and the box's place among its kind, so a lane gets its own scroll back even
-// when cards move between lanes. Kept across renders in ui.laneScroll, so coming back to a page
-// from another tab finds them where they were.
-const LANE_SCROLLERS = { "#today-focus": ".lane-body, .board", "#proj-view": ".lane-body, .board, .pd-info, .pd-main, .pscroll" };
+// The scrolling boxes render() rebuilds (Needs you's columns are drawn once): in Focus and on To review
+// their list; on a project's page a lane's card list, the lanes' grid where it scrolls as a whole
+// (narrow windows) and its two columns. Keyed by the page (and the project), the lane and the box's
+// place among its kind, so a lane gets its own scroll back even when cards move between lanes. Kept
+// across renders in ui.laneScroll, so coming back to a page from another tab finds them where they were.
+const LANE_SCROLLERS = { "#today-focus": ".td-body", "#review": ".td-body", "#proj-view": ".lane-body, .board, .pd-info, .pd-main, .pscroll" };
 function laneScrollKeys() {
   const seen = {};
   const sel = Object.entries(LANE_SCROLLERS).map(([box, xs]) => xs.split(", ").map((x) => `${box} ${x}`).join(", ")).join(", ");
   return [...document.querySelectorAll(sel)]
     .map((el) => {
-      const page = el.closest("#today-focus") ? "focus" : "proj:" + (ui.proj || "");
+      const page = el.closest("#today-focus") ? "focus" : el.closest("#review") ? "review" : "proj:" + (ui.proj || "");
       const base = [page, (el.closest("[data-lane]") || {}).dataset?.lane || "", el.className].join("|");
       seen[base] = (seen[base] || 0) + 1;
       return [el, base + "|" + seen[base]];
@@ -2632,8 +2639,8 @@ function restoreLaneScrolls() {
 // Needs you: what Claude asks (a line instead of a column when nothing), what you are to do, what
 // you jotted down.
 function renderNeeds() {
-  const asks = tasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length;
-  const todos = tasks().filter(isOpen).reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
+  const asks = askTasks().reduce((n, t) => n + openAsks(t).length, 0) + livePrompts().length;
+  const todos = todoTasks().reduce((n, t) => n + myTodos(t).length + (t.waiting_on_me ? 1 : 0), 0);
   const unsorted = unsortedNotes().length;
   const h = (ln, name, n, hint) => `<span class="ld"></span><span class="name">${name}</span><span class="cnt">${n}</span><span class="hint">${hint}</span>`;
   const rec = recAll(), recN = rec.asks.length + rec.prompts.reduce((n, x) => n + x.n, 0);
@@ -3067,7 +3074,7 @@ function filterNote(shown, total) {
 }
 
 // ------------------------------------------------------------------ lanes
-// Focus and a project's page are boards of four columns, worked out from what the card and its sessions say —
+// A project's page is a board of four columns (Focus says the same of each card), worked out from what the card and its sessions say —
 // never stored: a session stopped on you puts a task in Needs you; else a session working, or something it
 // started still running in the background, in Running (the card and the column say what it has for you); else
 // anything you can do now (an open ask, a todo of yours) in Needs you; else a status of blocked, or of needs-you with only todos that wait for something, in Blocked; the
@@ -3135,7 +3142,6 @@ const daysSince = (day) => { const d = Date.parse(String(day || "") + "T00:00:00
 // closed_at was kept), else `updated`. All read as "YYYY-MM-DD…", so they sort as strings.
 const doneAt = (t) => String(t.closed_at || t.closed || t.updated || "");
 const recentDone = (t) => t.status === "done" && (daysSince(t.closed) ?? t.age_days ?? 99) <= DONE_DAYS;
-const laneCols = () => LANES.concat(ui.showDone ? ["done"] : []);
 const KIND_ICON = { goal: "◆", duty: "↻" };
 const kindIcon = (pr) => (pr && pr.kind ? `<i class="ki ${esc(pr.kind)}">${KIND_ICON[pr.kind] || ""}</i>` : "");
 
@@ -3203,21 +3209,21 @@ function kcard(t, opt = {}) {
   // Its project: the icon by its id (the name in its tooltip) and the project's color down its left
   // edge — on a project's own page (noProject) neither, all its cards are that project's.
   const pj = t.project && !opt.noProject;
-  const dim = opt.dim && opt.dim(t);
-  return `<div class="kc l-${ln} ${opt.compact ? "compact" : ""} ${ln === "done" ? "done" : ""} ${ui.drawer === t.id ? "sel" : ""} ${chg ? "chg" : ""} ${pj ? "has-p" : ""} ${dim ? "pdim" : ""}" id="kc-${esc(t.id)}"
+  const back = opt.today ? cameBack(t) : "";
+  return `<div class="kc l-${ln} ${opt.today ? "today" : ""} ${back ? "td-new" : ""} ${opt.compact ? "compact" : ""} ${ln === "done" ? "done" : ""} ${ui.drawer === t.id ? "sel" : ""} ${chg ? "chg" : ""} ${pj ? "has-p" : ""}" id="kc-${esc(t.id)}"
       ${pj ? `style="--ph:${projHue(t.project)}"` : ""}
-      data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !kcReplyOn(t) && !kcPrompting(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
-      title="${T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
-    <div class="kc-top">${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
+      data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !opt.today && !kcReplyOn(t) && !kcPrompting(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
+      title="${opt.today ? T("Click for details", "点击看详情") : T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
+    <div class="kc-top">${opt.today ? todayState(ln) : ""}${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
       ${ln === "you" && isRunning(t) ? `<span class="stag running" title="${T("A session is working on it as well", "同时有 session 在干活")}">● ${T("running", "同时在跑")}</span>` : ""}
       ${ln === "run" && forYou(t) ? `<span class="stag needs" title="${T("It has something for you to do now as well", "它同时有你现在能动手的事")}">${T(`${forYou(t)} for you`, `${forYou(t)} 件等你`)}</span>` : ""}
       ${t.stale && isOpen(t) ? `<span class="stag stale" title="${esc(T(`Nobody has updated this card since ${t.updated}: move it on, close it, or turn a recurring todo into a scheduled job`, `这张卡从 ${t.updated} 起没人更新：推进它、关掉它，或者把周期性的待办改成定时任务`))}">${T(`${t.stale}d untouched`, `${t.stale} 天没动`)}</span>` : ""}
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
-      ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
-    <div class="kc-title">${esc(t.title)}</div>
+      ${parkedOf(t) && isOpen(t) ? `<span class="stag">${T("aside", "先放着")}</span>` : ""}${isOpen(t) && !opt.today ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
+    <div class="kc-title">${esc(t.title)}</div>${back}
     ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 3)}${wait}${next}${opt.compact ? "" : relOnCard(t)}
-    ${ln === "done" ? "" : kcardSessions(t, opt)}
+    ${ln === "done" ? "" : kcardSessions(t, opt)}${opt.today ? todayFoot(t) : ""}
   </div>`;
 }
 
@@ -3299,7 +3305,7 @@ function laneHead(ln, items) {
   return `<div class="lane-h l-${ln}" title="${esc(LANE_HINT[ln])}"><span class="ld"></span><span class="name">${LANE_NAME[ln]}</span><span class="cnt">${n}</span>${owed ? `<span class="owed" title="${T("These have something for you to do now", "这些卡有你现在能动手的事")}">${T(`${owed} for you`, `${owed} 张有事等你`)}</span>` : ""}</div>`;
 }
 function laneCol(ln, items, opt = {}) {
-  return `<section class="lane l-${ln}${opt.fold && !items.length ? " slim" : ""}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items)}
+  return `<section class="lane l-${ln}" data-lane="${ln}"${opt.okey ? ` data-okey="${esc(opt.okey)}"` : ""}>${laneHead(ln, items)}
     <div class="lane-hint">${esc(LANE_HINT[ln])}</div>
     <div class="lane-body">${items.length ? items.map((t) => kcard(t, opt)).join("") : `<div class="lane-empty">${ln === "you" ? opt.owed ? T("What waits on you is in Running", "等你的事都在「在跑」那一列") : T("Nothing waiting on you", "没有在等你的") : "—"}</div>`}</div></section>`;
 }
@@ -3431,6 +3437,7 @@ function hlFade() {
   ui.hlTimer = setTimeout(() => { if (ui.hlSession === sid) { ui.hlSession = null; render(); } }, 4000);
 }
 function openDrawer(id) {
+  seenBack(id);
   ui.drawer = id;
   ui.twView = "conv";
   ui.launchMenu = null;
@@ -3612,42 +3619,6 @@ async function taskSend(id) {
   await resolveAll(t.id, given.map((a) => a.id), true, { note: said && target ? note : null, noteTo: target, push: true });
   // None of the answers went to the session on show (they were an ended one's): the box is a message of its own.
   if (said && !target && (back || canSendNow(ui.sessions.find((x) => x.sessionId === m.sid)))) send(m.sid, t.id, back);
-}
-
-// ------------------------------------------------------------------ Focus
-// The tasks you keep in view, as four columns; the rest are on their projects' pages.
-const focusState = () => (ui.board && ui.board.focus) || { ids: [], carry: [] };
-const focusIds = () => focusState().ids || [];
-
-function renderToday() {
-  const picked = focusIds().filter((id) => id !== secId()).map(taskById).filter(Boolean);
-  const shown = picked.filter((t) => taskMatches(t));
-  const pickable = listed().filter((t) => isOpen(t) && !focusIds().includes(t.id));
-  const head = `<div class="vhead"><h1>${T("Focus", "今天")}</h1><span class="meta">${T(`${picked.length} task${picked.length === 1 ? "" : "s"}`, `${picked.length} 个任务`)}</span>
-      <span class="spacer"></span>${showDoneToggle()}
-      <input class="note pick" list="today-pick" data-key="todaypick" placeholder="${T("Add a task to Focus…", "加一个任务…")}" value="${esc(draft("todaypick"))}">
-      <datalist id="today-pick">${pickable.map((t) => `<option value="${esc(t.id + " · " + t.title)}">`).join("")}</datalist>
-      <button class="btn small" data-action="today-add">${T("Add", "添加")}</button></div>`;
-  if (!picked.length) return head + `<div class="card empty-today">
-      <b>${T("Nothing in Focus yet.", "这里还没有任务。")}</b>
-      <div class="meta" style="margin-top:4px">${T("Add the tasks you want in view with the box above, or star ☆ them in a task's drawer. New tasks join automatically; they stay until you take them off.", "用上面的输入框把想盯着的任务加进来，或者在任务详情侧栏里点 ☆。新建的任务会自动加入；一直留着，直到你把它拿掉。")}</div></div>`;
-  const by = Object.fromEntries(LANES.concat("done").map((l) => [l, []]));
-  for (const t of shown) by[lane(t)].push(t);
-  // Active first: over the order you added them in (the sort is stable: ties keep yours).
-  for (const l of LANES) by[l] = steady("focus:" + l, by[l], (a, b, was) => {
-    if (!ui.activeFirst) return 0;
-    const x = hotAct(taskActivity(a)), y = hotAct(taskActivity(b));
-    return y - x || (x === HOT ? was(a, b) : 0);
-  });
-  // Done: what was finished lately, Focus or not (a finished task leaves Focus by itself), the
-  // last finished on top — by when it was closed, not `updated`, which a later log line moves.
-  by.done = listed().filter((t) => recentDone(t) && taskMatches(t) && !shown.includes(t)).concat(by.done)
-    .sort((a, b) => doneAt(b).localeCompare(doneAt(a)));
-  const cols = laneCols();
-  const dim = focusDim(picked);
-  const fold = cols.some((l) => by[l].length);   // an empty column is a strip, still there to drop a card on
-  return head + focusProjBar(picked) + filterNote(shown.length, picked.length) +
-    `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : `minmax(0, ${{ you: 1.25, done: .7 }[l] || 1}fr)`)).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, dim, fold, owed: owedIn(by.run) })).join("")}</div>`;
 }
 
 // What `hq status` found off about the task — the card behind its session, idle while the card says
@@ -4436,7 +4407,7 @@ function renderSessionSettings() {
     ${wtSetting(row)}
     ${row(T("Finishing a task", "结束任务时"), T("When you set a task to done or abandoned here and it still has live sessions", "在看板上把任务改成 done 或 abandoned、它还有 session 在跑时"),
       `<select class="bind" data-action="finish-stop-pref">${[["ask", T("Ask each time", "每次问")], ["stop", T("Stop its sessions", "停掉它的 session")], ["keep", T("Leave them running", "不停")]].map(([k, v]) => `<option value="${k}" ${finishStop() === k ? "selected" : ""}>${v}</option>`).join("")}</select>`)}
-    ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane (Focus and a project's page), the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；每一列里（今天和项目页），session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
+    ${row(T("Active first", "活跃的在前"), T("On Projects & duties, projects with a live session come first, most recently active first; in every lane of a project's page, the task whose session moved last comes first. Off: your own order", "项目与职责里有 session 在跑的项目排最前，最近有动静的在前；项目页的每一列里，session 最近有动静的任务排最上面。不勾：按你自己的顺序"),
       `<input type="checkbox" data-action="active-first" ${ui.activeFirst ? "checked" : ""}>`)}
   </div>`;
 }
@@ -5486,6 +5457,7 @@ document.addEventListener("mousedown", (ev) => {
   // Backdrop only: a drag that starts inside the panel (selecting text) must not close it.
   if (ui.finishAsk && ev.target === $("#confirm")) return answerFinishAsk(null);
   if (ui.closeAsk && ev.target === $("#confirm")) return ui.closeAsk.busy ? undefined : endCloseAsk();
+  if (ui.fullAsk && ev.target === $("#confirm")) return ui.fullAsk.busy ? undefined : endFullAsk();
   if (ui.orcaAsk && ev.target === $("#confirm")) return closeOrcaAsk();
   if (ui.trustAsk && ev.target === $("#confirm")) return closeTrustAsk();
   if (ui.wtAsk && ev.target === $("#confirm")) return answerWtAsk(false);
@@ -6531,7 +6503,7 @@ document.addEventListener("click", async (ev) => {
   // The "New session ▾" menu closes on any click outside it.
   if (ui.launchMenu && !ev.target.closest(".launch")) { ui.launchMenu = null; render(); }
   if (ui.resumeMenu && !ev.target.closest(".rsplit")) { ui.resumeMenu = null; render(); }
-  if (ui.dateMenu && !ev.target.closest(".dsplit")) { ui.dateMenu = null; render(); }
+  if (ui.dateMenu && !ev.target.closest(".dsplit")) { ui.dateMenu = ui.parkDay = null; render(); }
   const el = ev.target.closest("[data-action]");
   // The task drawer closes on a click anywhere outside it — but not one in a dialog or toast over
   // it, one that ends a text selection, or one on a card or button that opens a drawer itself
@@ -6776,7 +6748,7 @@ document.addEventListener("click", async (ev) => {
     }
     case "todo": return changeTodo(d.task, Number(d.i), d.state, d.from, d.text || "");
     case "date-menu": {
-      ui.dateMenu = ui.dateMenu === d.key ? null : d.key;
+      ui.dateMenu = ui.dateMenu === d.key ? null : d.key; ui.parkDay = null;
       render();
       const m = document.querySelector(".dsplit .menu");
       return m && m.scrollIntoView({ block: "nearest" });
@@ -7226,30 +7198,23 @@ document.addEventListener("click", async (ev) => {
     case "close-settings": closeSettings(); return;
     case "copy-onboard": return copyText("/hq-onboard", T("Copied — paste it into any Claude Code session", "已复制——粘贴到任意 Claude Code session 里"));
     case "new-in-project": return openCreate("task", d.p);   // projects.js
+    case "stray-todos": ui.strayOpen = !ui.strayOpen; return render();
     case "clear-filter": ui.filter = $("#search").value = ""; return render();
     case "mode":
       // The Projects tab, clicked again on a project's page, goes back to the list.
       if (d.m === "projects" && ui.mode === "projects" && ui.proj) return goToProject("");
       ui.mode = d.m; savePref("hq-mode", d.m);
-      return d.m === "jobs" || d.m === "projects" ? refresh(true) : render();
+      return ["jobs", "projects", "review"].includes(d.m) ? refresh(true) : render();
     case "focus-toggle": {
       const on = focusIds().includes(d.task);
-      return act("focus", { action: on ? "remove" : "add", tasks: [d.task] }, on ? T(`${d.task} off Focus`, `${d.task} 已移出「今天」`) : T(`${d.task} added to Focus`, `${d.task} 已加入「今天」`));
+      return on ? act("focus", { action: "remove", tasks: [d.task] }, T(`${d.task} off Focus`, `${d.task} 已移出「今天」`)) : focusWant(d.task);
     }
     case "today-add": {
       const v = (ui.drafts["todaypick"] || "").trim();
       const id = (v.match(/T-\d+/i) || [])[0];
       if (!id || !taskById(id.toUpperCase())) return toast(T("Pick a task from the list (type its id or title)", "从列表里选一个任务（输入编号或标题）"), true);
       delete ui.drafts["todaypick"];
-      return act("focus", { action: "add", tasks: [id.toUpperCase()] }, T(`${id.toUpperCase()} added to Focus`, `${id.toUpperCase()} 已加入「今天」`));
-    }
-    case "today-remove": {
-      const id = d.task;
-      try {
-        await api("focus", { action: "remove", tasks: [id] });
-        toast(T(`${id} off Focus`, `${id} 已移出「今天」`), false, () => act("focus", { action: "add", tasks: [id] }, T(`${id} back in Focus`, `${id} 已放回「今天」`)));
-      } catch (e) { toast(String(e.message || e), true); }
-      return refresh();
+      return focusWant(id.toUpperCase());
     }
     case "launch": return launchTask(d.task, d.look === "1");
     case "attach": {
@@ -7381,6 +7346,7 @@ document.addEventListener("click", async (ev) => {
       if (d.action.startsWith("mx-") && typeof messagesAction === "function") return messagesAction(d, el);
       if (d.action.startsWith("hp-")) return helpersAction(d);
       if (d.action.startsWith("rv-")) return reviewAction(d);
+      if (d.action.startsWith("td-")) return todayAction(d);
       if (d.action.startsWith("lk-")) return lookAction(d);
       if (d.action.startsWith("p-") && typeof projAction === "function") return projAction(d, el, ev);
       // Project icons: the Focus filter and the icon window (icons.js).
@@ -7868,7 +7834,8 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && (ev.isComposing || ui.composing || ev.keyCode === 229)) return;
   if (ev.key === "Escape" && ui.finishAsk) { ev.preventDefault(); return answerFinishAsk(null); }
   if (ev.key === "Escape" && ui.closeAsk) { ev.preventDefault(); return ui.closeAsk.busy ? undefined : endCloseAsk(); }
-  if (ev.key === "Escape" && ui.dateMenu) { ev.preventDefault(); ui.dateMenu = null; return render(); }
+  if (ev.key === "Escape" && ui.fullAsk) { ev.preventDefault(); return ui.fullAsk.busy ? undefined : endFullAsk(); }
+  if (ev.key === "Escape" && ui.dateMenu) { ev.preventDefault(); ui.dateMenu = ui.parkDay = null; return render(); }
   if (ev.key === "Escape" && ui.launchMenu) { ev.preventDefault(); ui.launchMenu = null; return render(); }
   if (ev.key === "Escape" && ui.orcaAsk) { ev.preventDefault(); return closeOrcaAsk(); }
   if (ev.key === "Escape" && ui.trustAsk) { ev.preventDefault(); return closeTrustAsk(); }
@@ -7906,6 +7873,7 @@ document.addEventListener("keydown", async (ev) => {
     if (el.dataset.enter === "log") return act("log", { task: el.dataset.task, message: text }, T("Logged", "已记入日志"));
     if (el.dataset.enter === "addwatch") { ui.drafts[el.dataset.key] = text; return watchAdd(el.dataset.task); }
     if (el.dataset.enter === "spin") { ui.drafts[el.dataset.key] = text; return spinOff(el.dataset.task); }
+    if (el.dataset.enter === "review") { ui.drafts[el.dataset.key] = text; return addReview(text); }
     if (el.dataset.enter === "chose") { ui.drafts[el.dataset.key] = text; return choseSend(el.dataset.ckey); }
     if (el.dataset.enter === "addtodo") return act("addtodo", { task: el.dataset.task, text }, T("Todo added", "待办已添加"));
     if (el.dataset.enter === "addref") return act("ref", { action: "add", task: el.dataset.task, ref: text }, T("Added", "已添加"));
@@ -7995,8 +7963,7 @@ document.addEventListener("dragend", () => {
 });
 
 // ---- drag a card to another column: that column's status (see STATUS_OF). Running is the
-// sessions' to decide, so nothing is dropped there. In Focus, dropping a card in its own column
-// puts it in your order (focus.json, saved with `hq focus order`).
+// sessions' to decide, so nothing is dropped there.
 document.addEventListener("dragstart", (ev) => {
   const card = ev.target.closest && ev.target.closest("[data-drag-card]");
   if (!card) return;
@@ -8024,19 +7991,7 @@ document.addEventListener("dragover", (ev) => {
   ev.preventDefault();
   ev.dataTransfer.dropEffect = "move";
   zone.classList.add("drop");
-  const t = taskById(ui.dragCard);
   ui.dropAt = { lane: zone.dataset.lane };
-  if (t && zone.dataset.lane === ui.dragFrom && zone.closest("#today-focus")) {
-    let best = null, dist = Infinity;
-    for (const el of zone.querySelectorAll("[data-drag-card]")) {
-      const r = el.getBoundingClientRect(), mid = r.top + r.height / 2, d = Math.abs(ev.clientY - mid);
-      if (d < dist) { dist = d; best = { el, before: ev.clientY < mid }; }
-    }
-    if (best && best.el.dataset.dragCard !== ui.dragCard) {
-      best.el.classList.add(best.before ? "drop-before" : "drop-after");
-      ui.dropAt = { lane: zone.dataset.lane, id: best.el.dataset.dragCard, before: best.before };
-    }
-  }
 });
 document.addEventListener("drop", async (ev) => {
   const id = ui.dragCard, at = ui.dropAt, from = ui.dragFrom;
@@ -8045,25 +8000,7 @@ document.addEventListener("drop", async (ev) => {
   finishDrag();
   const t = taskById(id);
   if (!at || !t) return render();
-  if (at.lane === from) {
-    if (!at.id) return render();
-    const order = focusIds().filter((x) => x !== id);
-    const i = order.indexOf(at.id);
-    if (i < 0) return render();
-    order.splice(at.before ? i : i + 1, 0, id);
-    const before = focusIds();
-    ui.board.focus.ids = order;                    // shows at once; the save follows
-    for (const l of LANES) delete ui.shown["focus:" + l];   // the pointer is still over the lane
-    render();
-    try { await api("focus", { action: "order", tasks: order }); }
-    catch (e) {
-      toast(String(e.message || e), true);
-      ui.board.focus.ids = before;                 // not saved: back to the order hq has
-      ui.lastSig = null;
-      refresh();
-    }
-    return;
-  }
+  if (at.lane === from) return render();
   if (at.lane === "run") { render(); return toast(T("Running is up to its sessions — start or resume one from the card", "「在跑」由 session 决定——从卡片上新开或接上一个 session"), true); }
   const status = STATUS_OF[at.lane];
   const changed = t.status !== status;

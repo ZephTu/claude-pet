@@ -1,45 +1,6 @@
-// Project icons (T-063): the Focus page's project filter, and the window that sets a project's
-// icon — a picture cropped square, an emoji or a letter or two, or back to the one drawn from its
-// name. The icons themselves are drawn by board.js (projIcon); hq keeps them (`hq project icon`).
+// Project icons (T-063): the window that sets a project's icon — a picture cropped square, an emoji or
+// a letter or two, or back to the one drawn from its name. The icons themselves are drawn by board.js (projIcon); hq keeps them (`hq project icon`).
 "use strict";
-
-// ---- Focus: a row of the projects its tasks are in. Clicking some dims every other project's
-// cards (not hidden: where they are still shows); clicking again, or All, shows them all. Kept in
-// this browser only: each window, each phone its own.
-const FOCUS_PROJ_KEY = "hq-focus-proj";
-const focusProj = (() => {
-  try { return new Set(JSON.parse(localStorage.getItem(FOCUS_PROJ_KEY) || "[]")); } catch (e) { return new Set(); }
-})();
-function saveFocusProj() {
-  try { localStorage.setItem(FOCUS_PROJ_KEY, JSON.stringify([...focusProj])); } catch (e) { /* private mode */ }
-}
-// "" is "no project". Those picked that no Focus task is in any more don't count.
-function focusPicked(picked) {
-  const here = new Set(picked.map((t) => t.project || ""));
-  return new Set([...focusProj].filter((p) => here.has(p)));
-}
-// What kcard dims: a card of a project not picked, while some are — and only while the row shows
-// (Focus down to one project: nothing to undo it with, so nothing dimmed).
-function focusDim(picked) {
-  if (new Set(picked.map((t) => t.project || "")).size < 2) return null;
-  const on = focusPicked(picked);
-  return on.size ? (t) => !on.has(t.project || "") : null;
-}
-function focusProjBar(picked) {
-  const count = new Map();
-  for (const t of picked) count.set(t.project || "", (count.get(t.project || "") || 0) + 1);
-  if (count.size < 2) return "";
-  const known = projects().map((p) => p.name);
-  const names = [...count.keys()].sort((a, b) => (a === "") - (b === "") || ((known.indexOf(a) + 1 || 1e6) - (known.indexOf(b) + 1 || 1e6)) || a.localeCompare(b));
-  const on = focusPicked(picked);
-  const chip = (n) => `<button class="pf ${on.has(n) ? "on" : ""}" data-action="pi-focus" data-p="${esc(n)}"
-      title="${esc(n ? projTitle(n) : T("No project", "无项目"))} · ${T(`${count.get(n)} in Focus`, `「今天」里 ${count.get(n)} 个`)}">
-      ${n ? projIcon(n, "md", false) : `<span class="picon none md">–</span>`}<span class="pf-n">${count.get(n)}</span></button>`;
-  return `<div class="pfbar" role="toolbar" aria-label="${T("Projects in Focus", "「今天」里的项目")}">
-    <button class="pf all ${on.size ? "" : "on"}" data-action="pi-focus-all" title="${T("Show every project's tasks", "显示所有项目的任务")}">${T("All", "全部")}</button>
-    ${names.map(chip).join("")}
-    ${on.size ? `<span class="meta pf-hint">${T("Others dimmed — click again to show all", "其他项目已调淡——再点一下恢复")}</span>` : ""}</div>`;
-}
 
 // ---- The icon window: opened from a project page's icon.
 const ICON_OUT = 128;      // the saved picture's side, in pixels
@@ -170,14 +131,6 @@ function setBusy(m) {
 async function iconAction(d) {
   const m = ui.modal && ui.modal.type === "picon" ? ui.modal : null;
   switch (d.action) {
-    case "pi-focus":
-      if (focusProj.has(d.p)) focusProj.delete(d.p); else focusProj.add(d.p);
-      saveFocusProj();
-      return render();
-    case "pi-focus-all":
-      focusProj.clear();
-      saveFocusProj();
-      return render();
     case "pi-open": return openIconWindow(d.p);
     case "pi-pick": { const f = document.querySelector("#modal .pi-file"); if (f) f.click(); return; }
     case "pi-save-image": {
