@@ -2539,6 +2539,9 @@ button.mx-st:hover { text-decoration: underline; }
 .hp-t .lnk { font-size: inherit; text-decoration: underline; }
 .hp-ctl { flex: none; display: flex; align-items: center; gap: 10px; }
 .rv-dim { opacity: .8; }
+.hp-t small.rv-said { margin-top: 3px; color: var(--text); overflow-wrap: anywhere; }
+.rv-said a { color: inherit; text-decoration: none; }
+.rv-said a:hover { text-decoration: underline; }
 .hp-ctl.rv-step { flex-direction: row; flex-wrap: nowrap; align-items: center; }
 .rv-step b { min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
 .hp-day { color: var(--dim); }

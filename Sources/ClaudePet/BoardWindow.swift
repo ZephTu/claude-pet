@@ -481,7 +481,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // duty remembers, something of the user's own to review. None posts on GitHub.
             let act = str("action"), key = str("key")
             if act == "scan" { return await hq(["intake"], timeout: 300) }
-            guard ["start", "leave", "unleave", "nudge", "set", "remember", "decline", "forget", "add", "card"].contains(act), !key.isEmpty else { return (nil, "unknown review action") }
+            guard ["start", "check", "uncheck", "leave", "unleave", "nudge", "set", "remember", "decline", "forget", "add", "card"].contains(act), !key.isEmpty else { return (nil, "unknown review action") }
             var args = ["intake", "--lang=\(str("lang") == "zh" ? "zh" : "en")"]
             // Its folder wasn't trusted yet, and the user said to trust it (see `untrusted`).
             if str("trust") == "yes", !str("folder").isEmpty { args.append("--trust=\(str("folder"))") }

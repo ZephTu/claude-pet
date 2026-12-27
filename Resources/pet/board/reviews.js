@@ -10,7 +10,7 @@ const reviews = () => (ui.board || {}).reviews || null;
 // In line for its first look, which HQ starts by itself: nothing for the user to do (with the scan off, nothing starts).
 const rqInLine = (r) => r.group === "yours" && r.held === "busy" && Boolean((intakeJob() || {}).enabled);
 const reviewsYours = () => list((reviews() || {}).prs).filter((r) => r.group === "yours" && !rqInLine(r)).length;
-const rqBtn = (r, act, label, cls = "") => `<button class="btn small ${cls}" data-action="rv-${act}" data-key="${esc(r.key)}" ${rq.busy.has(r.key) ? "disabled" : ""}>${rq.busy.has(r.key) ? T("Starting…", "正在开…") : label}</button>`;
+const rqBtn = (r, act, label, cls = "", title = "") => `<button class="btn small ${cls}" data-action="rv-${act}" data-key="${esc(r.key)}" ${title ? `title="${esc(title)}"` : ""} ${rq.busy.has(r.key) ? "disabled" : ""}>${rq.busy.has(r.key) ? T("Starting…", "正在开…") : label}</button>`;
 const rvToday = (attrs) => `<button class="lnk" data-action="rv-today" ${attrs} title="${T("To be done today: put it in Focus", "今天就要做：放进「今天」")}">${T("Into Focus", "放进今天")}</button>`;
 const RV_KIND = { pr: "PR", doc: T("Doc", "文档"), other: T("Other", "其它") };
 const rvTag = (k) => `<span class="rv-kind ${k}">${RV_KIND[k]}</span>`;
@@ -27,6 +27,11 @@ function rqDid(x) {
   if (x.reasked) n.push(T("asks for your review again", "又请你 review"));
   return n.join(T(", ", "，"));
 }
+// What somebody wrote about it on Zulip, waiting for the user (hqlib/prtalk.py): their words, and the way there.
+const rqSaid = (r) => (r.said ? `<small class="rv-said">${T(`${esc(r.said.name)} on Zulip, ${mxWhen(r.said.ts)}: `, `${esc(r.said.name)} ${mxWhen(r.said.ts)} 在 Zulip 上说：`)}<a href="${webHref(r.said.url)}" data-action="link" data-url="${esc(r.said.url)}" title="${T("Open the conversation in Zulip", "在 Zulip 打开这段对话")}">${esc(clipText(mxPlain(r.said.text), 160))}</a></small>` : "");
+// Has its session look again, or a new one: what they wrote, and what is new on GitHub, go along.
+const rqCheck = (r, t, main) => rqBtn(r, "check", T("Look again", "复查"), main ? "primary" : "", t ? T(`Tells the session of ${t.id} to look at this PR again; one that has ended is resumed`, `让 ${t.id} 的 session 再看一遍这个 PR；已结束的会恢复`) : T("Makes a card and starts a session on it", "建一张卡，开一个 session 再看一遍"));
+const rqLeave = (r) => `<button class="lnk" data-action="rv-leave" data-key="${esc(r.key)}" title="${T("Out of the list until its author does something", "先从列表里拿掉，作者有新动静再出现")}">${T("Leave it", "不用管")}</button>`;
 // What to say of one PR (`w`: the card's wait for it).
 function rqWords(r, duty, w) {
   const said = [];
@@ -55,16 +60,18 @@ function rqRow(r, duty) {
   const open = t ? `<button class="btn small ${r.why === "answer" ? "primary" : ""}" data-action="goto" data-task="${esc(r.task)}">${r.why === "answer" ? T("See its findings", "看结论") : T("Open the card", "打开卡片")}</button>` : "";
   let ctl = "";
   if (r.group === "yours") {
-    ctl = t ? (r.why === "again" && w ? wakeButton(t, w) : "") + open + rvToday(`data-task="${esc(r.task)}"`)
-      : rqBtn(r, "start", r.why === "again" ? T("Look again", "复查") : T("Look at it", "开始看"), rqInLine(r) ? "" : "primary") + `${rvToday(`data-key="${esc(r.key)}"`)}<button class="lnk" data-action="rv-leave" data-key="${esc(r.key)}" title="${T("Out of the list until its author does something", "先从列表里拿掉，作者有新动静再出现")}">${T("Leave it", "不用管")}</button>`;
+    const again = r.why === "again" || r.why === "said";
+    ctl = t ? (again ? (!r.said && w && wakeButton(t, w)) || rqCheck(r, t, true) : "") + open + rvToday(`data-task="${esc(r.task)}"`) + (r.why === "said" ? rqLeave(r) : "")
+      : (again ? rqCheck(r, null, true) : rqBtn(r, "start", T("Look at it", "开始看"), rqInLine(r) ? "" : "primary")) + rvToday(`data-key="${esc(r.key)}"`) + rqLeave(r);
   } else if (r.group === "looking") ctl = open;
   else if (r.group === "author") {
     ctl = r.nudge === "open" ? `<span class="hp-tag">${T("Draft in Messages", "草稿在「消息」里")}</span>` : r.nudge === "sent" ? `<span class="hp-tag">${T("Asked", "催过了")}</span>`
       : r.nudge && !rqNews(r, w) ? rqBtn(r, "nudge", T("Draft a reminder", "起草催一句")) : "";
+    ctl += rqCheck(r, t) + open;
   } else ctl = `<button class="lnk" data-action="rv-unleave" data-key="${esc(r.key)}">${T("Bring back", "放回来")}</button>`;
   const [repo, n] = r.key.split("#");
   return `<div class="hp-row ${r.group === "author" || r.group === "left" ? "rv-dim" : ""}">${rvTag("pr")}<div class="hp-t"><a href="${webHref(r.url)}" data-action="link" data-url="${esc(r.url)}" title="${esc(repo)}">#${esc(n)}</a> ${esc(r.title)}
-    <small>${[esc(r.author) + size, ...rqWords(r, duty, w), ...(t ? [relId(r.task)] : [])].join(" · ")}</small></div>${ctl ? `<span class="hp-ctl">${ctl}</span>` : ""}</div>`;
+    <small>${[esc(r.author) + size, ...rqWords(r, duty, w), ...(t ? [relId(r.task)] : [])].join(" · ")}</small>${rqSaid(r)}</div>${ctl ? `<span class="hp-ctl">${ctl}</span>` : ""}</div>`;
 }
 
 // A card to review that no PR of the queue stands for: a document, something handed over, several PRs at once.
@@ -186,6 +193,14 @@ async function reviewAction(d) {
       const r = await startSession("review-do", { action: "start", key: d.key, lang: LANG });
       if (r.cancelled) return;
       if (r.error) toast(r.error, true); else toast(r.existing ? T(`${r.task} has it already`, `${r.task} 已经在管这个 PR`) : T(`${r.task}: a session has started on it`, `${r.task}：session 开始看了`));
+    } else if (act === "check") {
+      const r = await startSession("review-do", { action: "check", key: d.key, lang: LANG });
+      if (r.cancelled) return;
+      if (r.error) return toast(r.error, true);
+      if (!r.text) return toast(r.existing ? T(`${r.task} has it already`, `${r.task} 已经在管这个 PR`) : T(`${r.task}: a session has started on it`, `${r.task}：session 开始看了`));
+      // It got to nobody (said by then): as it was before the click.
+      const got = await handOff(taskById(r.task), `rv:${d.key}`, r.text, r.prompt, (place) => T(`${r.task}: a session started with it (${place})`, `${r.task} 新开了一个 session（${place}）来复查`), true);
+      if (!got) await api("review-do", { action: "uncheck", key: d.key });
     } else if (act === "today") {              // no card yet: one is made, with no session
       const r = await apiObj("review-do", { action: "card", key: d.key, lang: LANG });
       await refresh();

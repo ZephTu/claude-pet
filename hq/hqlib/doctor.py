@@ -37,7 +37,7 @@ DOCTOR_LIVE_SECONDS = 86400  # without the pet to say, a transcript written this
 # Lock files HQ takes besides one per card (its folder's name) and one per project (its name).
 FIXED_LOCKS = {"new-card", "focus", "inbox", "feed-state", "intake", "autoclose", "autoclose-state", "watch", "watch-state", "worktrees",
                "messages", "messages-fetch", "messages-hand", "starts", "house-state", "waits", "waits-state", "look", "look-state",
-               "duty-memory"}
+               "duty-memory", "review-checks"}
 
 
 def counted(n, one, many=None):

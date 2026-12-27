@@ -1,24 +1,30 @@
 """The duty officer's review queue: every open PR a duty looks after that asks for the user's review or
 has had it, by whose move it is. The scan (`hq intake`) reads GitHub and keeps what it said here; the
 rest is worked out from that and the cards, by rule."""
+import contextlib
 import datetime as dt
 import json
 import os
 import re
 import time
 
-from .core import OPEN_STATUSES, atomic_write, card_lock, die, load_json, local_dt, now_iso
+from .compat import fcntl
+from .core import LOCK_DIR, OPEN_STATUSES, atomic_write, card_lock, die, load_json, local_dt, now_iso
 from .refs import REF_URL_RE, canonical_url
 
 # secretary/intake/queue.json: {"at", "me", "prs": {"owner/repo#n": {what review_facts() returns}}}, as the last
 # scan that got through left it. In intake's state.json, beside its `items`: "held": {key: why its first look
 # did not start by itself}, "left": {key: {at, head}}, PRs the user wants no more said of until they move;
 # "auto": [{at, key, duty}], the first looks that started by themselves today.
+# secretary/intake/checks.json: {key: {task, at, told: {conversation: message id}, made?, was?}}, the last time the user asked
+# for another look: what that look was told. On its own, for a scan holds the intake lock as long as it runs.
 REVIEW_SOURCE = "github-review"
 REVIEW_AT_ONCE = 2          # first looks at a time: each is a session with subagents of its own
 REVIEW_WEEK_PCT = 90        # of the week's quota used, no first look starts by itself (the job guards' default)
 REVIEW_STARTING = 600       # a session this new may not be seen running yet
 REVIEW_ASK_AFTER = 3 * 86400        # an author quiet for this long may be asked
+REVIEW_COMING_UP = 120      # the user asked for another look: its session may not be there yet
+REVIEW_CHECK_FOR = 2 * 3600         # …and what it is at after this long is something else
 REVIEW_LEFT_DAYS = 30       # a PR gone from the queue (a draft for a while, say) is still left alone this long
 QUEUE_FIELDS = {"title", "url", "author", "name", "added", "deleted", "lines", "head", "commits", "replies"}
 REVIEW_KEY_RE = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
@@ -34,6 +40,19 @@ AGAIN_CARD = {"zh": "，上次的卡是 {id}：{path}", "en": "; the card of tha
 NUDGE = "Hi {name}, my review comments on {link} ({title}) from {day} are still open. Do you plan to pick it up? If anything in them is unclear, ask me."
 
 
+# The author did something since, though not enough to have it looked at.
+NUDGE_AFTER = "Hi {name}, thanks for the update on {link} ({title}). Is it ready for me to take another look, or are you still working on it?"
+# To the task's session, when nobody said anything on Zulip (then it is told that: msgtask.py).
+CHECK = {
+    "zh": "[HQ 看板] 请再看一遍 {url}。我上次在 GitHub 上回应是 {when}，当时看到的是 commit {head}；{since}。",
+    "en": "[HQ board] Please look at {url} again. I last answered on GitHub {when}, having seen commit {head}; {since}.",
+}
+CHECK_END = {
+    "zh": "要发到 GitHub 的意见，照这个任务的规矩写成草稿。没有要发的，就告诉我还差什么、该谁动。",
+    "en": "What is to go on GitHub, put in a draft as this task's rules say. With nothing to post, tell me what is missing and whose move it is.",
+}
+
+
 def queue_path():
     from .intake import intake_dir
     return os.path.join(intake_dir(), "queue.json")
@@ -44,6 +63,28 @@ def load_queue():
     if not isinstance(d, dict) or not isinstance(d.get("prs"), dict):
         return {"at": None, "me": "", "prs": {}}
     return dict(d, prs={k: f for k, f in d["prs"].items() if REVIEW_KEY_RE.match(k) and isinstance(f, dict) and QUEUE_FIELDS <= f.keys()})
+
+
+def load_checks():
+    from .intake import intake_dir
+    d = load_json(os.path.join(intake_dir(), "checks.json"), {})
+    return {k: x for k, x in d.items() if isinstance(x, dict) and x.get("task")} if isinstance(d, dict) else {}
+
+
+@contextlib.contextmanager
+def check_edit():
+    from .intake import intake_dir
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(os.path.join(LOCK_DIR, "review-checks.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            checks = load_checks()
+            yield checks
+            old, q = time.time() - REVIEW_LEFT_DAYS * 86400, load_queue()["prs"]
+            os.makedirs(intake_dir(), exist_ok=True)
+            atomic_write(os.path.join(intake_dir(), "checks.json"), json.dumps({k: x for k, x in checks.items() if k in q or _secs(x.get("at")) > old}, ensure_ascii=False, indent=1) + "\n")
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _secs(iso):
@@ -179,6 +220,19 @@ def being_looked_at(m, item, f=None, over=False):
     return True
 
 
+def looking_again(m, key, check):
+    """Whether a session on the card is at work on another look, though the card says it waits (its review is
+    posted). On a card not made for this PR, only after the user asked for that look."""
+    from .sessions import sessions_at_work
+    from .watch import session_there
+    age = time.time() - _secs(check.get("at")) if m and check and check.get("task") == m["id"] else None
+    if not m or age is None and str(m.get("intake_key") or "").lower() != key.lower() or (age or 0) > REVIEW_CHECK_FOR and str(m.get("intake_key") or "").lower() != key.lower():
+        return False
+    if not session_there(m["id"])[1]:
+        return bool(check) and age is not None and age < REVIEW_COMING_UP and not check.get("made")
+    return any(sessions_at_work(m["id"]))
+
+
 def looking_now(cards, items):
     q = load_queue()
     def at_it(m):
@@ -216,14 +270,15 @@ def _asks_about(m, key):
     return any(re.search(rf"(?:#|pull/|\bPR ){key.rsplit('#', 1)[1]}(?!\d)", str(a.get("text") or ""), re.I) for a in asks)
 
 
-def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None):
+def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None, said=None, check=None):
     """(group, why, more) of one PR: whose move it is. Group None: nobody's that the user need know of.
-    `draft`: the review that waits on the card to be posted. `closed`: when its last card was; `looked`: the start of the last look, {at, head}, when its card is closed."""
+    `draft`: the review that waits on the card to be posted. `closed`: when its last card was; `looked`: the start of the last look, {at, head}, when its card is closed.
+    `said`: what somebody wrote on Zulip about it that waits for the user (prtalk.py); `check`: the last look they asked for."""
     if draft:
         return "yours", "answer", draft_behind(f, draft)
     if card and _asks_about(card, key):
         return "yours", "answer", {}
-    if being_looked_at(card, item, f):
+    if being_looked_at(card, item, f, over=bool(said)) or looking_again(card, key, check):
         return "looking", "", {}
     if looked_before(f):
         # What was there when a look began that the user has closed is dealt with, posted on or not.
@@ -234,7 +289,9 @@ def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None)
             news = {"commits": e.get("commits") or 0, "at": e.get("at"), "replied": e.get("replies") or 0,
                     "builds": len(e.get("builds") or [])} if e.get("status") == "new" and e.get("calls") else {}
         if news_in(news):
-            return "yours", "again", news
+            return "yours", "again", dict(news, **({"said": said} if said else {}))
+        if said:
+            return "yours", "said", {"said": said, "at": iso_of(said["ts"])}
         return ("left", "", {}) if left and _secs(left.get("at")) > _secs(f.get("mine_at")) else (None, "", {}) if f.get("verdict") == "APPROVED" else ("author", "", {})
     if not f.get("requested"):
         return None, "", {}
@@ -250,35 +307,54 @@ def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None)
     return "yours", "first", {"held": held} if held else {}
 
 
+def _open_card(f, mine):
+    """({id: open card}, the one that has this PR or None), of the cards that name it."""
+    from .waits import pr_holder
+    opened = {m["id"]: m for m in mine if m.get("status") in OPEN_STATUSES}
+    return opened, opened.get(pr_holder(f["url"], opened)) or next(iter(opened.values()), None)
+
+
+def _posted(f, key, talk):
+    """The facts of a PR, with the last review the user posted from the board."""
+    return with_posted(f, next((d for d in reversed(talk["drafts"]) if d.get("ch") == "github" and d["state"] == "sent" and d["to"]["key"].lower() == key.lower()), None))
+
+
+def _holders(prs, by_url):
+    return {key: {m["id"] for m in by_url.get(f["url"].lower(), [])} for key, f in prs.items()}
+
+
+def _seen_before(prs, left):
+    """Of these, the ones the user reviewed, with `mine_at` moved to when they left it alone: for said_on."""
+    return {key: dict(f, mine_at=max(f.get("mine_at"), (left.get(key) or {}).get("at"), key=_secs)) for key, f in prs.items() if looked_before(f)}
+
+
 def review_view(metas, watching):
     """For the board: {at, prs: [rows], duties: [{name, settings}], today}. None without a duty for it."""
     from .intake import card_closed_at, intake_duties, intake_state, repo_matches
     from .memory import memory_view
     from .messages import draft_open, msg_state
-    from .waits import pr_holder
+    from .prtalk import said_on, wrote_on
     duties = intake_duties(REVIEW_SOURCE)
     if not duties:
         return None
     q, st = load_queue(), intake_state().get(REVIEW_SOURCE) or {}
     items, held, left = st.get("items") or {}, st.get("held") or {}, st.get("left") or {}
     cards = {m["id"]: m for m in metas if m.get("id")}
-    by_url, drafts, reviews, posted = _by_url(cards, key_url), {}, {}, {}
-    for d in msg_state()["drafts"] if q["prs"] else []:
+    by_url, drafts, reviews = _by_url(cards, key_url), {}, {}
+    talk = msg_state()
+    for d in talk["drafts"] if q["prs"] else []:
         if d.get("ch") == "github" and draft_open(d):
             reviews.setdefault(d["to"]["key"].lower(), []).append(d)
-        elif d.get("ch") == "github" and d["state"] == "sent":
-            posted[d["to"]["key"].lower()] = d
         if d.get("pr"):
             drafts[d["pr"]] = "open" if draft_open(d) else d["state"]
-    rows = []
-    for key, f in q["prs"].items():
-        if not any(repo_matches(key.rsplit("#", 1)[0], c["repos"]) for _, c in duties):
-            continue
-        f = with_posted(f, posted.get(key.lower()))
+    rows, checks = [], load_checks()
+    prs = {key: _posted(f, key, talk) for key, f in q["prs"].items()
+           if any(repo_matches(key.rsplit("#", 1)[0], c["repos"]) for _, c in duties)}
+    said, wrote = said_on(talk, _seen_before(prs, left), _holders(prs, by_url), checks), wrote_on(talk, prs)
+    for key, f in prs.items():
         url = f["url"].lower()
         mine = by_url.get(url, [])
-        opened = {m["id"]: m for m in mine if m.get("status") in OPEN_STATUSES}
-        card = opened.get(pr_holder(f["url"], opened)) or next(iter(opened.values()), None)
+        opened, card = _open_card(f, mine)
         draft = next((d for d in reviews.get(key.lower(), []) if d.get("task") in opened), None)
         card = opened[draft["task"]] if draft else card
         closed = max((card_closed_at(m).timestamp() for m in mine if m["id"] not in opened and card_closed_at(m)), default=0)
@@ -286,46 +362,122 @@ def review_view(metas, watching):
         run = next(c["run"] for _, c in duties if repo_matches(key.rsplit("#", 1)[0], c["repos"]))
         it = items.get(key) or {}
         looked = it if it.get("task") in cards and cards[it["task"]].get("status") not in OPEN_STATUSES else None
-        group, why, more = place(f, key, card, wait, it, closed, run and held.get(key), left.get(key), looked, draft)
+        group, why, more = place(f, key, card, wait, it, closed, run and held.get(key), left.get(key), looked, draft, said.get(key), checks.get(key))
         if not group:
             continue
         quiet = _secs(f.get("mine_at"))
         if group == "author":       # what they did since the user's last word, dealt with on a card or not
             did = since_then(f)
             more = {"since": {k: did[k] for k in ("commits", "replied", "reasked") if did[k]}}
-            quiet = max(quiet, _secs(did["at"]))
+            quiet = max(quiet, _secs(did["at"]), wrote.get(key, 0))
         row = {"key": key, "url": f["url"], "title": f["title"], "author": f["name"] or f["author"], "added": f["added"], "deleted": f["deleted"],
                "group": group, "why": why, "task": card and card["id"], "asked": f.get("asked"), "mine": f.get("mine_at"), "verdict": f.get("verdict"),
                "nudge": drafts.get(key) or (group == "author" and time.time() - quiet > REVIEW_ASK_AFTER and "may")}
         rows.append({k: v for k, v in dict(row, **more).items() if v})
     order = {"yours": 0, "looking": 1, "author": 2, "left": 3}
-    rows.sort(key=lambda r: (order[r["group"]], ["answer", "card", "again", "first", ""].index(r.get("why", "")), -_secs(r.get("at") or r.get("mine") or r.get("asked"))))
+    rows.sort(key=lambda r: (order[r["group"]], ["answer", "said", "card", "again", "first", ""].index(r.get("why", "")), -_secs(r.get("at") or r.get("mine") or r.get("asked"))))
     return {"at": q["at"], "prs": rows,
             "duties": [{"name": d["name"], "repos": c["repos"], "today": started_today(st, d["name"]), **memory_view(d), **{k: c[k] for k in ("run", "ask_over", "per_day")}} for d, c in duties]}
 
 
 # ---------------------------------------------------------------- what the user does from it
 def _known(key):
+    from .messages import msg_state
     f = load_queue()["prs"].get(key) if REVIEW_KEY_RE.match(key or "") else None
-    return f or die(f"{key}: not in the queue as last read from GitHub")
+    return _posted(f, key, msg_state()) if f else die(f"{key}: not in the queue as last read from GitHub")
 
 
 def review_start(key, claude=None, lang="en", trust=""):
     """Looks at a PR now, on a card of its own: a second look when the user reviewed it before."""
     from .intake import intake_start
+    from .messages import MSG_REVIEW_EXTRA, msg_talk
     from .together import all_cards
-    f = _known(key)
+    f, cards = _known(key), all_cards()
     repo, n = key.rsplit("#", 1)
+    talk = _talk(key, cards)
 
     def extra(duty):
         if not looked_before(f):
             return ""
         lang = "zh" if duty.get("lang") == "zh" else "en"
-        old = [m for m in _by_url(all_cards(), key_url).get(f["url"].lower(), []) if m.get("status") not in OPEN_STATUSES]
+        old = [m for m in _by_url(cards, key_url).get(f["url"].lower(), []) if m.get("status") not in OPEN_STATUSES]
         last = max(old, key=lambda m: (str(m.get("intake_key") or "").lower() == key.lower(), int(re.sub(r"\D", "", m["id"]) or 0)), default=None)
         return (AGAIN[lang].replace("{when}", f["reviewed_at"][:10]).replace("{head}", (f.get("reviewed") or "?")[:9])
-                .replace("{card}", AGAIN_CARD[lang].replace("{id}", last["id"]).replace("{path}", last["path"]) if last else ""))
-    return intake_start(repo, int(n), extra, claude=claude, lang=lang, trust=trust)
+                .replace("{card}", AGAIN_CARD[lang].replace("{id}", last["id"]).replace("{path}", last["path"]) if last else "")
+                + (MSG_REVIEW_EXTRA[lang].replace("{to}", talk["name"]).replace("{talk}", msg_talk(talk["msgs"], lang)) if talk else ""))
+    out = intake_start(repo, int(n), extra, claude=claude, lang=lang, trust=trust)
+    if looked_before(f) and out.get("task") and not out.get("existing") and not out.get("error"):
+        _checked(key, out["task"], talk, made=True)
+    return out
+
+
+def _talk(key, cards):
+    """What was said on Zulip about a PR and waits for the user: {conv, name, msgs, id, seen} (prtalk.py), or None."""
+    from .intake import intake_state
+    from .messages import msg_state
+    from .prtalk import said_on, talk_of
+    st, talk = intake_state().get(REVIEW_SOURCE) or {}, msg_state()
+    prs = {k: _posted(f, k, talk) for k, f in load_queue()["prs"].items()}
+    said = said_on(talk, _seen_before(prs, st.get("left") or {}), _holders(prs, _by_url(cards, key_url)), load_checks())
+    x = said.get(key)
+    if not x:
+        return None
+    c = talk["convs"][x["conv"]]
+    msgs, seen = talk_of(c, key, said, prs)
+    return {"conv": c["key"], "name": c["name"], "msgs": msgs, "id": x["id"], "seen": seen}
+
+
+def _checked(key, tid, talk, made=False):
+    """Notes that another look was asked for, and what it was told. `made`: on a card just made for it, with its session."""
+    from .prtalk import talk_give
+    at = now_iso()
+    with check_edit() as checks:
+        was = checks.get(key) or {}
+        told = dict(was.get("told") or {}, **({talk["conv"]: talk["id"]} if talk else {}))
+        checks[key] = {"task": tid, "at": at, "told": told, "was": {k: was[k] for k in ("task", "at", "told", "made") if k in was}, **({"made": True} if made else {})}
+    if talk and talk["seen"]:
+        talk_give(talk["conv"], tid, talk["seen"], at)
+
+
+def review_check(key, claude=None, lang="en", trust=""):
+    """Another look at a PR the user reviewed: {task, text, prompt} for the board to bring to its card's session
+    (`text`) or to a new one (`prompt`); with no card, a card and a session of its own (review_start). What was
+    said on Zulip about it goes along."""
+    from .msgtask import DO, TELL, start_text, tell_text
+    from .together import all_cards
+    f, cards = _known(key), all_cards()
+    card = _open_card(f, _by_url(cards, key_url).get(f["url"].lower(), []))[1]
+    if not card:
+        return review_start(key, claude=claude, lang=lang, trust=trust)
+    lang, talk = lang if lang in CHECK else "en", _talk(key, cards)
+    if talk:
+        text = tell_text(lang, talk["name"], card["id"], talk["msgs"], "check", "", f["url"])
+    else:
+        text = "\n\n".join([CHECK[lang].format(url=f["url"], when=(f.get("mine_at") or "?")[:16].replace("T", " "), head=(f.get("reviewed") or "?")[:9], since=_did(since_then(f), lang)),
+                            TELL[lang]["do"] + DO[lang]["check"].format(url=f["url"]), TELL[lang]["ask"] + " " * (lang == "en") + CHECK_END[lang]])
+    _checked(key, card["id"], talk)
+    return {"task": card["id"], "text": text, "prompt": start_text(lang, card["id"]) + text}
+
+
+def _did(x, lang):
+    zh, n, r = lang == "zh", x["commits"], x["replied"]
+    did = [f"作者又推了 {n} 个 commit" if zh else f"{n} new commit{'s' * (n != 1)}"] * bool(n) + ["作者回复过" if zh else "the author answered"] * bool(r) + ["又请我 review" if zh else "my review was asked for again"] * x["reasked"]
+    return ("之后" + "，".join(did) if zh else "since then: " + ", ".join(did)) if did else "之后 GitHub 上没有新动静" if zh else "nothing on GitHub since"
+
+
+def review_uncheck(key):
+    """It got to no session: as it was before review_check."""
+    from .messages import msg_state, msg_unhand
+    if not REVIEW_KEY_RE.match(key or ""):      # (it may have left the queue since)
+        die(f"{key}: not a PR")
+    with check_edit() as checks:
+        x = checks.pop(key, None) or {}
+        if x.get("was"):
+            checks[key] = x["was"]
+    for conv, c in msg_state()["convs"].items() if x else ():
+        if ((c.get("hands") or {}).get(x["task"]) or {}).get("at") == x["at"]:      # _checked gave it
+            msg_unhand(conv, x["task"])
+    return {"key": key}
 
 
 def review_leave(key, back=False):
@@ -347,10 +499,12 @@ def review_nudge(key):
     """A message asking the author how it is going, as a draft on the Messages page: {draft}; with Messages
     off, only its {text}. Nothing is sent."""
     from .messages import draft_add, draft_open, msg_edit, msg_state
+    from .prtalk import wrote_on
     f = _known(key)
     link, name = f["url"], f["name"] or f["author"]
     at = local_dt(f.get("mine_at"))
-    text = (NUDGE.replace("{name}", name.split()[0] if name else "").replace("{link}", link).replace("{day}", f"{at:%b} {at.day}" if at else "earlier")
+    wrote = wrote_on(msg_state(), {key: f}).get(key, 0)
+    text = ((NUDGE_AFTER if news_in(since_then(f)) or wrote > _secs(f.get("mine_at")) else NUDGE).replace("{name}", name.split()[0] if name else "").replace("{link}", link).replace("{day}", f"{at:%b} {at.day}" if at else "earlier")
             .replace("{title}", f["title"]))
     if msg_state().get("on") is not True:
         return {"text": text}

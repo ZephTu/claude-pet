@@ -23,6 +23,7 @@ function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, wait
     watched: () => waits, wakeButton: (t, w) => `<wake ${t.id}>`, relId: (id) => id, webHref: (u) => u,
     projectByName: () => ({ name: "team", title: "Team", intake: {} }), hpHead: (t, n) => `<h>${t} ${n ?? ""}</h>`, hpNote: (t) => `<note>${t}</note>`, hpRow: (a, b, c) => `<row>${a}|${b}|${c}</row>`,
     hpSwitch: (l, on, act) => `<sw ${on} ${act}>`, render() {}, refresh() {}, toast: (m, bad) => toasts.push([m, Boolean(bad)]), copyText: async (t) => copied.push(t),
+    mxWhen: () => "16:40", mxPlain: (s) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"), clipText: (s, n) => s.slice(0, n), handOff: async (...a) => { sent.push(["handOff", a[0].id, a[1], a[2], a[3], a[5]]); return { session: "s" }; },
     api: async (op, b) => { sent.push([op, b && { ...b }]); if (reply.error) throw new Error(reply.error); },
     apiObj: async (op, b) => { sent.push([op, { ...b }]); return reply; }, startSession: async (op, b) => { sent.push([op, { ...b }]); return reply; },
   };
@@ -40,13 +41,14 @@ test("each PR has the button for whose move it is", () => {
   const of = (n) => h.split('<div class="hp-row').find((x) => x.includes(`#${n}</a>`));
   assert.match(of(1), /data-action="goto" data-task="T-1">See its findings/);
   assert.match(of(2), /2 new commits, the author answered/);
-  assert.match(of(2), /rv-start"[^>]*>Look again/);
+  assert.match(of(2), /rv-check"[^>]*>Look again/);
   assert.match(of(3), /more than 1000 lines/);
   assert.match(of(3), /rv-start"[^>]*>Look at it.*rv-leave/s);
   assert.match(of(3), /PR &lt;3>/);
   assert.match(of(4), /Open the card/);
   assert.match(of(5), /rv-nudge/);
-  assert.doesNotMatch(of(6), /<button/);
+  assert.match(of(6), /rv-check"[^>]*>Look again/);
+  assert.doesNotMatch(of(6), /rv-nudge|Open the card/);
   assert.match(of(7), /Draft in Messages/);
   assert.strictEqual(of(8), undefined);
   assert.match(h, /1 left alone/);
@@ -65,6 +67,30 @@ test("waiting for the author: what the card says is new, else what they did sinc
   assert.match(of(3), /rv-nudge/);
   b.g.waitsOn = () => false;       // nothing is looked at any more: what the card has may be old
   assert.match(of(1), /since then: 2 new commits/);
+});
+
+test("what somebody said on Zulip: their words on the row, and one click takes them to its session", async () => {
+  const said = { conv: "dm:7", name: "Ann <A>", ts: 1, text: "[PR 1](https://x) please <look>", url: "https://z.example.com/#narrow/dm/7" };
+  const prs = [row(1, "yours", { why: "said", task: "T-1", said }), row(2, "yours", { why: "said", said }), row(3, "author", { mine: "d", task: "T-3" }), row(4, "yours", { why: "again", commits: 1, task: "T-4", said })];
+  const reply = { task: "T-1", text: "look again", prompt: "This session… look again" }, b = make(prs, { reply, waits: [{ kind: "wait", key: "https://github.com/o/r/pull/4", event: { words: "" } }] });
+  const of = (n) => b.page().split('<div class="hp-row').find((x) => x.includes(`#${n}</a>`));
+  assert.match(of(1), /Ann &lt;A> on Zulip, 16:40: <a href="https:\/\/z\.example\.com\/#narrow\/dm\/7"[^>]*>PR 1 please &lt;look></);
+  for (const n of [1, 2, 3, 4]) assert.match(of(n), /rv-check"[^>]*>Look again/);
+  for (const n of [1, 2]) assert.match(of(n), /rv-leave/);
+  for (const n of [1, 3, 4]) assert.match(of(n), /data-action="goto"[^>]*>Open the card/);
+  assert.doesNotMatch(of(2), /Open the card/);
+  assert.doesNotMatch(of(4), /<wake/, "the session is to get their words too");
+  assert.strictEqual(b.count(), 3);
+  await b.act({ action: "rv-check", key: "o/r#1" });
+  assert.deepStrictEqual(b.sent, [["review-do", { action: "check", key: "o/r#1", lang: "en" }], ["handOff", "T-1", "rv:o/r#1", "look again", "This session… look again", true]]);
+  const lost = make(prs, { reply });
+  lost.g.handOff = async () => undefined;
+  await lost.act({ action: "rv-check", key: "o/r#1" });
+  assert.deepStrictEqual(lost.sent.pop(), ["review-do", { action: "uncheck", key: "o/r#1" }]);
+  const none = make(prs, { reply: { task: "T-9", session: "s" } });
+  await none.act({ action: "rv-check", key: "o/r#2" });
+  assert.strictEqual(none.sent.length, 1);
+  assert.match(none.toasts[0][0], /T-9: a session has started/);
 });
 
 test("the filter box changes the rows, not the tab's number", () => {
