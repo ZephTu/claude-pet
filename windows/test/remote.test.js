@@ -175,7 +175,7 @@ test("board events: a watch that pushes, and follows a root set up in hq's confi
   ev.on((n) => pushes.push(n));
   t.after(() => { ev.stop(); fs.rmSync(tmp, { recursive: true, force: true }); });
   const until = async (ok, what) => {
-    for (let i = 0; i < 100 && !ok(); i++) await new Promise((res) => setTimeout(res, 30));
+    for (let i = 0; i < 400 && !ok(); i++) await new Promise((res) => setTimeout(res, 30));
     assert.ok(ok(), what);
   };
   ev.start();

@@ -18,7 +18,7 @@ from .projects import (
     prefs_text, project_brief_text, project_for_dirs, project_for_path,
 )
 from .asks import (
-    add_ask, append_event, await_answer, CLOSED_STATUSES, find_ask, read_asks, resolve_ask, settle_status,
+    add_ask, append_event, await_answer, CLOSED_STATUSES, find_ask, read_asks, resolve_ask, review_waiting, review_waiting_text, settle_status,
     snooze_ask, snooze_until,
 )
 from .protocol import card_snapshot, open_asks_text, protocol
@@ -212,8 +212,9 @@ def cmd_bind(args):
         state[sid] = {"task": meta["id"], "bound_at": now_iso(), "announced": from_inside,
                       "delivered": old.get("delivered", [])}
         shown = []
-        asks = open_asks_text(meta, shown=shown)
+        asks = "\n\n".join(x for x in (open_asks_text(meta, shown=shown), review_waiting_text(meta)) if x)
         if from_inside:
+            state[sid]["reviews_seen"] = [x.get("id") for x in review_waiting(meta)]
             state[sid]["brief"] = brief_hash(brief)
             state[sid]["prefs"] = brief_hash(prefs)
             state[sid]["asks_seen"] = shown        # printed below: its first prompt needn't repeat them

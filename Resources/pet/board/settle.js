@@ -143,15 +143,17 @@ function waitWords(w) {
 const untold = (w) => Boolean(w.event && w.event.status === "new");
 // Worth calling you for: not the pushes and failed builds of somebody still trying (waits.calls_you).
 const calls = (w) => untold(w) && (w.kind !== "wait" || w.event.calls !== false);
-// The ended session a result is for: the task's last one. The message waits in that session's outbox.
-const watchSession = (t) => (liveFor(t.id).length ? null : earlierSessions(t)[0] || null);
+// The session a result is for when none is running: a background one at rest between turns (the pet can't
+// tell it), else the task's last one. The message waits in that session's outbox.
+const attended = (t) => liveFor(t.id).some((s) => !s.resting);
+const watchSession = (t) => (attended(t) ? null : liveFor(t.id)[0] || earlierSessions(t)[0] || null);
 // News from other people, and closing the card, are yours to pass on: to the session at work on it too.
 const passSession = (t, w) => (["wait", "wrap"].includes(w.kind) && liveFor(t.id)[0]) || watchSession(t);
 const wakeItem = (sid, w) => obList(sid).find((x) => list(x.watch).includes(w.event.id));
 // Resume the task's last session with it; for dated work with no session to resume, start one.
 function wakeButton(t, w) {
   const r = untold(w) ? passSession(t, w) : null, live = r && liveFor(t.id).includes(r);
-  if (!r) return untold(w) && w.kind === "day" && !liveFor(t.id).length ? `<button class="btn small" data-action="do-todo" data-task="${esc(t.id)}" data-text="${esc(w.name)}">▶ ${T("Do it", "去做")}</button>` : "";
+  if (!r) return untold(w) && w.kind === "day" && !attended(t) ? `<button class="btn small" data-action="do-todo" data-task="${esc(t.id)}" data-text="${esc(w.name)}">▶ ${T("Do it", "去做")}</button>` : "";
   const going = wakeItem(r.sessionId, w);
   // (Behind a message that failed it waits on you, not on the session: the button says so when clicked.)
   const busy = going && (going.state === "sending" || (going.state === "wait" && !obTrouble(r.sessionId)));
@@ -186,7 +188,7 @@ function watchRow(t, w, full) {
   if (w.kind === "wrap") return wrapRow(t, w);
   const wake = wakeButton(t, w), r = untold(w) ? watchSession(t) : null;
   const told = !full || !w.event ? "" : w.event.status === "sent" ? T("Its session was told", "已告诉 session")
-    : liveFor(t.id).length ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
+    : attended(t) ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
   return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t">${w.kind === "task" ? `${relId(w.key)} ${esc((taskById(w.key) || {}).title || "")}` : own ? esc(w.name)
       : `<a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name)}</a>`}<small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${told ? ` · ${told}` : ""}${full && w.then && !(w.event && w.event.status === "sent") ? `<br>${T("Then: ", "有结果后：")}${esc(w.then)}` : ""}</small></div>
     ${wake}${full ? own ? dismissBtn(w.key) : `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(`watch:${w.url}`)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;

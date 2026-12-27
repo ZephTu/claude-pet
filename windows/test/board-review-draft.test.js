@@ -40,6 +40,16 @@ test("it shows with Messages off: the outcome, the commit, the text, the session
   assert.strictEqual(board(draft({ ch: "jira" })).html(), "", "others need the page on");
 });
 
+test("it opens the conversation the review was written in, unless that is on show", () => {
+  const b = board(draft({ session: "s-1" }));
+  assert.match(b.html(), /data-action="mx-how" data-task="T-1" data-session="s-1">See how it was reviewed/);
+  Object.assign(b.g.ui, { drawer: "T-1", conv: { sid: "s-1" } });
+  assert.doesNotMatch(b.html(), /mx-how/);
+  b.g.ui.conv.sid = "s-2";
+  assert.match(b.html(), /mx-how/);
+  assert.doesNotMatch(board(draft()).html(), /mx-how/);
+});
+
 test("approving is offered only when the session says so", () => {
   assert.deepStrictEqual(buttons(board(draft({ suggested: "APPROVE" })).html()).map((b) => b[0]), ["APPROVE", "COMMENT"]);
   assert.deepStrictEqual(buttons(board(draft({ suggested: "COMMENT" })).html()).map((b) => b[0]), ["COMMENT", "REQUEST_CHANGES"]);

@@ -462,6 +462,9 @@ function mxPaintBlocks() {
 }
 // A review of a pull request: how it goes out is the button that is clicked, the session's own word first.
 const mxVerdict = (v) => ({ REQUEST_CHANGES: "Request changes", COMMENT: T("comment only", "只发评论"), APPROVE: T("Approve", "批准") }[v] || "");
+// The conversation the review was written in, unless it is the one on show above it.
+const mxHow = (d) => (!d.session || !d.task || ui.drawer === d.task && ui.conv && ui.conv.sid === d.session ? ""
+  : ` · <button class="linkish" data-action="mx-how" data-task="${esc(d.task)}" data-session="${esc(d.session)}">${T("See how it was reviewed", "看 review 过程")}</button>`);
 function mxReview(d, from) {
   const id = esc(d.id), key = `mx:${d.id}`, text = ui.drafts[key] ?? d.body, said = d.suggested || "COMMENT", off = !text.trim() || mx.busy.has(d.id);
   const go = { REQUEST_CHANGES: T("Request changes", "提 Request changes"), COMMENT: T("Comment only", "只发评论"), APPROVE: T("Approve", "批准") };
@@ -469,7 +472,7 @@ function mxReview(d, from) {
   const link = d.to && d.to.url, outcome = { REQUEST_CHANGES: T("change it first", "先改再合"), COMMENT: T("comments, nothing that must change", "有意见，没有必须改的"), APPROVE: T("good to merge", "可以合") }[said];
   const btn = (v) => `<button class="btn small ${v === said ? "primary" : ""}" data-action="mx-send" data-verdict="${v}" data-id="${id}" data-name="${esc(d.name)}" data-ch="github" ${off ? "disabled" : ""}>${go[v]}${v === said ? T(" (recommended)", "（推荐）") : ""}</button>`;
   return `<article class="mx" id="mxd-${id}"><div class="mx-top"><span class="mx-ch">GitHub</span><b>${T("Outcome", "结论")}${T(": ", "：")}${outcome}</b></div>
-    <div class="mx-where"><a href="${webHref(link)}" data-action="link" data-url="${esc(link)}">${esc(d.name)}</a>${d.commit ? ` · ${T("looked at commit", "看的是 commit")} <code>${esc(d.commit.slice(0, 9))}</code>` : ""}</div>
+    <div class="mx-where"><a href="${webHref(link)}" data-action="link" data-url="${esc(link)}">${esc(d.name)}</a>${d.commit ? ` · ${T("looked at commit", "看的是 commit")} <code>${esc(d.commit.slice(0, 9))}</code>` : ""}${mxHow(d)}</div>
     ${gone ? `<div class="mx-warn">${T("The author has rewritten the PR since: the commit this is about is no longer in it. Have it looked at again before you approve", "写完之后作者重写了提交（force push），这段说的那个 commit 已经不在 PR 里了。要批准，先让它再看一遍")}</div>` : n ? `<div class="mx-warn">${T(`The author has pushed ${n} commit${n === 1 ? "" : "s"} since: this is about the older code`, `写完之后作者又推了 ${n} 个 commit，这段说的是之前的代码`)}</div>` : ""}${d.err ? `<div class="mx-warn bad">${esc(mxErr(d.err, d.ch))}</div>` : ""}
     <textarea class="grow" data-key="${esc(key)}" rows="4" aria-label="${T("The review for", "要发的 review：")} ${esc(d.name)}" placeholder="${T("What goes to GitHub…", "要发到 GitHub 的内容…")}">${esc(text)}</textarea>
     <div class="mx-row">${[...new Set([said, "COMMENT", ...(said === "COMMENT" ? ["REQUEST_CHANGES"] : [])])].map(btn).join("")}<button class="btn small" data-action="mx-drop" data-id="${id}">${T("Don't post", "先不发")}</button><span class="src">${from || T("posted as it stands here", "发的就是这段文字")}</span></div></article>`;
@@ -719,6 +722,7 @@ async function messagesAction(d, el) {
       return;
     }
     case "mx-back": return mxDone("back", { id });
+    case "mx-how": return openTaskAt(d.task, d.session);
     case "mx-drop":
       await mxSave(id);     // Undo brings back what was typed too
       return mxDone("drop", { id }, ((mx.v.drafts || []).find((d) => d.id === id) || {}).ch === "github" ? T("Not posted; the card says so", "没有发，卡片上记了一笔") : T("Draft discarded", "草稿丢掉了"), () => mxDone("restore", { id }));

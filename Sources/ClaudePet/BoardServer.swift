@@ -656,7 +656,7 @@ final class BoardServer {
             }
         }
         // Sessions start the way the Mac's board starts them (one shared choice, BoardPrefs).
-        if ["launch", "resume", "job-resume", "send"].contains(op), body["skip"] != nil, let skip = BoardPrefs.skip {
+        if ["launch", "resume", "job-resume"].contains(op), body["skip"] != nil, let skip = BoardPrefs.skip {
             body["skip"] = skip
         }
         let (result, error) = await bridge.handle(body)

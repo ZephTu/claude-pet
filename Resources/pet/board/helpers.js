@@ -13,7 +13,7 @@ async function loadHelpers() {
 
 const partOn = (k) => pref("hq-" + k, "1") !== "0";
 // What the housekeeper brought up on a day that no running session has taken: the tab counts these.
-const dueNow = () => tasks().filter((t) => isOpen(t) && !liveFor(t.id).length).flatMap((t) => watched(t).filter((w) => w.kind === "day"));
+const dueNow = () => tasks().filter((t) => isOpen(t) && !attended(t)).flatMap((t) => watched(t).filter((w) => w.kind === "day"));
 
 const HELPERS = () => [
   ["house", T("Housekeeper", "管家"), T("Follows rules", "有规矩的手"), T("Passes on results, brings up dated work, tidies", "盯结果、到点叫醒、清理、标过期"), T("No model", "不用模型"), true],

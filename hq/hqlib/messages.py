@@ -302,7 +302,7 @@ def msg_view(st):
     drafts, sent, dropped = [], [], []
     for d in sorted(st["drafts"], key=lambda d: d["n"], reverse=True):
         row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link",
-                                   "subject", "cc", "bcc", "opened", "gone", "suggested", "verdict", "commit")
+                                   "subject", "cc", "bcc", "opened", "gone", "suggested", "verdict", "commit", "session")
                if d.get(k) is not None}
         # What the session wrote, for its block in the conversation to show what became of it (messages.js,
         # mxBlockDraft): the text as a hash, and where it asked for it to go when that reads otherwise now.

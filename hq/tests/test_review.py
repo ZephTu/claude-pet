@@ -667,6 +667,80 @@ def _():
     assert [x["duty"] for k in ("proposed", "declined") for x in st[k]] == ["crew", "crew"]
 
 
+
+def talk(sid, *lines, at=1):
+    """A session's conversation, its last line at minute `at`: "error: …" is an API error in the reply's
+    place, "me: …" a prompt. Ends, as Claude Code's do, with an entry that is neither side's."""
+    d = os.path.join(os.environ["HOME"], ".claude", "projects", "work")
+    os.makedirs(d, exist_ok=True)
+    out = []
+    for x in lines:
+        who, text = x.split(": ", 1)
+        out.append({"type": "user" if who == "me" else "assistant", "message": {"role": "user" if who == "me" else "assistant", "content": [{"type": "text", "text": text}]},
+                    "timestamp": f"2026-01-05T09:{at:02d}:00.000Z", **({"isApiErrorMessage": True} if who == "error" else {})})
+    out.append({"type": "last-prompt", "lastPrompt": "…"})
+    with open(os.path.join(d, f"{sid}.jsonl"), "w", encoding="utf-8") as f:
+        f.write("".join(json.dumps(o) + "\n" for o in out))
+
+
+def scan_failed():
+    st = intake.intake_state()
+    r = intake.intake_failed(st)
+    intake.save_intake_state(st)
+    return r
+
+
+@case("a session an API error stopped: its card is the user's, with the reason, once")
+def _():
+    fresh()
+    pr(1)
+    t = scan()[0]
+    a, b = "aaaa1111-0000-4000-8000-000000000001", "bbbb2222-0000-4000-8000-000000000002"
+    edit(t, sessions=json.dumps([a[:8]]), next="read the diff")
+    talk(a, "me: Review it.", "error: API Error: blocked (HTTP 403)")
+    assert scan_failed() == [t]
+    c, text = card(t)
+    assert c["status"] == "waiting-on-me" and "HTTP 403" in c["next"] and "aaaa1111" in text and "was: read the diff" in text, text
+    assert scan_failed() == []
+    path = intake.card_by_id(t)
+    assert intake.intake_goes_on(path) and not intake.intake_goes_on(path)
+    c = card(t)[0]
+    assert c["status"] == "active" and c["next"] == "read the diff", "it goes on: as it was"
+    talk(a, "me: Review it.", "error: API Error: blocked (HTTP 403)")
+    assert scan_failed() == [], "the same error once, whatever is written to the file after it"
+    talk(a, "me: Go on.", "error: API Error: blocked", at=2)
+    assert scan_failed() == [t], "a new error"
+    edit(t, next="ask the author")
+    assert not intake.intake_goes_on(path), "changed since: left alone"
+    edit(t, status="active")
+    talk(a, "me: Go on.", "error: API Error: blocked", "me: Go on.", at=3)
+    assert scan_failed() == [], "asked to go on"
+    talk(a, "me: Go on.", "error: API Error: blocked", at=4)
+    talk(b, "me: Go on.", "claude: Reviewed.", at=5)
+    edit(t, sessions=json.dumps([a[:8], b[:8]]))
+    assert scan_failed() == [], "another session went on with it"
+    talk(b, "me: Go on.", at=3)
+    pet = os.path.join(intake.PET_SESSIONS, f"{b}.json")
+    os.makedirs(os.path.dirname(pet), exist_ok=True)
+    with open(pet, "w", encoding="utf-8") as f:
+        json.dump({"state": "busy", "pid": os.getpid()}, f)
+    assert scan_failed() == [], "another session is at work, quiet for a while"
+    os.remove(pet)
+    edit(t, intake="")
+    assert scan_failed() == [], "not one that came in by itself"
+    edit(t, intake="github-review")
+    assert scan_failed() == [t]
+
+
+@case("a session on the card is told that a review waits there for a click, and only once")
+def _():
+    t = looked()
+    m, d = card(t)[0], drafts()[0]
+    text = asks.review_waiting_text(m)
+    assert d["id"] in text and "request changes" in text and "aaaaaaaaa" in text and "don't ask" in text, text
+    assert asks.review_waiting_text(m, [d["id"]]) == "" and d["session"] == "sess-1"
+
+
 for name, f in CASES:
     try:
         f()
