@@ -61,6 +61,7 @@ def model(claude, prompt, system, schema, name, images=None, timeout=0):
 intake.gh_json = gh
 autoclose.pr_states = lambda urls, **_: {u: ENDS[int(u.rsplit("/", 1)[1])] for u in urls if int(u.rsplit("/", 1)[1]) in ENDS}
 inbox.claude_answer = model
+look.now_iso = lambda: ago(0)       # what the user does is done then too: on a Monday, by the real clock, it could be before NOW
 
 
 def fresh():
@@ -344,7 +345,11 @@ def _():
         assert run(13).get("skipped") is None
         assert (run(15).get("skipped") == "stopped") is stops, (done, no)
     assert shown()["stopped"] and shown()["trial"]["taken"] == 1 and shown()["trial"]["of"] == 4
-    quiet(look.cmd_look, "on")
+    real, look.now_iso = look.now_iso, lambda: ago(-15)
+    try:
+        quiet(look.cmd_look, "on")
+    finally:
+        look.now_iso = real
     assert not shown()["stopped"] and shown()["trial"]["of"] == 0
 
 

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import time
 
 sys.path.insert(0, sys.argv[1])
 from hqlib import asks, ghreview, intake, memory, messages, projects, protocol, prtalk, review, sessions, trust, update, waits, watch  # noqa: E402
@@ -656,6 +657,53 @@ def _():
     with messages.msg_edit() as st:
         st["drafts"].clear()
     assert at(a) == ("author", "") and "nudge" not in rows()[a]
+
+
+@case("waiting for the author: who wrote last about it on Zulip, and when")
+def _():
+    had_reviewed(1, 2)
+    a, b = "o/r#1", "o/r#2"
+    last = lambda k: {x: v for x, v in rows()[k].get("talk", {}).items() if x in ("name", "me", "with")}
+    assert not last(a) and not last(b)
+    me = {"me": True, "with": "Ann Lee"}
+    ago_of = lambda k: (time.time() - rows()[k]["talk"]["ts"]) / 86400
+    zulip((10, f"{pr_link(1)} is new"), (9, "ok", True))
+    assert not last(a), "before the user's word on GitHub"
+    zulip((3, f"{pr_link(1)} and {pr_link(2)} are ready"), (2, "1 needs a test", True))
+    assert last(a) == me and 1.9 < ago_of(a) < 2.1
+    assert at(b) == ("yours", "said") and not last(b), "its own words are on the row"
+    assert last(b) == {} and 1.9 < ago_of(a)
+    zulip((0.8, f"{pr_link(2)} once more"), (0.7, "Will do", True))
+    assert last(b) == me and ago_of(b) < 0.8 and ago_of(a) > 1.9, "a reply is about what they just raised"
+    zulip((0.6, f"is {pr_link(1)} merged?"), (0.5, "not yet", True), key="dm:8", name="Bo Ray")
+    assert last(a) == {"me": True, "with": "Bo Ray"} and last(b) == me
+    zulip((0.4, f"{pr_link(1)} again"))
+    review.review_leave(a)
+    assert at(a)[0] == "left" and not last(a)
+
+
+@case("the last word on Zulip: messages that name no PR")
+def _():
+    prs = {f"o/r#{n}": {"name": "Ann Lee", "author": "ann-dev", "mine_at": ""} for n in (1, 2)}
+
+    def last(*msgs, kind="dm"):
+        """{PR: which message, from 0}, of (days ago, who, text, the task it was sent from)."""
+        now = int(time.time())
+        ms = [{"id": i, "ts": now - int(d * 86400), "me": who == "me", "who": "" if who == "me" else who, "text": text, "task": task[0] if task else None}
+              for i, (d, who, text, *task) in enumerate(msgs)]
+        c = {"key": "x", "name": "Ann Lee", "kind": kind, "url": ZULIP, "msgs": ms}
+        got = prtalk.last_on({"convs": {"x": c}}, prs, {"o/r#1": {"T-1"}, "o/r#2": {"T-2"}})
+        return {k[-1]: next(m["id"] for m in ms if m["ts"] == x["ts"]) for k, x in got.items()}
+    one, two = (5, "Ann Lee", f"{pr_link(1)} is ready"), (5, "Ann Lee", f"{pr_link(1)} and {pr_link(2)} are ready")
+    assert last(one, (4, "me", "please add a test"), (2, "Ann Lee", "done, look again")) == {"1": 2}
+    assert last(one, (4, "me", "will look"), (2, "me", "Add a test.", "T-1")) == {"1": 2}
+    assert last(two, (4, "me", "1 needs a test"), (3, "me", "the other one is fine")) == {"1": 2, "2": 2}
+    assert last(two, (4, "me", "Fine.", "T-2")) == {"1": 0, "2": 1}
+    assert last(two, (4, "me", "will look"), (3, "Ann Lee", "thanks"), (2, "me", "1 is approved")) == {"1": 3, "2": 1}, "of two, it isn't plain which"
+    assert last((9, "Ann Lee", f"{pr_link(1)} is ready"), (8, "me", "ok"), (2, "Ann Lee", "lunch at 12?"), (1, "me", "sure, 1 pm")) == {"1": 1}, "something else by then"
+    assert last((9, "Ann Lee", f"{pr_link(1)} is ready"), (2, "me", "ok")) == {"1": 1}, "an answer may take long"
+    assert last(one, (4, "me", "will look"), (3, "Bo Ray", "the deploy broke"), kind="channel") == {"1": 1}, "someone else in the topic"
+    assert last((4, "me", f"see my comments on {pr_link(1)}"), (3, "Ann Lee", "done"), kind="channel") == {"1": 1}
 
 
 @case("said on Zulip, no card: another look makes one, with the words; a conversation about nothing else goes along")
