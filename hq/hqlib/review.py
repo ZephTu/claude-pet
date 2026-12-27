@@ -289,9 +289,14 @@ def review_view(metas, watching):
         group, why, more = place(f, key, card, wait, it, closed, run and held.get(key), left.get(key), looked, draft)
         if not group:
             continue
+        quiet = _secs(f.get("mine_at"))
+        if group == "author":       # what they did since the user's last word, dealt with on a card or not
+            did = since_then(f)
+            more = {"since": {k: did[k] for k in ("commits", "replied", "reasked") if did[k]}}
+            quiet = max(quiet, _secs(did["at"]))
         row = {"key": key, "url": f["url"], "title": f["title"], "author": f["name"] or f["author"], "added": f["added"], "deleted": f["deleted"],
                "group": group, "why": why, "task": card and card["id"], "asked": f.get("asked"), "mine": f.get("mine_at"), "verdict": f.get("verdict"),
-               "nudge": drafts.get(key) or (group == "author" and time.time() - _secs(f.get("mine_at")) > REVIEW_ASK_AFTER and "may")}
+               "nudge": drafts.get(key) or (group == "author" and time.time() - quiet > REVIEW_ASK_AFTER and "may")}
         rows.append({k: v for k, v in dict(row, **more).items() if v})
     order = {"yours": 0, "looking": 1, "author": 2, "left": 3}
     rows.sort(key=lambda r: (order[r["group"]], ["answer", "card", "again", "first", ""].index(r.get("why", "")), -_secs(r.get("at") or r.get("mine") or r.get("asked"))))

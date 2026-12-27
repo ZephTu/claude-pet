@@ -19,7 +19,7 @@ function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, wait
     ui: { board: { reviews: { at: "2026-01-01T00:00:00Z", prs, count: 2, duties: [{ name: "team", today: 1, repos: ["o/r"], run: true, ask_over: 1000, per_day: 6, ...duty }] } } },
     jui: { data: { runner } }, intakeJob: () => ({ enabled, runs: [] }), lastReal: () => null, isFail: () => false, ago: () => "1m ago", dayWord: (d) => d, localDate: (d) => d,
     tasks: () => tasks, taskById: (id) => tasks.find((t) => t.id === id) || { id }, focusIds: () => focus, parkedOf: (t) => parked.includes(t.id), toReview: (t) => Boolean(t.review) && !focus.includes(t.id) && !parked.includes(t.id),
-    filterText: () => "", taskMatches: () => true, lane: (t) => t.lane, openAsks: () => [], waitNews: () => [], untold: () => true, draft: () => "", saveDrafts() {}, focusWant: (id) => sent.push(["want", id]), $: () => null,
+    filterText: () => "", taskMatches: () => true, lane: (t) => t.lane, openAsks: () => [], waitNews: () => [], untold: (w) => Boolean(w.event), waitsOn: () => true, waitWords: (w) => ["run", w.event.words], draft: () => "", saveDrafts() {}, focusWant: (id) => sent.push(["want", id]), $: () => null,
     watched: () => waits, wakeButton: (t, w) => `<wake ${t.id}>`, relId: (id) => id, webHref: (u) => u,
     projectByName: () => ({ name: "team", title: "Team", intake: {} }), hpHead: (t, n) => `<h>${t} ${n ?? ""}</h>`, hpNote: (t) => `<note>${t}</note>`, hpRow: (a, b, c) => `<row>${a}|${b}|${c}</row>`,
     hpSwitch: (l, on, act) => `<sw ${on} ${act}>`, render() {}, refresh() {}, toast: (m, bad) => toasts.push([m, Boolean(bad)]), copyText: async (t) => copied.push(t),
@@ -51,6 +51,20 @@ test("each PR has the button for whose move it is", () => {
   assert.strictEqual(of(8), undefined);
   assert.match(h, /1 left alone/);
   assert.match(of(3), /rv-today" data-key="o\/r#3"/);
+});
+
+test("waiting for the author: what the card says is new, else what they did since, else nothing", () => {
+  const w = (n, event) => ({ kind: "wait", key: `https://github.com/o/r/pull/${n}`, event });
+  const b = make([row(1, "author", { mine: "d", task: "T-1", nudge: "may", since: { commits: 2 } }), row(2, "author", { mine: "d", task: "T-2", since: { commits: 1, replied: 2 } }), row(3, "author", { mine: "d", task: "T-3", nudge: "may" })],
+    { waits: [w(1, { words: "Still at it: <2> new commits" }), w(2), w(3)] });
+  const of = (n) => b.page().split('<div class="hp-row').find((x) => x.includes(`#${n}</a>`));
+  assert.match(of(1), /You last wrote d · Still at it: &lt;2> new commits/);
+  assert.doesNotMatch(of(1), /since|rv-nudge/);
+  assert.match(of(2), /You last wrote d; since then: 1 new commit, the author answered · T-2/);
+  assert.match(of(3), /You last wrote d; nothing since/);
+  assert.match(of(3), /rv-nudge/);
+  b.g.waitsOn = () => false;       // nothing is looked at any more: what the card has may be old
+  assert.match(of(1), /since then: 2 new commits/);
 });
 
 test("the filter box changes the rows, not the tab's number", () => {
