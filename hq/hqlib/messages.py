@@ -131,9 +131,20 @@ def msg_edit():
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def msg_over(c):
+    """Up to which message the user wants no more of any of it: "nothing to do" was clicked (prtalk.py). Not kept
+    before that module was there: then what was dealt with last, when that click did it."""
+    if "over" in c or "was" not in c:
+        return c.get("over") or 0
+    return (c.get("done") or 0) if c.get("done") == c.get("read") else c["was"] or 0
+
+
 def msg_settle(st):
     """Sends that will never finish (the pet quit during the countdown, or while posting) are drafts again."""
     now = time.time()
+    for c in st["convs"].values():
+        if "was" in c:
+            c["over"] = msg_over(c)
     msg_unwait(st)
     for d in st["drafts"]:
         if d["state"] == "queued" and d["send_at"] < now - MSG_LATE:
@@ -515,13 +526,17 @@ def msg_reread(conf):
 def msg_posted(st, c, m):
     """Whether a message of the user's is one this page sent (or may have sent: then it did)."""
     for d in st["drafts"]:
-        if d.get("key") != c["key"] or d["body"].strip() != m["text"].strip():
+        # By its id where that is known: the same words may be typed in Zulip too.
+        if d.get("key") != c["key"] or (d["mid"] != m["id"] if d.get("mid") else d["body"].strip() != m["text"].strip()):
             continue
         if d["state"] in ("sending", "sent"):
+            d["mid"] = m["id"]
+            m.update({"task": d["task"]} if d.get("task") else {})
             return True
         if d["state"] == "draft" and (d.get("err") or {}).get("kind") == "unsure" and m["ts"] >= (ts_seconds(d.get("sending")) or 0) - 60:
-            d.update(state="sent", ended=now_iso(), err=None)
+            d.update(state="sent", ended=now_iso(), err=None, mid=m["id"])
             c["done"] = max(c.get("done") or 0, d.get("shown") or 0)
+            m.update({"task": d["task"]} if d.get("task") else {})
             return True
     return False
 
@@ -1012,6 +1027,8 @@ def msg_send(did):
             d.update(state="draft", err=err)
             return d
         d.update(state="sent", ended=now_iso(), err=None)
+        if mid:
+            d["mid"] = mid
         if link:
             d["link"] = link
         c = st["convs"].get(d.get("key") or "")
@@ -1019,6 +1036,10 @@ def msg_send(did):
             if mid and all(m["id"] != mid for m in c["msgs"]):
                 c["msgs"].append({"id": mid, "ts": int(time.time()), "me": True, "who": "", "text": d["body"], "images": []})
                 c["msgs"].sort(key=lambda m: m["id"])
+            if d.get("task"):
+                for m in c["msgs"]:
+                    if m["id"] == mid:
+                        m["task"] = d["task"]
             c["done"] = max(c.get("done") or 0, d.get("shown") or 0)       # not what came in since the click
     msg_review_done(d)
     return d
@@ -1153,10 +1174,18 @@ def msg_review(key, url, claude=None, lang="en", note="", trust=""):
     return dict(made, left=left) if left and not made.get("existing") and not made.get("untrusted") else made
 
 
+def msg_spans(h):
+    """What a hand-over stands for, with those to the same task before it: [(after this message, up to this one)]."""
+    if h.get("spans"):
+        return h["spans"]
+    was = h.get("was") or {}
+    return ([[was.get("cut") or 0, was["seen"]]] if was.get("seen") else []) + [[max(h.get("cut") or 0, was.get("seen") or 0), h["seen"]]]
+
+
 def msg_give(c, tid, seen, cut, at, auto=False, left=0, waited=None):
     c.pop("wait", None)
     was = c.setdefault("hands", {}).pop(tid, None)
-    h = c["hands"][tid] = {"seen": seen, "cut": cut, "at": at}
+    h = c["hands"][tid] = {"seen": seen, "cut": cut, "at": at, "spans": [*(msg_spans(was)[-20:] if was else []), [max(cut, was["seen"] if was else 0), seen]]}
     if auto:
         h["auto"] = True
     if left:
@@ -1164,7 +1193,7 @@ def msg_give(c, tid, seen, cut, at, auto=False, left=0, waited=None):
     if waited:
         h["wait"] = waited      # to go back to, when the session can't be told after all
     if was:
-        h["was"] = {k: was[k] for k in ("seen", "cut", "at") if k in was}       # msg_unhand
+        h["was"] = {k: was[k] for k in ("seen", "cut", "at", "spans") if k in was}       # msg_unhand
 
 
 def msg_tell(st, c, tid, seen, lang, do="", note="", url=""):
@@ -1377,11 +1406,15 @@ def msg_mark(key, action):
         c = msg_conv(st, key)
         top = last_in(c)
         if action == "done":
-            c.update(was=c.get("done") or 0, done=top, read=top)
+            # With a task: only what that one has is folded, not another PR in it (msg_over).
+            c["was_over"] = msg_over(c)
+            c.update(was=c.get("done") or 0, done=top, read=top, over=c["was_over"] if msg_hand_now(c) else top)
             c.pop("wait", None)
         elif action == "back":
             was = c.get("was") or 0
             c["done"] = was if was < top else 0
+            if msg_over(c) >= top:
+                c["over"] = c.get("was_over") or 0
         return {"key": key}
 
 

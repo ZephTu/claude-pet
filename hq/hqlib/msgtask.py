@@ -146,7 +146,7 @@ def _match(msgs, last, rows):
 DO = {
     "zh": {
         "": "看清楚对方要什么，该核实的先核实，把这件事往下推进一步。",
-        "check": "看 {url} 上次 review 之后的新改动：之前提的意见逐条核对有没有改好，再看有没有带进新的问题。",
+        "check": "看 {url} 上次 review 之后的新改动：之前提的意见逐条核对有没有改好，再看有没有带进新的问题。没有新 commit 的话，看对方说的、给的测试结果够不够回答那些意见。",
         "merge": "看 {url} 上次 review 之后的新改动，逐条核对之前提的意见。都改好了、没有新问题、CI 也通过，就批准并合并这个 PR："
                  "这一步我已经同意，不用再问。有任何疑问就先不要批准，来问我。",
         "review": "review 这个 PR：{url}",
@@ -156,7 +156,8 @@ DO = {
     },
     "en": {
         "": "See what they need, check what needs checking, and take this one step further.",
-        "check": "Look at what changed in {url} since the last review: check each earlier comment is addressed, and that nothing new broke.",
+        "check": "Look at what changed in {url} since the last review: check each earlier comment is addressed, and that nothing new broke. "
+                 "With no new commits: whether what they say, or the test runs they give, answers those comments.",
         "merge": "Look at what changed in {url} since the last review and check each earlier comment. If all are addressed, nothing new "
                  "broke and CI passes, approve and merge this PR: I have agreed to that, no need to ask. With any doubt, don't approve; ask me.",
         "review": "Review this PR: {url}",

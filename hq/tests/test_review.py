@@ -9,7 +9,7 @@ import shutil
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from hqlib import asks, ghreview, intake, memory, messages, projects, protocol, review, sessions, trust, update, waits, watch  # noqa: E402
+from hqlib import asks, ghreview, intake, memory, messages, projects, protocol, prtalk, review, sessions, trust, update, waits, watch  # noqa: E402
 from hqlib.comments import Unsure  # noqa: E402
 from hqlib.feeds import FeedError  # noqa: E402
 from hqlib.cards import parse_card  # noqa: E402
@@ -399,6 +399,317 @@ def _():
     x = messages.msg_state()["drafts"]
     assert len(x) == 1 and x[0]["body"] == text and x[0]["by"] == "hq" and x[0]["name"] == "Ann Lee" and x[0]["state"] == "draft", x
     assert rows()[a]["nudge"] == "open"
+
+
+@case("a reminder to an author who has done something since thanks them, and asks whether it is ready")
+def _():
+    fresh("run: no")
+    a = pr(1, asked=None, commits=[("a", 9), ("b", 5)], reviewed=("a", 6))
+    b = pr(2, asked=None, commits=[("a", 9)], reviewed=("a", 6), said_=[(ANN, 5)])
+    scan()
+    for k in (a, b):
+        text = review.review_nudge(k)["text"]
+        assert "thanks for the update" in text and "another look" in text and "still open" not in text and "{" not in text, text
+
+
+ZULIP = "https://z.example.com/#narrow/dm/7"
+
+
+def zulip(*msgs, key="dm:7", name="Ann Lee", **more):
+    """A Zulip conversation of (days ago, text) from Ann, or (days ago, text, True) from the user."""
+    with messages.msg_edit() as st:
+        st["on"] = True
+        c = st["convs"].setdefault(key, {"key": key, "name": name, "kind": "dm", "to": {"type": "dm", "ids": [sum(map(ord, name))]}, "url": ZULIP, "msgs": []})
+        for days, text, *me in msgs:
+            at = dt.datetime.now().timestamp() - days * 86400
+            c["msgs"].append({"id": int(at), "ts": int(at), "me": bool(me), "who": "" if me else name, "text": text, "images": []})
+        c.update(more)
+
+
+def pr_link(n):
+    return f"[PR {n}](https://github.com/o/r/pull/{n})"
+
+
+def conv(key="dm:7"):
+    return messages.msg_state()["convs"][key]
+
+
+def had_reviewed(*ns, days=6, on=()):
+    """PRs the user reviewed, with a card for those in `on`, whose session has ended: their tasks."""
+    fresh("run: no")
+    for n in ns:
+        pr(n, asked=None, commits=[("a", 9)], reviewed=("a", days))
+    scan()
+    out = {}
+    for n in on:
+        t = out[n] = review.review_start(f"o/r#{n}")["task"]
+        edit(t, status="blocked")
+    if on:          # as the review was posted, a while ago
+        with review.check_edit() as c:
+            c.clear()
+    RAN.clear()
+    return out
+
+
+@case("said on Zulip: each PR a conversation names is the user's move by itself, until that one is dealt with")
+def _():
+    on = had_reviewed(1, 2, 3, on=(1, 2))
+    a, b = "o/r#1", "o/r#2"
+    assert at(a) == at(b) == ("author", "")
+    zulip((2, f"{pr_link(1)} please look again"), (1, "and #2: build #3 passed"))
+    r = rows()
+    assert at(a) == at(b) == ("yours", "said") and at("o/r#3") == ("author", ""), r
+    assert r[a]["said"]["name"] == "Ann Lee" and "please look again" in r[a]["said"]["text"] and r[b]["said"]["text"] == "and #2: build #3 passed" and r[b]["at"] > r[a]["at"], r
+    # Looked at again: told this PR's words only, and the other still waits.
+    x = review.review_check(b)
+    assert x["task"] == on[2] and "#2: build #3 passed" in x["text"] and "please look again" not in x["text"] and "pull/2 since the last review" in x["text"], x
+    assert "to: Ann Lee" in x["text"] and x["prompt"].endswith(x["text"]) and f"HQ task {on[2]}" in x["prompt"]
+    assert at(b) == ("looking", "") and at(a) == ("yours", "said") and not messages.msg_hand_now(conv())
+    y = review.review_check(a)
+    assert "please look again" in y["text"] and "build #3" not in y["text"]
+    assert at(a) == ("looking", "") and messages.msg_hand_now(conv())["task"] == on[1], "nothing in it waits any more: it is with the task"
+    # The session couldn't be told: as before.
+    review.review_uncheck(a)
+    assert at(a) == ("yours", "said") and at(b) == ("looking", "") and not messages.msg_hand_now(conv())
+    review.review_uncheck(b)
+    assert at(b) == ("yours", "said")
+
+
+@case("said on Zulip: what settles it is a word on GitHub, a reply that isn't about another PR, its own task, or leaving it")
+def _():
+    on = had_reviewed(1, 2, on=(1, 2))
+    a, b = "o/r#1", "o/r#2"
+    ask = [(2, f"{pr_link(1)} and {pr_link(2)} are ready")]
+    fine = lambda: (at(a), at(b))
+    said, quiet = ("yours", "said"), ("author", "")
+
+    def again(*msgs, **more):
+        with messages.msg_edit() as st:
+            st["convs"].clear()
+            st["drafts"].clear()
+        zulip(*ask, *msgs, **more)
+    again()
+    assert fine() == (said, said)
+    again((1, "1 is approved", True), done=2 ** 40)
+    assert fine() == (quiet, said), "answered about the other one: this one still waits, whatever the conversation says"
+    again((1, "will look at both", True))
+    assert fine() == (quiet, quiet)
+    again((1, "Thanks, approved!", True))
+    with messages.msg_edit() as st:
+        c = st["convs"]["dm:7"]
+        messages.draft_add(st, "Thanks, approved!", "session", conv=c, task=on[1])["state"] = "sent"
+        assert messages.msg_posted(st, c, c["msgs"][-1]) and c["msgs"][-1]["task"] == on[1]
+    assert fine() == (quiet, said), "sent from the other one's task"
+    again()
+    messages.msg_hand("dm:7", task=on[1])
+    assert fine() == (quiet, said), "handed to the task of one"
+    messages.msg_mark("dm:7", "done")
+    assert fine() == (quiet, said), "folded, with the task it is with"
+    again()
+    messages.msg_mark("dm:7", "done")
+    assert fine() == (quiet, quiet), "no reply needed"
+    messages.msg_mark("dm:7", "back")
+    assert fine() == (said, said)
+    review.review_leave(a)
+    assert fine() == (("left", ""), said)
+    zulip((-HOUR, f"{pr_link(1)}: any news?"))
+    assert fine() == (said, said), "said again since"
+    PRS[2]["comments"]["nodes"].append({"author": {"login": ME, "__typename": "User"}, "url": "u", "createdAt": ago(1), "body": "x"})
+    scan()
+    assert fine() == (said, quiet), "a word on GitHub since"
+    # Two people about one PR: the second is still to be answered when the first has been told.
+    again()
+    review.review_leave(a, back=True)
+    zulip((1, f"I need {pr_link(1)} too"), key="dm:8", name="Bo Ray")
+    x = review.review_check(a)
+    assert "Bo Ray" in x["text"] and "are ready" not in x["text"]
+    with review.check_edit() as c:
+        c[a]["at"] = ago(1)
+    assert rows()[a]["said"]["name"] == "Ann Lee"
+
+
+@case("said on Zulip: a PR handed over, folded or answered beside another keeps its own state")
+def _():
+    on = had_reviewed(1, 2, on=(1, 2))
+    a, b = "o/r#1", "o/r#2"
+    said, quiet = ("yours", "said"), ("author", "")
+    fine = lambda: (at(a), at(b))
+
+    def start(*msgs, **more):
+        with messages.msg_edit() as st:
+            st["convs"].clear()
+        zulip(*msgs, **more)
+    # Answered about one, more about it handed over and folded: the other one is still there.
+    start((3, f"{pr_link(1)} and {pr_link(2)} are ready"), (2, "1 is approved", True), (1, "one question on #1"), done=int(dt.datetime.now().timestamp() - 3 * 86400) + 5)
+    assert fine() == (said, said)
+    messages.msg_hand("dm:7", task=on[1])
+    messages.msg_mark("dm:7", "done")
+    assert fine() == (quiet, said)
+    messages.msg_mark("dm:7", "back")
+    assert fine() == (quiet, said)
+    # "Nothing to do" and its Undo.
+    start((3, f"{pr_link(1)} and {pr_link(2)} are ready"), (2, "1 is approved", True), (1, "thanks"), done=int(dt.datetime.now().timestamp() - 3 * 86400) + 5)
+    messages.msg_mark("dm:7", "done")
+    assert fine() == (quiet, quiet)
+    messages.msg_mark("dm:7", "back")
+    assert fine() == (quiet, said)
+    # The session gets the words on the row, though the conversation has moved on.
+    text = review.review_check(b)["text"]
+    assert "are ready" in text and "thanks" in text, text
+    review.review_uncheck(b)
+    # The same words sent from one task, and typed in Zulip about the other.
+    start((3, f"{pr_link(1)} and {pr_link(2)} are ready"), (2, "Approved, thanks!", True), (1, "Approved, thanks!", True))
+    with messages.msg_edit() as st:
+        c = st["convs"]["dm:7"]
+        messages.draft_add(st, "Approved, thanks!", "session", conv=c, task=on[1])["state"] = "sent"
+        assert messages.msg_posted(st, c, c["msgs"][1]) and not messages.msg_posted(st, c, c["msgs"][2]) and "task" not in c["msgs"][2]
+    assert fine() == (quiet, quiet)
+    # A reply that names a PR they never raised is an answer all the same.
+    start((3, f"{pr_link(1)} is ready"), (2, "please rebase it on #50 first, see o/r#2", True))
+    assert fine() == (quiet, quiet)
+    # To a task with neither, one after the other.
+    start((3, f"{pr_link(1)} is ready"))
+    new = messages.msg_hand("dm:7", title="Something new")["task"]
+    assert at(a) == quiet
+    zulip((2, f"{pr_link(2)} too"))
+    assert fine() == (quiet, said)
+    messages.msg_hand("dm:7", task=new)
+    assert fine() == (quiet, quiet)
+    messages.msg_unhand("dm:7", new)
+    assert fine() == (quiet, said)
+    # A card that has both was told of one only.
+    edit(on[1], refs=json.dumps(["PR https://github.com/o/r/pull/1", "PR https://github.com/o/r/pull/2"]))
+    edit(on[2], status="done", closed=ago(5))
+    start((3, f"{pr_link(2)} is ready"), (2, "1 comes first", True), (1, f"{pr_link(1)} is fixed"), done=int(dt.datetime.now().timestamp() - 3 * 86400) + 5)
+    zulip((2.5, f"{pr_link(1)} is nearly there"))
+    with messages.msg_edit() as st:
+        st["convs"]["dm:7"]["msgs"].sort(key=lambda m: m["id"])
+    assert fine() == (said, said), rows()
+    assert "is fixed" in review.review_check(a)["text"] and at(b) == said, rows()
+    # State from before this was kept: put away with nothing to do, or answered later.
+    start((3, f"{pr_link(1)} is ready"))
+    top = conv()["msgs"][-1]["id"]
+    for read, want in ((top, quiet), (0, said)):
+        c = dict(conv(), done=top, read=read, was=0)
+        c.pop("over", None)
+        assert (messages.msg_over(c) == top) == (want == quiet)
+
+
+@case("another look doesn't wait for a scan; taken back when the PR has left the queue; right after a review posted from here")
+def _():
+    on = had_reviewed(1, 2, on=(1,))
+    a, b = "o/r#1", "o/r#2"
+    zulip((1, f"{pr_link(1)} is ready"))
+    with intake.intake_lock():      # a scan is running, however long
+        review.review_check(a)
+        assert messages.msg_hand_now(conv())["task"] == on[1]
+        review.review_uncheck(a)
+        assert not messages.msg_hand_now(conv()) and at(a) == ("yours", "said")
+        review.review_check(a)
+    gone = PRS.pop(1)
+    scan()
+    assert a not in rows()
+    review.review_uncheck(a)
+    PRS[1] = gone
+    scan()
+    assert not messages.msg_hand_now(conv()) and at(a) == ("yours", "said")
+    # The user's first review, posted a moment ago: GitHub hasn't been read since.
+    c = pr(3, commits=[("a", 9)])
+    scan()
+    t = review.review_start(c)["task"]
+    edit(t, status="blocked")
+    zulip((HOUR, f"{pr_link(3)} please"), key="dm:9")
+    with messages.msg_edit() as st:
+        st["drafts"].append({"id": "D-9", "n": 9, "ch": "github", "to": {"key": c}, "body": "x", "by": "session", "task": t, "state": "sent", "verdict": "REQUEST_CHANGES",
+                             "commit": "a" * 9, "at": review.iso_of(dt.datetime.now().timestamp()), "ended": review.iso_of(dt.datetime.now().timestamp())})
+    text = review.review_check(c)["text"]
+    assert "commit aaaaaaaaa" in text and "nothing on GitHub since" in text and "Zulip" not in text, text
+    # On the card made for another PR, a look asked for days ago says nothing of what it does now.
+    edit(on[1], refs=json.dumps(["PR https://github.com/o/r/pull/1", "PR https://github.com/o/r/pull/2"]))
+    review.review_check(b)
+    with review.check_edit() as c:
+        c[b]["at"] = ago(3)
+    LIVE.add(on[1])
+    before, sessions.sessions_at_work = sessions.sessions_at_work, lambda *_: [True]
+    try:
+        assert at(b) == ("author", "") and at(a) == ("looking", "")
+    finally:
+        sessions.sessions_at_work = before
+
+
+@case("a reminder counts what the author wrote on Zulip")
+def _():
+    had_reviewed(1)
+    a = "o/r#1"
+    assert rows()[a]["nudge"] == "may"
+    zulip((1, f"I need {pr_link(1)}, is it merged?"), (0.9, "not yet", True), key="dm:8", name="Bo Ray")
+    assert rows()[a]["nudge"] == "may" and review.review_nudge(a)["draft"]
+    assert "still open" in messages.msg_state()["drafts"][-1]["body"], "somebody else wrote"
+    with messages.msg_edit() as st:
+        st["drafts"].clear()
+    by = lambda name, login, who: prtalk.wrote_it({"name": name, "author": login}, who)
+    assert by("Ann Lee", "x", "ann lee") and not by("Ann Lee", "bo-ray", "Bo Ray") and by("", "annaleeson-dev", "Anna Leeson") and not by("", "annaleeson-dev", "Bo Lee")
+    zulip((5, f"{pr_link(1)} is nearly done"), (4.9, "ok", True))
+    assert rows()[a]["nudge"] == "may" and review.review_nudge(a)["draft"]
+    assert "thanks for the update" in messages.msg_state()["drafts"][-1]["body"]
+    zulip((1, f"{pr_link(1)} tomorrow"), (0.9, "ok", True))
+    with messages.msg_edit() as st:
+        st["drafts"].clear()
+    assert at(a) == ("author", "") and "nudge" not in rows()[a]
+
+
+@case("said on Zulip, no card: another look makes one, with the words; a conversation about nothing else goes along")
+def _():
+    had_reviewed(1)
+    a = "o/r#1"
+    zulip((1, "Hi"), (1 - HOUR / 60, f"{pr_link(1)} please"), (1 - HOUR / 30, "it is urgent"))
+    out = review.review_check(a)
+    assert out["session"] and "text" not in out and all(x in RAN[0][1] for x in ("I reviewed this PR before", "Hi", "it is urgent", "to: Ann Lee")), RAN
+    assert messages.msg_hand_now(conv())["task"] == out["task"] and at(a) == ("looking", "")
+    LIVE.add(out["task"])
+    st = intake.intake_state()
+    st["github-review"]["items"][a]["at"] = ago(HOUR)       # (no longer only just started)
+    intake.save_intake_state(st)
+    was, sessions.sessions_at_work = sessions.sessions_at_work, lambda *_: [False]
+    try:
+        zulip((-HOUR, f"{pr_link(1)} once more"))
+        assert at(a) == ("yours", "said"), "its session is at rest, and wasn't told"
+        sessions.sessions_at_work = lambda *_: [True]
+        assert at(a) == ("looking", "")
+    finally:
+        sessions.sessions_at_work = was
+
+
+@case("another look with nothing said: the session is told what is on GitHub since; at work on it, it is looking")
+def _():
+    on = had_reviewed(1, on=(1,))
+    a, t = "o/r#1", on[1]
+    x = review.review_check(a, lang="zh")
+    assert x["task"] == t and "pull/1" in x["text"] and "之后 GitHub 上没有新动静" in x["text"] and "{" not in x["text"], x
+    assert at(a) == ("looking", ""), "coming up"
+    review.review_uncheck(a)
+    assert at(a) == ("author", "")
+    pr(1, asked=None, commits=[("a", 9), ("b", 5)], reviewed=("a", 6), said_=[(ANN, 5)])
+    scan()
+    assert "since then: 1 new commit, the author answered." in review.review_check(a)["text"]
+    review.review_uncheck(a)
+    LIVE.add(t)
+    was, work = sessions.sessions_at_work, [True]
+    sessions.sessions_at_work = lambda *_: work
+    try:
+        assert all_cards()[t]["status"] == "blocked" and at(a) == ("looking", ""), "whoever asked it to"
+        work[:] = [False]
+        assert at(a) == ("yours", "again")
+        edit(t, intake="", intake_key="")
+        work[:] = [True]
+        assert at(a) == ("yours", "again"), "a card made by hand: its session may be at anything"
+        review.review_check(a)
+        assert at(a) == ("looking", "")
+        with review.check_edit() as c:
+            c[a]["at"] = ago(1)
+        assert at(a) == ("yours", "again")
+    finally:
+        sessions.sessions_at_work = was
 
 
 @case("a setting is written into its line, with the rest as it was")

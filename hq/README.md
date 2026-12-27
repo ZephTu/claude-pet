@@ -1281,8 +1281,9 @@ The review queue is every open PR in those repositories that asks for your revie
 into `<root>/secretary/intake/queue.json`; `hq intake queue [--json]`, and `reviews` in `hq board
 --json`, sort them without asking GitHub again. `yours`: an open ask or a review draft on its card (`answer`; `behind`: how many commits came after the one the draft is about, `gone` when a force push took that one away), a card
 with nothing under way (`card`), reviewed and since then new commits, an answer from the author or
-another request (`again`), or never reviewed (`first`, with `held` saying why it didn't start:
-`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it (one at rest once your review is posted isn't). `author`: reviewed, nothing new.
+another request (`again`), reviewed and somebody wrote about it on Zulip (`said`: {conv, id, ts, name, text, url}, on an `again` row
+too), or never reviewed (`first`, with `held` saying why it didn't start:
+`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it (one at rest once your review is posted isn't; one at work on the card made for the PR is, whatever the card's status). `author`: reviewed, nothing new.
 `left`: left alone. New commits are those after the one you reviewed, merges not counted; for a PR that a
 card follows (`hq waits`), what that says is new. Left out: drafts, your own, approved with nothing new,
 and, of those you never reviewed, the ones whose card you closed since the request. What was there when a
@@ -1290,11 +1291,18 @@ look began whose card is closed isn't new any more, posted on or not.
 
 - `hq intake start OWNER/REPO#N` looks at one now, whatever the limits; one you reviewed before gets
   the commit you saw and its last card in the prompt. An open card that has it is only named.
+- `hq intake check OWNER/REPO#N` asks for another look at one you reviewed. With an open card: {task, text, prompt}, `text`
+  for that task's session, `prompt` for a new one; the caller delivers it, and `hq intake uncheck` takes it back when nobody
+  got it. With no card, as `start`. What was said on Zulip about that PR goes along (`prtalk.py`), and the conversation is
+  with the task once nothing else in it waits for you. What each look was told is in `<root>/secretary/intake/checks.json`. A message counts
+  as dealt with after your word on GitHub, a reply (unless it is only about another PR they had raised, or was sent from that
+  one's task), the conversation handed to a task that has the PR, `leave`, or `hq messages done` (on a conversation
+  that is with a task, that only folds it).
 - `hq intake card OWNER/REPO#N` makes a card for it with no session (the board's Into Focus).
 - `hq intake leave` / `unleave OWNER/REPO#N` takes it off the list until its author does something,
   or brings it back. It starts by itself again only when your review is asked for after that.
 - `hq intake nudge OWNER/REPO#N` drafts a reminder to its author on the Messages page (Messages off:
-  prints the text). Nothing is sent.
+  prints the text). One who has pushed, answered or written about it on Zulip since is thanked, and asked whether it is ready. Nothing is sent.
 - `hq intake set DUTY run=yes|no ask_over=N per_day=N` writes those lines of the section.
 - `hq intake remember M-3` / `decline M-3` answers a rule a session proposed; `hq intake forget DUTY RULE`
   takes a remembered one away. Not from inside a Claude session.

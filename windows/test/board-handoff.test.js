@@ -121,6 +121,18 @@ test("the board went away before it was sent: it goes back; one on its way stays
   assert.deepStrictEqual(g.ui.outbox.s.map((x) => [x.handed, x.state]), [["mx:dm:2", "unsure"], [undefined, "failed"]]);
 });
 
+test("back where it came from: another look at a PR even with Messages off, a conversation once there are any", () => {
+  const sent = [], g = { JSON, Set, ui: { drafts: {}, handBack: [{ key: "rv:o/r#1", task: "T-1" }, { key: "mx:dm:1", task: "T-1" }] }, mx: { v: {}, going: new Set(), fell: new Set(), asked: new Set() }, T: (en) => en,
+    toast() {}, refresh() {}, api: async (op, b) => sent.push([op, b.action, b.key]), mxAct: async (what, b) => sent.push([what, b.id, b.task]) };
+  vm.createContext(g);
+  const js = fs.readFileSync(path.join(BOARD, "messages.js"), "utf8"), i = js.indexOf("function takeMessages(");
+  vm.runInContext(js.slice(i, js.indexOf("\n}\n", i) + 3), g);
+  vm.runInContext('takeMessages("{}")', g);
+  assert.deepStrictEqual(sent, [["review-do", "uncheck", "o/r#1"]]);
+  vm.runInContext(`takeMessages('{"convs": [{"key": "dm:1", "hand": {"task": "T-1"}}]}')`, g);
+  assert.deepStrictEqual(sent.slice(1), [["unhand", "dm:1", "T-1"]]);
+});
+
 test("in the outbox it can't be put back in the box, and a drop is final", () => {
   const undo = [], g = { Object, String, ui: { drafts: {}, atts: {}, wakeDraft: {}, outbox: {} }, T: (en) => en, SEC: "secretary", esc: String, obTask: () => ({}), convsOf: () => [1], outboxChanged() {}, pumpOutbox() {},
     obList: (sid) => g.ui.outbox[sid] || [], toast: (m, bad, f) => undo.push(typeof f) };

@@ -42,9 +42,12 @@ function takeMessages(text, readNo) {
     else if (d && d.err) toast(mxErr(d.err, d.ch), true);
   }
   for (const d of v.drafts || []) if (d.state === "queued" || d.state === "sending") mx.going.add(d.id);
-  if (!v.convs) return;
   // Handed over, and not sent when the board went away (restoreDrafts): waiting again.
-  for (const { key, task } of (ui.handBack || []).splice(0)) {
+  const rv = ({ key }) => /^rv:/.test(key), back = ui.handBack || [];
+  ui.handBack = back.filter((x) => !rv(x));
+  for (const { key } of back.filter(rv)) api("review-do", { action: "uncheck", key: key.slice(3) }).then(() => refresh(), (e) => toast(String(e.message || e), true));
+  if (!v.convs) return;
+  for (const { key, task } of ui.handBack.splice(0)) {
     const id = /^mx:/.test(key) ? key.slice(3) : "", c = id && v.convs.find((x) => x.key === id);
     if (c && c.hand && c.hand.task === task) mxAct("unhand", { id, task }).then(() => refresh(), (e) => toast(String(e.message || e), true));
   }

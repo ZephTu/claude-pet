@@ -686,11 +686,12 @@ def cmd_intake(args):
             die(f"usage: hq intake {args.action} " + ("LINK OR WORDS" if args.action == "add" else "OWNER/REPO#N"))
         print(json.dumps((review_add if args.action == "add" else review_card)(" ".join(args.rest), args.lang), ensure_ascii=False))
         return
-    if args.action in ("start", "leave", "unleave", "nudge", "set"):
+    if args.action in ("start", "check", "uncheck", "leave", "unleave", "nudge", "set"):
         if not what:
             die(f"usage: hq intake {args.action} " + ("DUTY key=value…" if args.action == "set" else "OWNER/REPO#N"))
         try:
-            out = (review.review_start(what, claude=args.claude, lang=args.lang, trust=args.trust) if args.action == "start" else
+            out = ((review.review_start if args.action == "start" else review.review_check)(what, claude=args.claude, lang=args.lang, trust=args.trust)
+                   if args.action in ("start", "check") else review.review_uncheck(what) if args.action == "uncheck" else
                    review.review_nudge(what) if args.action == "nudge" else review.review_set(what, args.rest[1:]) if args.action == "set" else
                    review.review_leave(what, back=args.action == "unleave"))
         except IntakeError as e:
