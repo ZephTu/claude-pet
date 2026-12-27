@@ -8,7 +8,8 @@ import os
 import re
 import time
 
-from .core import OPEN_STATUSES, atomic_write, card_lock, die, load_json, local_dt, now_iso
+from .compat import fcntl
+from .core import LOCK_DIR, OPEN_STATUSES, atomic_write, card_lock, die, load_json, local_dt, now_iso
 from .refs import REF_URL_RE, canonical_url
 
 # secretary/intake/queue.json: {"at", "me", "prs": {"owner/repo#n": {what review_facts() returns}}}, as the last
@@ -73,12 +74,17 @@ def load_checks():
 @contextlib.contextmanager
 def check_edit():
     from .intake import intake_dir
-    with card_lock(os.path.join(intake_dir(), "review-checks", "x")):
-        checks = load_checks()
-        yield checks
-        old, q = time.time() - REVIEW_LEFT_DAYS * 86400, load_queue()["prs"]
-        os.makedirs(intake_dir(), exist_ok=True)
-        atomic_write(os.path.join(intake_dir(), "checks.json"), json.dumps({k: x for k, x in checks.items() if k in q or _secs(x.get("at")) > old}, ensure_ascii=False, indent=1) + "\n")
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(os.path.join(LOCK_DIR, "review-checks.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            checks = load_checks()
+            yield checks
+            old, q = time.time() - REVIEW_LEFT_DAYS * 86400, load_queue()["prs"]
+            os.makedirs(intake_dir(), exist_ok=True)
+            atomic_write(os.path.join(intake_dir(), "checks.json"), json.dumps({k: x for k, x in checks.items() if k in q or _secs(x.get("at")) > old}, ensure_ascii=False, indent=1) + "\n")
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _secs(iso):
