@@ -7198,6 +7198,7 @@ document.addEventListener("click", async (ev) => {
     case "close-settings": closeSettings(); return;
     case "copy-onboard": return copyText("/hq-onboard", T("Copied — paste it into any Claude Code session", "已复制——粘贴到任意 Claude Code session 里"));
     case "new-in-project": return openCreate("task", d.p);   // projects.js
+    case "watch-past": ui.watchPast = ui.watchPast === d.task ? null : d.task; return render();
     case "stray-todos": ui.strayOpen = !ui.strayOpen; return render();
     case "clear-filter": ui.filter = $("#search").value = ""; return render();
     case "mode":

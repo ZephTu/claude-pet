@@ -98,6 +98,16 @@ def pid_alive(pid):
     return True
 
 
+def sessions_at_work(tid, state=None):
+    """For each running session of a task that the pet has a record of: whether it is in the middle of something."""
+    out = []
+    for sid, d in (load_state() if state is None else state).items():
+        s = load_json(os.path.join(PET_SESSIONS, f"{sid}.json"), None) if isinstance(d, dict) and d.get("task") == tid else None
+        if isinstance(s, dict) and pid_alive(s.get("pid")):
+            out.append(bool(s.get("state") in ("busy", "waiting") or s.get("running")))
+    return out
+
+
 LAST_REPLY_MAX = 6000   # as much as an ask keeps of the reply that raised it
 REPLIES = os.path.join(HOME_DIR, "state", "replies")   # <session id>.json: its last turn's reply
 REPLIES_KEEP_DAYS = 14

@@ -191,7 +191,7 @@ function watchRow(t, w, full) {
     : attended(t) ? T("Its session hasn't been told yet", "还没告诉 session") : r ? "" : T("No session to tell", "没有可以告诉的 session");
   return `<div class="wrow ${cls}"><span class="dot"></span><div class="w-t">${w.kind === "task" ? `${relId(w.key)} ${esc((taskById(w.key) || {}).title || "")}` : own ? esc(w.name)
       : `<a href="${webHref(w.url)}" data-action="link" data-url="${esc(w.url)}" title="${esc(w.url)}">${esc(w.name)}</a>`}<small><span data-watch="${esc(`${t.id} ${w.key}`)}">${esc(words)}</span>${told ? ` · ${told}` : ""}${full && w.then && !(w.event && w.event.status === "sent") ? `<br>${T("Then: ", "有结果后：")}${esc(w.then)}` : ""}</small></div>
-    ${wake}${full ? own ? dismissBtn(w.key) : `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(`watch:${w.url}`)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;
+    ${wake}${full && !watchEnded(w) ? own ? dismissBtn(w.key) : `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(`watch:${w.url}`)}" title="${esc(T(`Stop watching ${w.name}`, `不再盯 ${w.name}`))}">${T("Stop watching", "不盯了")}</button>` : ""}</div>`;
 }
 // "Running for 3h" moves on between rebuilds (paintLive).
 function paintWatches() {
@@ -201,23 +201,27 @@ function paintWatches() {
     if (s && el.textContent !== s) el.textContent = s;
   });
 }
-// On a card: what is still going or has news; a result its session knows is only in the window.
+// Its result was told: not waited for any more. hq drops it 3 days later. (One with a result and no event waits
+// with the others that its todo names.)
+const watchEnded = (w) => w.kind !== "wait" && Boolean(w.event) && !untold(w) && ["done", "failed", "drop", "none"].includes(w.state);
+// On a card: what is still going or has news; the rest is only in the window.
 function watchOnCard(t, max) {
   if (!isOpen(t)) return "";
   const rank = { bad: 0, ok: 1, late: 2, run: 3 };
-  const xs = watched(t).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || (w.state === "none" && w.event)))
+  const xs = watched(t).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || watchEnded(w)))
     .sort((a, b) => calls(b) - calls(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
   return xs.slice(0, max).map((w) => watchRow(t, w)).join("") + (xs.length > max ? `<div class="w-more">${T(`${xs.length - max} more waited for`, `还在等 ${xs.length - max} 件`)}</div>` : "");
 }
 function watchSection(t) {
-  const xs = watched(t), on = ui.adding.has(`${t.id}:watch`), k = `addwatch:${t.id}`;
-  if (!isOpen(t) && !xs.length) return "";
+  const all = watched(t), xs = all.filter((w) => !watchEnded(w)), past = all.filter(watchEnded), open = ui.watchPast === t.id, on = ui.adding.has(`${t.id}:watch`), k = `addwatch:${t.id}`;
+  if (!isOpen(t) && !all.length) return "";
   return `<div class="sec-h"><h3>${T("Waiting for", "在等什么")} ${xs.length ? `<span class="meta">${xs.length}</span>` : ""}</h3>
       ${isOpen(t) ? `<button class="lnk w-add ${on ? "on" : ""}" data-action="toggle-add" data-what="watch" data-task="${esc(t.id)}">${on ? T("Cancel", "取消") : T("+ Add one", "＋ 加一件")}</button>` : ""}</div>
     ${on ? `<div class="row nowrap addbox"><input class="note" data-key="${esc(k)}" data-task="${esc(t.id)}" data-enter="addwatch" placeholder="${T("@Name what they are to do, with a PR, Jira or Confluence link; or a PR, build, issue or T-12 to see finished", "@谁 要做什么 加 PR、Jira 或 Confluence 链接；或只写 PR、构建、Jira 链接、T-12，等它结束")}" value="${esc(draft(k))}"
         title="${T("Optional: the day to ask them again, ~12-28 or ~3d; and at the end what to do then, => check it again. After a bare link, how long it should take: ~12h", "可以写哪天提醒你问一次，如 ~12-28 或 ~3d；末尾可以写等到后做什么，如 => 再复查一遍。只写链接时，还可以写预计时长 ~12h")}">
       <button class="btn small primary" data-action="watch-add" data-task="${esc(t.id)}">${T("Add", "加上")}</button></div>` : ""}
-    ${xs.map((w) => watchRow(t, w, true)).join("") || `<div class="empty">${T("Waiting for nothing. A PR you asked changes on comes here by itself, and Claude adds what it waits for.", "没有在等的事。你要求修改过的 PR 会自己出现在这里，Claude 在等什么时也会加上。")}</div>`}`;
+    ${xs.map((w) => watchRow(t, w, true)).join("") || (!isOpen(t) ? "" : `<div class="empty">${T("Waiting for nothing. A PR you asked changes on comes here by itself, and Claude adds what it waits for.", "没有在等的事。你要求修改过的 PR 会自己出现在这里，Claude 在等什么时也会加上。")}</div>`)}
+    ${past.length ? `<button class="td-fold stray" data-action="watch-past" data-task="${esc(t.id)}" title="${T("While an open todo names one, it stays until that todo is done", "还有没做完的待办写着它时，等待办做完才消失")}" aria-expanded="${open}">${open ? "▾" : "▸"} ${T(`${past.length} with a result, gone by ${past.length === 1 ? "itself" : "themselves"} after 3 days`, `已有结果 ${past.length} 个，3 天后自动消失`)}</button>${open ? past.map((w) => watchRow(t, w, true)).join("") : ""}` : ""}`;
 }
 async function watchAdd(task) {
   const k = `addwatch:${task}`, text = (ui.drafts[k] || "").trim();

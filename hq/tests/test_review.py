@@ -9,7 +9,7 @@ import shutil
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from hqlib import asks, ghreview, intake, memory, messages, projects, protocol, review, trust, update, waits, watch  # noqa: E402
+from hqlib import asks, ghreview, intake, memory, messages, projects, protocol, review, sessions, trust, update, waits, watch  # noqa: E402
 from hqlib.comments import Unsure  # noqa: E402
 from hqlib.feeds import FeedError  # noqa: E402
 from hqlib.cards import parse_card  # noqa: E402
@@ -266,6 +266,50 @@ def _():
     PRS[1]["reviews"] = {"nodes": []}
     scan()
     assert at(a) == ("author", "") and "nudge" not in rows()[a], rows()
+
+
+@case("once the review is posted, a session at rest isn't looking any more, and leaves its place to the next")
+def _():
+    fresh()
+    a = pr(1, asked=3)
+    t = scan()[0]
+    LIVE.add(t)
+    st = intake.intake_state()
+    st["github-review"]["items"][a]["at"] = ago(2)
+    intake.save_intake_state(st)
+    going = lambda: review.looking_now(all_cards(), intake.intake_state()["github-review"]["items"])
+    was, work = sessions.sessions_at_work, [False]
+    sessions.sessions_at_work = lambda tid, state=None: work
+    try:
+        assert at(a) == ("looking", "") and going() == 1, "nothing posted: it may wait for something"
+        pr(1, asked=None, reviewed=("a", 2.5))
+        scan()
+        assert at(a) == ("looking", "") and going() == 1, "that review is from before this look"
+        pr(1, asked=None, reviewed=("a", 2.5), said_=[(ME, 1)])
+        scan()
+        assert at(a) == ("looking", "") and going() == 1, "a comment isn't the review"
+        pr(1, asked=None, reviewed=("a", 1))
+        scan()
+        assert at(a) == ("author", "") and going() == 0, rows()
+        work[:] = [False, True]
+        assert at(a) == ("looking", "") and going() == 1, "at work again"
+        work[:] = []
+        assert at(a) == ("looking", "") and going() == 1, "no record of what it does"
+        work[:] = [False]
+        pr(1, asked=None, commits=[("a", 3), ("b", HOUR)], reviewed=("a", 1))
+        scan()
+        assert at(a) == ("yours", "again"), "new commits are for the user to pass on"
+        st = intake.intake_state()
+        st["github-review"]["items"][a]["task"] = "T-999"
+        intake.save_intake_state(st)
+        assert at(a) == ("looking", "") and going() == 1, "continued on a new card: when it began isn't known"
+        PRS.clear()
+        scan()
+        assert going() == 0, "merged: a session left open holds nobody up"
+        work[:] = [True]
+        assert going() == 1
+    finally:
+        sessions.sessions_at_work = was
 
 
 @case("a card made by hand with a session on it is being looked at")
