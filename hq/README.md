@@ -55,7 +55,7 @@ hq-update moved its task from open to done or abandoned (the board then applies 
 and `lastReply` — `{text, ts, prev}`, the reply its last finished turn ended on (HQ blocks stripped,
 at most 6000 characters; Claude Code's `<synthetic>` stand-ins and compaction summaries skipped),
 or null, and `error` — what an API error said when it ended the last turn, else `""` (`hq history
---json` has it too). Idle, it comes from the transcript; while a turn runs (`prev: true`) it is the one the
+--json` has it too, and `gone`: the folder it ran in is no longer there, so it can't be resumed). Idle, it comes from the transcript; while a turn runs (`prev: true`) it is the one the
 Stop hook saved for a bound session in `~/.claude/hq/state/replies/<session id>.json` (a reply of
 only HQ blocks keeps the one before; files untouched for 14 days are removed).
 Its `state` is the pet's, except that a turn held open only by a background command that looks

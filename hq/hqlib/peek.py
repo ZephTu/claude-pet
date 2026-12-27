@@ -1453,9 +1453,11 @@ def cmd_history(args):
         gists = (strip_hq_blocks(message_text(o) or "", ("hq-resolved", "hq-update"))
                  for o in reversed(entries) if o.get("type") == "assistant")
         last = next((g for g in gists if g), "")
+        cwd = next((o.get("cwd") for o in reversed(entries) if o.get("cwd")), None)
         rows.append({
             "sessionId": os.path.basename(path)[:-6],
-            "cwd": next((o.get("cwd") for o in reversed(entries) if o.get("cwd")), None),
+            "cwd": cwd,
+            "gone": bool(cwd) and not os.path.isdir(cwd),       # (a worktree cleaned up since: it can't be resumed)
             "title": session_title(entries),
             "lastAt": dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds"),
             "live": live,

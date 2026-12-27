@@ -108,7 +108,7 @@ async function lookGo(id) {
     if (!t) return refresh(true);
     // Recorded once somebody has it: a click that reached no session leaves the proposal there.
     const got = await handOff(t, "look|" + id, `[HQ board] ${d.text}\n\n${LOOK_CARE}`,
-      `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then do this (I picked it on the board; if the card shows it is already dealt with, say so and stop): ${d.text}\n\n${LOOK_CARE}`, (place) => T(`Started a session in ${place}`, `已在 ${place} 开了 session`));
+      `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then do this (I picked it on the board; if the card shows it is already dealt with, say so and stop): ${d.text}\n\n${LOOK_CARE}`, (place) => T(`Started a session in ${place}`, `已在 ${place} 开了 session`), true);
     return got && lookDo(id, { action: "take", id });
   }
   const r = await lookDo(id, { action: "take", id }, d.kind === "open" ? "" : did);
