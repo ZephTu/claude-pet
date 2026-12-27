@@ -54,7 +54,8 @@ hq-update moved its task from open to done or abandoned (the board then applies 
 "Finishing a task" setting to the task's sessions; the next prompt to that session clears it), else null,
 and `lastReply` — `{text, ts, prev}`, the reply its last finished turn ended on (HQ blocks stripped,
 at most 6000 characters; Claude Code's `<synthetic>` stand-ins and compaction summaries skipped),
-or null. Idle, it comes from the transcript; while a turn runs (`prev: true`) it is the one the
+or null, and `error` — what an API error said when it ended the last turn, else `""` (`hq history
+--json` has it too). Idle, it comes from the transcript; while a turn runs (`prev: true`) it is the one the
 Stop hook saved for a bound session in `~/.claude/hq/state/replies/<session id>.json` (a reply of
 only HQ blocks keeps the one before; files untouched for 14 days are removed).
 Its `state` is the pet's, except that a turn held open only by a background command that looks
@@ -1226,7 +1227,9 @@ prompt follows a `--`: `--allowedTools` would otherwise take it as more rules. T
 session is told to run `hq
 bind <id>` first — and, for `done: manual`, never to close the task — then the prompt, and hq binds
 it itself once `claude agents --json --all` lists it. One that fails to start is logged on
-the card, which turns waiting-on-me, and counts as an error. The default prompt has the session
+the card, which turns waiting-on-me, and counts as an error. One that starts and is then stopped by
+an API error (no network, a limit reached) is found by the next scan: the card turns waiting-on-me,
+with the error as its next step and in the log, once for each such error. The default prompt has the session
 review with /code-review and write the review to post as a draft on the card (GitHub reviews, above;
 on Windows, put its comments on the card and ask), and post nothing itself.
 

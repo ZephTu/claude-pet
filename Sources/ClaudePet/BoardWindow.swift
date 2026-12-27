@@ -542,7 +542,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                                                              start: body["start"] as? Bool == true, schedule: body["schedule"] as? [String: Any] ?? [:])
         case "send":
             let r = await send(session: str("session"), text: str("text"), queue: body["queue"] as? Bool ?? false,
-                               bg: str("bg"), skip: body["skip"] as? Bool ?? false, outbox: body["outbox"] as? Bool ?? false)
+                               bg: str("bg"), outbox: body["outbox"] as? Bool ?? false)
             if r.1 == nil { Self.onSeen?(str("session")) }   // replying means you read it
             return r
         case "interrupt": return await interrupt(session: str("session"), bg: str("bg"))
@@ -594,7 +594,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // keep the last list it gave. An empty one would put a background session back in the
             // terminal its record inherited, and a message could be typed into that tab.
             if let text = a.text { Self.lastAgents = text }
-            return (a.text ?? Self.lastAgents ?? "[]", nil)
+            let bindings = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/hq/state/sessions.json")
+            return (SessionControl.withTasks(a.text ?? Self.lastAgents ?? "[]", bindings: try? Data(contentsOf: bindings)), nil)
         case "decide":
             guard let behavior = PermissionDecision.Behavior(rawValue: str("behavior")),
                   !str("session").isEmpty, !str("ask").isEmpty else { return (nil, L("bad decision", "无效的决定")) }
@@ -1330,19 +1331,22 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             .map({ String((r.out + r.err)[$0]) }) else {
             return (["ok": true, "where": "bg"], nil)
         }
+        guard let sid = await backgroundSession(claude, short) else { return (["ok": true, "where": "bg", "id": short], nil) }
+        let who = await hq(["whoami", "--session=\(sid)"])
+        if (who.0 as? String)?.contains(task) != true { _ = await hq(["bind", task, "--session=\(sid)"]) }
+        return (["ok": true, "session": sid, "where": "bg", "id": short], nil)
+    }
+
+    /// The session behind the short id `claude --bg` printed, once `claude agents` lists it.
+    private func backgroundSession(_ claude: String, _ short: String) async -> String? {
         for _ in 0..<10 {
             let list = await Self.run(claude, ["agents", "--json", "--all"])
             if let data = list.out.data(using: .utf8),
                let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-               let row = rows.first(where: { ($0["id"] as? String) == short }),
-               let sid = row["sessionId"] as? String {
-                let who = await hq(["whoami", "--session=\(sid)"])
-                if (who.0 as? String)?.contains(task) != true { _ = await hq(["bind", task, "--session=\(sid)"]) }
-                return (["ok": true, "session": sid, "where": "bg", "id": short], nil)
-            }
+               let sid = rows.first(where: { ($0["id"] as? String) == short })?["sessionId"] as? String { return sid }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
-        return (["ok": true, "where": "bg", "id": short], nil)
+        return nil
     }
 
     /// Runs a command in a new tab of the chosen terminal, in `dir`.
@@ -1574,7 +1578,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// again) from "typed in, but no turn was seen to start" (sending again could deliver it
     /// twice), so the second comes back as a result marked `unsure` instead of an error.
     private func send(session: String, text: String, queue: Bool = false, bg: String = "",
-                      skip: Bool = false, outbox: Bool = false) async -> (Any?, String?) {
+                      outbox: Bool = false) async -> (Any?, String?) {
         func unsure(_ msg: String) -> (Any?, String?) { outbox ? (["ok": false, "unsure": true, "error": msg], nil) : (nil, msg) }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return (nil, L("empty message", "消息是空的")) }
@@ -1585,7 +1589,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
         // `claude agents` lists it as a background session: it is in no terminal, whatever its
         // record says (one started by a pet opened from a terminal inherited that tab's handle).
-        if !bg.isEmpty { return await sendBackground(session: session, bgId: bg, text: text, busy: queue, skip: skip) }
+        if !bg.isEmpty { return await sendBackground(session: session, bgId: bg, text: text, busy: queue) }
         guard let t = terminal(of: session) else {
             return (nil, L("no terminal recorded for this session", "没有记录这个 session 的终端"))
         }
@@ -1812,8 +1816,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         } else if Self.typingInTerminal() {
             return false
         }
-        let r = await send(session: session, text: text, queue: state == .busy, bg: bg,
-                           skip: BoardPrefs.skip ?? false, outbox: true)
+        let r = await send(session: session, text: text, queue: state == .busy, bg: bg, outbox: true)
         // `unsure` counts as sent: the text is in its terminal, and sending again could double it.
         return r.1 == nil
     }
@@ -1869,16 +1872,20 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     /// A background session has no terminal to type into. One that is not mid-turn takes the
     /// message the way `claude --bg --resume` allows: it is stopped (its conversation is kept)
-    /// and continued in the background, under the same id, with the message as its prompt.
-    private func sendBackground(session: String, bgId: String, text: String, busy: Bool,
-                                skip: Bool) async -> (Any?, String?) {
+    /// and continued in the background, under the same id, with the message as its prompt. It keeps
+    /// the options it was started with, its permissions among them: any flag given here (skip
+    /// permissions, say) makes Claude Code start a copy instead, a session of its own that the
+    /// task's card knows nothing of.
+    private func sendBackground(session: String, bgId: String, text: String, busy: Bool) async -> (Any?, String?) {
         guard session.range(of: #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#,
                             options: .regularExpression) != nil,
               bgId.range(of: #"^[0-9a-f]{8}$"#, options: .regularExpression) != nil else { return (nil, L("not a session id", "不是有效的 session id")) }
         if busy { return (nil, L("it is busy — try again when its turn ends", "它正忙 — 等这一轮结束再试")) }
         guard let claude = await claudePath() else { return (nil, L("can't find the claude command", "找不到 claude 命令")) }
+        var pid: Int32?
         func listing() async -> SessionControl.Listing {
             let list = await Self.run(claude, ["agents", "--json"])
+            pid = pid ?? SessionControl.pid(output: list.out, session: session)
             return SessionControl.listing(exitStatus: list.status, output: list.out, session: session)
         }
         // Resuming a session that is still running starts a second copy of it, so "can't tell"
@@ -1900,6 +1907,12 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
             if !stopped { return (nil, L("it did not stop to take the message — Attach to talk to it", "它没有停下来接收消息 — 用 Attach 和它对话")) }
+            // Off the list at once, but its process takes a moment more; until then it counts as
+            // running, and what is resumed is a copy.
+            for _ in 0..<50 {
+                guard let pid, kill(pid, 0) == 0 else { break }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
         }
         var dir = Self.sessionCwd(session)
         if dir == nil {   // a background session the pet never saw: `claude agents` knows its folder
@@ -1910,8 +1923,19 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                FileManager.default.fileExists(atPath: cwd) { dir = cwd }
         }
         guard let dir else { return (nil, L("can't tell which folder that session ran in", "不知道那个 session 是在哪个文件夹运行的")) }
-        let r = await Self.run(claude, ["--bg", "--resume", session] + (skip ? [Self.skipFlag] : []) + [Self.promptArgument(text)], cwd: dir)
+        let r = await Self.run(claude, ["--bg", "--resume", session, Self.promptArgument(text)], cwd: dir)
         guard r.status == 0 else { return (nil, "claude --bg --resume: " + (r.err.isEmpty ? r.out : r.err).prefix(300)) }
+        // A copy after all: that one works on the task now, and the board goes over to it.
+        if let short = SessionControl.copied(output: r.out + "\n" + r.err, from: bgId) {
+            guard let copy = await backgroundSession(claude, short) else {
+                return (["ok": true, "unsure": true, "error": L("it went on in a copy, \(short), which isn't listed yet", "它在副本 \(short) 里接着跑，但还没列出来")], nil)
+            }
+            let who = (await hq(["whoami", "--session=\(session)"])).0 as? String ?? ""
+            if let task = who.range(of: #"T-\d+"#, options: .regularExpression).map({ String(who[$0]) }) {
+                _ = await hq(["bind", task, "--session=\(copy)"])
+            }
+            return (["ok": true, "resumed": true, "session": copy], nil)
+        }
         return (["ok": true, "resumed": true], nil)
     }
 

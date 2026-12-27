@@ -327,19 +327,11 @@ async function launchBackground(claude, task, name, dir, prompt, skip) {
   const short = (said.match(/\b[0-9a-f]{8}\b/) || [])[0];
   if (!short) return { result: { ok: true, where: "bg" } };
   kept.delete("agents");
-  for (let i = 0; i < 10; i++) {
-    const list = await exec(claude, ["agents", "--json", "--all"], { env: CLAUDE_ENV, timeout: READ_TIMEOUT });
-    let rows = [];
-    try { rows = JSON.parse(list.out); } catch (_) {}
-    const row = Array.isArray(rows) && rows.find((x) => x && x.id === short);
-    if (row && typeof row.sessionId === "string" && SESSION_ID.test(row.sessionId)) {
-      const who = await hq(["whoami", `--session=${row.sessionId}`]);
-      if (!String(who.result || "").includes(task)) await hq(["bind", task, `--session=${row.sessionId}`]);
-      return { result: { ok: true, session: row.sessionId, where: "bg", id: short } };
-    }
-    await new Promise((res) => setTimeout(res, 300));
-  }
-  return { result: { ok: true, where: "bg", id: short } };
+  const sid = await backgroundSession(claude, short);
+  if (!sid) return { result: { ok: true, where: "bg", id: short } };
+  const who = await hq(["whoami", `--session=${sid}`]);
+  if (!String(who.result || "").includes(task)) await hq(["bind", task, `--session=${sid}`]);
+  return { result: { ok: true, session: sid, where: "bg", id: short } };
 }
 
 /** BoardWindow.resume: `claude --resume <id>` in the folder it ran in (Claude Code keeps a
@@ -464,7 +456,10 @@ async function agents() {
     return r.status === 0 ? { result: r.out } : { error: "claude agents failed" };
   });
   if (!a.error) lastAgents = a.result;
-  return { result: a.error ? (lastAgents || "[]") : a.result };
+  // Each with its session's task: one at rest is in no record of the pet's, which has the task.
+  const text = a.error ? (lastAgents || "[]") : a.result, tasks = taskBySession();
+  try { return { result: JSON.stringify(JSON.parse(text).map((x) => (x && tasks[x.sessionId] ? { ...x, task: tasks[x.sessionId] } : x))) }; }
+  catch (_) { return { result: text }; }
 }
 
 /** BoardWindow.promptArgument: a message as claude's prompt argument. A leading "-" would read as
@@ -473,7 +468,8 @@ const promptArg = (text) => (/^[-A-Za-z]/.test(text) ? " " + text : text);
 
 /** BoardWindow.sendBackground: a background session has no terminal to type into. One between
  * turns takes the message the way `claude --bg --resume` allows: stopped (its conversation is
- * kept) and continued in the background under the same id, with the message as its prompt. */
+ * kept) and continued in the background under the same id and with the options it was started with,
+ * the message as its prompt. Any flag given here makes Claude Code start a copy instead. */
 async function sendBackground(body) {
   const sid = str(body, "session"), bgId = str(body, "bg");
   const text = str(body, "text").trim();
@@ -490,13 +486,15 @@ async function sendBackground(body) {
   // SessionControl.listing: null = unknown, false = not running, else its status (maybe "": a
   // row with none is running all the same). Resuming a session that still runs starts a second
   // copy of it, so "can't tell" is never read as "not running".
+  let pid = 0;
   const listing = async () => {
     const r = await exec(claude, ["agents", "--json"], { env: CLAUDE_ENV, timeout: READ_TIMEOUT });
     let rows;
     try { rows = JSON.parse(r.out); } catch (_) { return null; }
     if (r.status !== 0 || !Array.isArray(rows)) return null;
     const row = rows.find((x) => x && x.sessionId === sid);
-    return row ? String(row.status || row.state || "").toLowerCase() : false;
+    if (row && row.pid > 1) pid = pid || row.pid;
+    return row ? agentStatus(row) : false;
   };
   const st = await listing();
   if (st === null) {
@@ -514,6 +512,9 @@ async function sendBackground(body) {
       else await new Promise((res) => setTimeout(res, 200));
     }
     if (!stopped) return { error: L("it did not stop to take the message — Attach to talk to it", "它没有停下来接收消息 — 用 Attach 和它对话") };
+    // Off the list at once, but its process takes a moment more: until then a resume makes a copy.
+    const runs = () => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+    for (let i = 0; i < 50 && pid && runs(); i++) await new Promise((res) => setTimeout(res, 200));
   }
   // The folder it ran in: the pet's record, else `claude agents --all` (one the pet never saw).
   let dir = "";
@@ -532,11 +533,39 @@ async function sendBackground(body) {
   if (!dir) return { error: L("can't tell which folder that session ran in", "不知道那个 session 是在哪个文件夹运行的") };
   // A message starting with "-" would be read as an option; a leading space keeps it the prompt.
   const prompt = text.startsWith("-") ? " " + text : text;
-  const r = await exec(claude, ["--bg", "--resume", sid].concat(body.skip === true ? [SKIP_FLAG] : [], [prompt]),
+  const r = await exec(claude, ["--bg", "--resume", sid, prompt],
     { cwd: dir, env: CLAUDE_ENV, timeout: 60000 });
   kept.delete("agents");
   if (r.status !== 0) return { error: "claude --bg --resume: " + (r.err || r.out).trim().slice(0, 300) };
-  return { result: { ok: true, resumed: true } };
+  // A copy after all: that one works on the task now, and the board goes over to it.
+  const short = copiedAs(r.out + "\n" + r.err, bgId), copy = short && await backgroundSession(claude, short);
+  if (!short) return { result: { ok: true, resumed: true } };
+  if (!copy) return { result: { ok: true, unsure: true, error: L(`it went on in a copy, ${short}, which isn't listed yet`, `它在副本 ${short} 里接着跑，但还没列出来`) } };
+  const task = (String((await hq(["whoami", `--session=${sid}`])).result || "").match(/T-\d+/) || [])[0];
+  if (task) await hq(["bind", task, `--session=${copy}`]);
+  return { result: { ok: true, resumed: true, session: copy } };
+}
+/** SessionControl.status(of:): a row whose process is at rest between turns has a `state` and no process. */
+function agentStatus(row) {
+  const state = String(row.state || "").toLowerCase();
+  return row.status ? String(row.status).toLowerCase() : !(row.pid > 1) && ["blocked", "done", "stopped", "failed"].includes(state) ? "idle" : state;
+}
+/** SessionControl.copied: the short id of the copy `claude --bg --resume` made of session `bgId`, or "". */
+function copiedAs(said, bgId) {
+  const m = said.match(/backgrounded\s*\S\s*([0-9a-f]{8})\b/) || said.match(/started a copy as ([0-9a-f]{8})\b/);
+  return m && m[1] !== bgId ? m[1] : "";
+}
+/** The session behind the short id `claude --bg` printed, once `claude agents` lists it. */
+async function backgroundSession(claude, short) {
+  for (let i = 0; i < 10; i++) {
+    const list = await exec(claude, ["agents", "--json", "--all"], { env: CLAUDE_ENV, timeout: READ_TIMEOUT });
+    let rows = [];
+    try { rows = JSON.parse(list.out); } catch (_) {}
+    const row = Array.isArray(rows) && rows.find((x) => x && x.id === short);
+    if (row && typeof row.sessionId === "string" && SESSION_ID.test(row.sessionId)) return row.sessionId;
+    await new Promise((res) => setTimeout(res, 300));
+  }
+  return "";
 }
 
 /** sessionId → its task's id, from hq's bindings (TaskIndex.taskBySession). Read again after 8 s. */

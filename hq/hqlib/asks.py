@@ -193,13 +193,22 @@ def on_user(meta):
     todos, and the legacy `waiting_on_me` field the board still counts."""
     return (any(a.get("state") == "open" for a in read_asks(meta["dir"]))
             or any(t["state"] == "open" and t["owner"] == "me" for t in meta["todos"])
-            or bool(str(meta.get("waiting_on_me") or "").strip()) or review_waiting(meta))
+            or bool(str(meta.get("waiting_on_me") or "").strip()) or bool(review_waiting(meta)))
 
 
 def review_waiting(meta):
-    """Whether a review for GitHub waits on this card for the user to post it (ghreview.py)."""
+    """The reviews for GitHub that wait on this card for the user to post them (ghreview.py)."""
     d = load_json(os.path.join(hq_root(), "secretary", "messages", "view.json"), {})
-    return any(x.get("ch") == "github" and x.get("task") == meta.get("id") for x in (d.get("drafts") if isinstance(d, dict) else None) or [])
+    return [x for x in (d.get("drafts") if isinstance(d, dict) else None) or [] if x.get("ch") == "github" and x.get("task") == meta.get("id")]
+
+
+def review_waiting_text(meta, told=()):
+    """For a session on the card: the reviews that wait there, but for those it was `told` of. It may not be
+    the session that wrote them, and would ask whether to post what is a click away from being posted."""
+    return "\n".join(f"HQ: a review of {x.get('name')} ({str(x.get('suggested') or 'COMMENT').lower().replace('_', ' ')}"
+                     + (f", on commit {str(x['commit'])[:9]}" if x.get("commit") else "") + f") is on the card as {x.get('id')}. The user's click there "
+                     "posts it: don't post it, and don't ask whether to. Asked where it stands, say it waits there. Only if the "
+                     "review itself changes, write a new ```draft." for x in review_waiting(meta) if x.get("id") not in told)
 
 
 def open_me_todos(card):

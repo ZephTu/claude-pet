@@ -242,7 +242,7 @@ def _hook_main():
     from .projects import brief_hash, prefs_text, project_brief_text
     from .asks import (
         add_ask, answered_as, append_event, await_answer, close_ready, CLOSED_STATUSES, current_ask, read_asks, release_close,
-        resolve_ask, settle_status, snooze_until, WITHDRAWN_VIA,
+        resolve_ask, review_waiting, review_waiting_text, settle_status, snooze_until, WITHDRAWN_VIA,
     )
     from .protocol import (
         answer_text, ask_key, card_changes_text, card_snapshot, open_asks_text, owned_elsewhere, seen_after_write,
@@ -261,18 +261,23 @@ def _hook_main():
         brief, prefs = project_brief_text(meta), prefs_text(meta)
         seen = []
         asks = open_asks_text(meta, sid=sid, state=state, shown=seen)
+        reviews = review_waiting(meta)
 
         def note_start(e):
-            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen,
+            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen, reviews_seen=[x.get("id") for x in reviews],
                      card_seen=card_snapshot(meta))
             for k in ("card_notes", "grants", "grants_task"):     # the last two: what retired standing grants kept
                 e.pop(k, None)
             if payload.get("source") != "compact":     # which happens mid-turn; the others begin anew
                 e.pop("turn_open", None)
         update_session(sid, note_start)
-        emit(event, start_context(meta, "", [brief, prefs, history_text(meta)], [asks], payload.get("source") or ""))
+        emit(event, start_context(meta, "", [brief, prefs, history_text(meta)], [asks, review_waiting_text(meta)], payload.get("source") or ""))
 
     elif event == "UserPromptSubmit":
+        if meta.get("intake") and meta.get("status") == "waiting-on-me":
+            from .intake import intake_goes_on
+            if intake_goes_on(card):
+                meta = parse_card(card)
         turn_start = work_start = time.time()
         lines = []
         cut = False
@@ -350,10 +355,12 @@ def _hook_main():
         # Still open and seen before, or listed now. (A second read, only to forget closed ones.)
         now_open = {ask_key(a) for a in read_asks(meta["dir"]) if a["state"] == "open"}
         seen = sorted({k for k in (was or []) if k in now_open} | set(shown))
+        reviews = [x.get("id") for x in review_waiting(meta)]
+        waiting = review_waiting_text(meta, s.get("reviews_seen") or [] if announced else [])
 
         def note_turn(entry):
             entry.update(turn_start=turn_start, work_start=work_start, turn_open=True, announced=True, brief=brief_hash(brief),
-                         prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap)
+                         prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap, reviews_seen=reviews)
             for k in ("update_problems", "resolved_problems", "new_tasks", "stale_card", "card_notes", "grants", "grants_task"):  # the last two: retired standing grants
                 entry.pop(k, None)
             entry.pop("continued_from", None)
@@ -361,10 +368,10 @@ def _hook_main():
             entry["delivered"] = sorted(set(entry.get("delivered", [])) | told)
         update_session(sid, note_turn)
         if start is not None:
-            lines.insert(0, start_context(meta, start, [brief, prefs, history_text(meta)], [t],
+            lines.insert(0, start_context(meta, start, [brief, prefs, history_text(meta)], [t, waiting],
                                           reserve=sum(len(x) + 1 for x in lines)))
-        elif t:
-            lines.append(t)
+        else:
+            lines += [x for x in (t, waiting) if x]
         emit(event, "\n".join(lines))
 
     elif event == "Stop":

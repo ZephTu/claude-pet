@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from .core import die, load_json, local_dt, one_line, strip_hq_blocks, ts_seconds
+from .core import clip, die, load_json, local_dt, one_line, strip_hq_blocks, ts_seconds
 from .sessions import LAST_REPLY_MAX, last_terminal, load_state, PET_SESSIONS, pid_alive, saved_reply
 from .cards import find_card, parse_card
 
@@ -760,9 +760,24 @@ def live_sessions():
             "finished": state.get(sid, {}).get("finished"),
             "lastText": (last or "")[:400],
             "lastReply": reply,
+            # Not running, though nothing says so: its last turn ended on an API error.
+            "error": "" if turn_open else turn_error(entries),
         })
     out.sort(key=lambda s: s.get("updatedAt") or "", reverse=True)
     return out
+
+
+def last_said(entries):
+    """The conversation's last entry by either side, or None: what Claude Code adds after it (a title, a
+    summary while you were away, the cost) is not one."""
+    return next((o for o in reversed(entries) if o.get("type") in ("assistant", "user")
+                 and not o.get("isSidechain") and not o.get("isMeta")), None)
+
+
+def turn_error(entries):
+    """What an API error said when it ended the last turn (Claude Code writes it in the reply's place), else ""."""
+    o = last_said(entries)
+    return clip(message_text(o) or "API Error", 300) if o and o["type"] == "assistant" and o.get("isApiErrorMessage") else ""
 
 
 def last_reply(entries, turn_open):
@@ -1445,6 +1460,7 @@ def cmd_history(args):
             "lastAt": dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat(timespec="seconds"),
             "live": live,
             "lastText": " ".join(last.split())[:160],
+            "error": turn_error(entries),
             "terminal": last_terminal(os.path.basename(path)[:-6]),
         })
     rows.sort(key=lambda r: r["lastAt"], reverse=True)

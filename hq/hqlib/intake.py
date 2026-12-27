@@ -14,7 +14,7 @@ import sys
 import time
 
 from .core import (
-    atomic_write, die, find_claude, HQ_EXE, hq_root, load_json, local_dt, LOCK_DIR, now_iso, ok_workdir,
+    atomic_write, card_lock, die, find_claude, HQ_EXE, hq_root, load_json, local_dt, LOCK_DIR, now_iso, ok_workdir,
     OPEN_STATUSES,
 )
 from .cards import append_log, card_paths, parse_card, set_fields
@@ -23,6 +23,7 @@ from .focus import new_card, set_card_goal
 from .inbox import _add_refs
 from .refs import canonical_url, REF_URL_RE
 from .feeds import FEED_SECRET_ENV
+from .sessions import PET_SESSIONS, pid_alive
 
 
 # ---------------------------------------------------------------- intake (自动来活)
@@ -303,6 +304,62 @@ def intake_make(source, duty, cfg, item, claude=None, dry=False, record=None, ex
             append_log(card, ("没能启动后台 session：" if lang == "zh" else "could not start a background session: ") + str(e))
             set_fields(card, {"status": "waiting-on-me"})
     return out
+
+
+def intake_failed(st):
+    """Cards that came in by themselves and whose session an API error has stopped (no network, a limit reached):
+    nobody was watching, and the card reads as if it were being worked on. Put in the user's hands, with the
+    reason, once for each such error. `st["failed"]`: task → {mark: the error told of, put: the next step written
+    for it, next: the one it replaced} (intake_goes_on puts that one back). Returns the tasks."""
+    from .peek import entry_ts, find_transcript, last_said, transcript_tail, turn_error
+    was = st.get("failed") if isinstance(st.get("failed"), dict) else {}
+    now, told = {}, []
+    for path in card_paths():
+        m = parse_card(path)
+        tid = m["id"]
+        if tid in was and m.get("status") in OPEN_STATUSES:
+            now[tid] = was[tid]
+        if not m.get("intake") or m.get("status") != "active":
+            continue
+        ends = []
+        for p in {find_transcript(str(s))[0] for s in (m["sessions"] if isinstance(m.get("sessions"), list) else [])} - {None}:
+            pet = load_json(os.path.join(PET_SESSIONS, os.path.basename(p)[:-6] + ".json"), {})
+            if isinstance(pet, dict) and pet.get("state") in ("busy", "waiting") and pid_alive(pet.get("pid")):
+                ends = []     # one is at work on it, however long it has said nothing
+                break
+            tail = transcript_tail(p, 300_000)
+            ends.append((str(entry_ts(last_said(tail) or {}) or ""), os.path.basename(p)[:8], turn_error(tail)))
+        at, sid, err = max(ends, default=("", "", ""))
+        mark = f"{sid} {at}"
+        if not err or (now.get(tid) or {}).get("mark") == mark:
+            continue
+        zh = (load_project(m.get("project") or "") or {}).get("lang") == "zh"
+        with card_lock(path):
+            m = parse_card(path)
+            if m.get("status") != "active":
+                continue      # moved in the meantime
+            old = str(m.get("next") or "").strip()
+            append_log(path, (f"session {sid} 出错停了：{err}" + (f"（原来的下一步：{old}）" if old else "")) if zh else
+                       f"session {sid} stopped on an error: {err}" + (f" (its next step was: {old})" if old else ""))
+            set_fields(path, {"status": "waiting-on-me", "next": f"session 出错停了，没有在跑。点「再试一次」让它继续。原因：{err}" if zh else
+                              f"its session stopped on an error and isn't running: Try again makes it go on. The error: {err}"})
+            now[tid] = {"mark": mark, "put": str(parse_card(path).get("next") or ""), "next": old}
+        told.append(tid)
+    st["failed"] = now
+    return told
+
+
+def intake_goes_on(path):
+    """A prompt reached the session of a card intake_failed moved: active again, with the next step it had,
+    unless either was changed since. Whether it did."""
+    with card_lock(path):
+        m = parse_card(path)
+        f = intake_state().get("failed")
+        f = f.get(m["id"]) if isinstance(f, dict) else None
+        if not isinstance(f, dict) or m.get("status") != "waiting-on-me" or str(m.get("next") or "") != f.get("put"):
+            return False
+        set_fields(path, {"status": "active", "next": f.get("next") or ""})
+        return True
 
 
 def card_by_id(tid):
@@ -652,9 +709,13 @@ def cmd_intake(args):
             for t in st["recent"]:
                 print(f"  {t['id']:<6} {t['status']:<13} [{t['project']}] {t['title']}")
         return
-    results, failed = [], []
+    results, failed, stopped = [], [], []
     try:
         with intake_lock():
+            if not args.dry_run:
+                st = intake_state()
+                stopped = intake_failed(st)
+                save_intake_state(st)
             for src in INTAKE_SOURCES:
                 try:
                     r = INTAKE_RUN[src](claude=args.claude, dry=args.dry_run)
@@ -692,6 +753,8 @@ def cmd_intake(args):
                          + (f", {r['left']} left for the next scan" if r.get("left") else "")
                          + (f", {len(r['held'])} in the queue for you" if r.get("held") else "")
                          + (f", {len(r['errors'])} error{'s' if len(r['errors']) != 1 else ''}" if r["errors"] else ""))
+        if stopped:
+            parts.append(f"stopped on an error: {', '.join(stopped)}")
         print(" · ".join(parts + failed))
     if failed or any(r["errors"] for r in results):
         sys.exit(1)

@@ -90,12 +90,12 @@ const canInterrupt = (s) => Boolean(s && !s.background && INTERRUPTIBLE[s.termin
 const escButton = (s) => canInterrupt(s)
   ? `<button class="icon esc" data-action="interrupt" data-session="${esc(s.sessionId)}" title="${T("Interrupt — press Esc in its terminal to stop this turn; the session stays open for your next message", "中断——在它的终端里按 Esc，停下这一轮；session 还开着，可以接着发消息")}">Esc</button>`
   : "";
-// What a send needs beyond the text: a background session goes by its short id, and is continued
-// with the board's skip-permissions choice, as a session started from here would be.
+// What a send needs beyond the text: a background session goes by its short id. (It goes on with the
+// permissions it was started with: skip permissions is for sessions the board starts or resumes.)
 // A session `claude agents` lists as background: its short id, which tells the app it is in no
 // terminal even when its record still names one (written before the pet knew better).
 const bgOf = (sid) => { const s = ui.sessions.find((x) => x.sessionId === sid); return s && s.background ? s.bgId || "" : ""; };
-const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.terminal.kind] ? { bg: s.bgId, skip: skipPerms() } : {});
+const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.terminal.kind] ? { bg: s.bgId } : {});
 
 // How sessions start (skip permissions, where they open) and what finishing a task does to its
 // live sessions are one choice for the Mac's board and every phone's: the app keeps it
@@ -661,6 +661,10 @@ function laterLine(t) {
     (open ? later.map((a) => askCard(t, a)).join("") : "");
 }
 const liveFor = (id) => ui.sessions.filter((s) => s.task === id);
+// The API error that ended a session's last turn (hq reads it from the conversation): it is not running,
+// and will not go on by itself. "" while it works or waits on you.
+const turnError = (s) => { if (["busy", "waiting"].includes(liveState(s))) return "";
+  return s.error !== undefined ? s.error || "" : (s.task && (historyRow(s.task, s.sessionId) || {}).error) || ""; };
 // Its turn is over but commands it started (a build, a test run…) are still running under it.
 // Not idle: it will have something to say when they finish. (A `claude --bg` session is another
 // thing — s.background — and says so with its own tag.)
@@ -671,6 +675,7 @@ const liveTag = (live) => {
   if (!live.length) return "";
   const [cls, word] = live.some((x) => x.state === "busy") ? ["", T("working", "在干活")]
     : live.some(bgRunning) ? ["bg", T("in background", "后台在跑")]
+    : live.every(turnError) ? ["err", T("stopped on an error", "出错停了")]
     : ["idle", live.length === 1 ? T("idle", "空闲") : T(`${live.length} idle`, `${live.length} 个空闲`)];
   return `<span class="live ${cls}" title="${T("Its live sessions", "它在跑的 session")}">${word}</span>`;
 };
@@ -697,6 +702,7 @@ const DOT_TIP = { quiet: T("Gone quiet — nothing heard for a while", "没动�
 // is running, "1 in background", "Answered"… Sessions the pet doesn't list fall back to the state.
 function statusWord(s) {
   const p = (ui.dots || {})[s.sessionId];
+  if (turnError(s)) return T("Stopped on an error", "出错停了");
   if (!p) return LANG === "zh" ? ({ busy: "在干活", waiting: "等你", idle: "空闲" }[s.state] || s.state || "?") : s.state || "?";
   if (p.state === "waiting") return p.asks === "permission" ? T("Needs approval", "等你授权")
     : p.askKind === "plan" ? T("Plan to approve", "等你批准计划") : T("Awaiting reply", "等你回答");
@@ -1179,7 +1185,7 @@ async function readBoard(force) {
     baselineSeen();
     if ($("#pairing")) $("#pairing").hidden = true;
     pruneDrafts();
-    ui.sessions = mergeBackground(sessions, JSON.parse(agentsText || "[]"));
+    ui.sessions = readResting(mergeBackground(sessions, JSON.parse(agentsText || "[]")));
     // (After the sessions: which task a session works on is this read's.)
     if (ui.modal && ui.modal.type === "peek" && !ui.modal.secretary && document.visibilityState === "visible") markPeekSeen(ui.modal.sid);
     $("#error").hidden = true;
@@ -1272,6 +1278,13 @@ window.hqReveal = (id, sid) => refresh().then(() => {
 // ------------------------------------------------------------------ render
 // Background sessions (claude --bg) have no terminal; `claude agents --json` names them. Mark the
 // ones the pet already tracks, and add any it doesn't.
+// One whose process has gone to rest between turns has no `status`, only a `state` ("blocked" when its
+// last reply left something to you, "done"), and no process: idle (SessionControl.status(of:)).
+function agentState(a) {
+  const st = String(a.status || a.state || "").toLowerCase();
+  if (a.status) return st;
+  return ["blocked", "done", "stopped", "failed"].includes(st) && !(a.pid > 1) ? "idle" : st === "blocked" ? "waiting" : "busy";
+}
 function mergeBackground(sessions, agents) {
   const bg = (Array.isArray(agents) ? agents : []).filter((a) => a.kind === "background");
   const byId = new Map(sessions.map((s) => [s.sessionId, s]));
@@ -1281,9 +1294,21 @@ function mergeBackground(sessions, agents) {
     // It runs in no terminal: a handle on its record was inherited from whatever started it
     // (a pet opened from a terminal tab), and typing there would miss it.
     if (s) { s.background = true; s.bgId = a.id; s.terminal = null; s.title = s.title || a.name; continue; }
-    sessions.push({ sessionId: a.sessionId, title: a.name, cwd: a.cwd, project: (a.cwd || "").split("/").pop(),
-                    state: a.status, updatedAt: a.startedAt ? new Date(a.startedAt).toISOString() : null,
+    sessions.push({ sessionId: a.sessionId, title: a.name, cwd: a.cwd, project: (a.cwd || "").split("/").pop(), task: a.task || null,
+                    state: agentState(a), resting: agentState(a) === "idle", updatedAt: a.startedAt ? new Date(a.startedAt).toISOString() : null,
                     terminal: null, background: true, bgId: a.id, lastText: "" });
+  }
+  return sessions;
+}
+// One at rest has no process, so hq says nothing of when it last spoke, nor of an error that stopped it:
+// its task's history does, read once each time it comes to rest.
+function readResting(sessions) {
+  const was = ui.rested || new Set();
+  ui.rested = new Set(sessions.filter((s) => s.resting && s.task).map((s) => s.sessionId));
+  for (const s of sessions.filter((x) => ui.rested.has(x.sessionId))) {
+    if (!was.has(s.sessionId)) delete ui.history[s.task];
+    if (!ui.history[s.task]) ensureHistory(s.task);
+    s.updatedAt = (historyRow(s.task, s.sessionId) || {}).lastAt || null;
   }
   return sessions;
 }
@@ -3515,8 +3540,13 @@ function taskFoot(t) {
   const btn = `<button class="btn small primary" data-action="tw-send" data-task="${esc(t.id)}" title="${T("Send (⌘Enter)", "发送（⌘回车）")}" ${footOff(t) ? "disabled" : ""}>${footWords(t)}</button>`;
   // The messages it wrote for you to send, open for editing unless a question comes first (messages.js).
   const out = typeof mxDock !== "function" ? "" : mxIn(t, asks.length > 0 || mxOfTask(t).length > 0) + mxDock(t, asks.length > 0 && !fold);
+  // Stopped by an error: it says why, and that nothing is running.
+  const s = m && (ui.sessions.find((x) => x.sessionId === m.sid) || (m.live || m.starting ? null : { sessionId: m.sid, task: t.id, state: "idle" }));
+  const err = s && !obList(m.sid).length ? turnError(s) : "", canGo = err && (m.live ? canSendNow(s) : resumeFor(m.sid, t.id));
+  const stopped = err ? `<div class="mx-warn bad tw-err"><span>${T("Stopped on an error; it isn't running: ", "出错停了，没有在跑：")}${esc(err)}</span>${
+    canGo ? `<button class="btn small" data-action="try-again" data-session="${esc(m.sid)}" data-task="${esc(t.id)}">${T("Try again", "再试一次")}</button>` : ""}</div>` : "";
   if (!m) return out + dock + (asks.length && !fold ? `<div class="send pfoot"><span class="spacer"></span>${btn}</div>` : "");
-  return bars + out + dock + peekFoot(m, { button: btn, hint: asks.length && !fold ? T("Add a line — it goes with the answers you picked", "补充一句，和选好的回答一起发") : "" });
+  return bars + stopped + out + dock + peekFoot(m, { button: btn, hint: asks.length && !fold ? T("Add a line — it goes with the answers you picked", "补充一句，和选好的回答一起发") : "" });
 }
 function drawTaskFoot() {
   const box = $("#tw-foot"), t = drawerTask();
@@ -4042,7 +4072,7 @@ const ICON = {
 
 // A finished task whose sessions are still running: say so, with one button to stop them all.
 function stillRunning(t) {
-  const live = isOpen(t) ? [] : liveFor(t.id);
+  const live = isOpen(t) ? [] : liveFor(t.id).filter((s) => !s.resting);
   if (!live.length) return "";
   const key = "task:" + t.id;
   return `<div class="stillrun" data-action="none" title="">
@@ -4051,7 +4081,7 @@ function stillRunning(t) {
   </div>`;
 }
 // Sessions bound to finished tasks, across the board — the Sessions list offers to stop them.
-const strays = () => ui.sessions.filter((s) => { const t = s.task && taskById(s.task); return t && !isOpen(t); });
+const strays = () => ui.sessions.filter((s) => { const t = !s.resting && s.task && taskById(s.task); return t && !isOpen(t); });
 function strayBar() {
   const xs = strays();
   if (!xs.length) return "";
@@ -6155,6 +6185,8 @@ async function pumpOutbox(sid) {
   const s = ui.sessions.find((x) => x.sessionId === sid);
   if (head.hold) return;   // its Resume waits on a question (drawOrcaAsk)
   if (!s && head.resume) return pumpResume(sid, head);
+  // A copy just made (obFollow) is listed in a moment.
+  if (!s && Date.now() - ((ui.obNew || {})[sid] || 0) < OB_UP_MS) { ui.obTimer[sid] = setTimeout(async () => { await refresh(); pumpOutbox(sid); }, 2000); return; }
   // A background session takes a message only between turns: wait for this one to end.
   const bg = s && sendExtra(s).bg;
   if (bg && (isBusy(sid) || Date.now() - (ui.obTurn[sid] || 0) < 5000)) { ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 3000); return; }
@@ -6169,10 +6201,13 @@ async function pumpOutbox(sid) {
     const queued = isBusy(sid) || (orca && Date.now() - (ui.obTurn[sid] || 0) < OB_TURN_MS);
     // A terminal that never answers (a hung osascript, a permission prompt) must not hold this
     // session's messages forever: by then it is "maybe sent", for you to check.
+    // (A background one is stopped and resumed for it, which takes longer.)
     const r = await Promise.race([apiObj("send", { session: sid, text: head.message, queue: queued, outbox: true, ...sendExtra(s) }),
-      new Promise((ok) => setTimeout(() => ok({ unsure: true, error: T("no answer from its terminal", "它的终端一直没有回应") }), OB_STUCK_MS))]);
+      new Promise((ok) => setTimeout(() => ok({ unsure: true, error: bg ? T("no answer about it", "一直没等到结果") : T("no answer from its terminal", "它的终端一直没有回应") }), bg ? OB_RESUME_MS : OB_STUCK_MS))]);
+    if (r.session && r.session !== sid) sid = obFollow(sid, r.session);
     if (r.unsure) { head.state = "unsure"; head.err = r.error || ""; }
     else {
+      if (s.task) delete ui.history[s.task];   // what it says of this session (an error, its last words) is over
       head.state = "sent"; head.sentAt = Date.now(); head.queued = Boolean(r.queued || queued);
       if (!head.queued) ui.obTurn[sid] = Date.now();
       watchTold(sid, head);
@@ -6241,6 +6276,27 @@ async function pumpResume(sid, head) {
   head.state = "wait";
   outboxChanged(sid);
   ui.obTimer[sid] = setTimeout(() => pumpOutbox(sid), 2500);
+}
+// Claude Code went on with a message in a copy of the session: the messages, and whatever shows the
+// conversation, go over to that one.
+function obFollow(from, to) {
+  (ui.obNew = ui.obNew || {})[to] = Date.now();
+  ui.outbox[to] = [...obList(to), ...obList(from)];
+  delete ui.outbox[from];
+  // What you were writing to it meanwhile, too.
+  if (ui.drafts["msg:" + from]) ui.drafts["msg:" + to] = ui.drafts["msg:" + from];
+  delete ui.drafts["msg:" + from];
+  for (const box of [ui.atts, ui.wakeDraft]) { if (box[from]) box[to] = box[from]; delete box[from]; }
+  for (const [k, v] of ui.kcReply) if (v === from) ui.kcReply.set(k, to);
+  if (ui.conv && ui.conv.sid === from) setConv(ui.conv.task, to, { title: ui.conv.title, starting: true, picked: true });
+  if (ui.modal && ui.modal.type === "peek" && ui.modal.sid === from) openPeek(to, ui.modal.back, { title: ui.modal.title, starting: true });
+  return to;
+}
+// "Try again" under a session an error stopped: one word is enough for it to go on.
+function tryAgain(sid, task) {
+  if (obList(sid).length) return;   // (one that failed has its own Send again)
+  const text = T("Go on.", "继续");
+  outboxAdd(sid, { text, atts: [], message: text, ...obTask(sid, task) });
 }
 // The message a Resume question held back: sent once the session is up, or (`err`) not sent.
 function obHeld(sid, err) {
@@ -6638,6 +6694,7 @@ document.addEventListener("click", async (ev) => {
     case "tw-tab": return openTaskAt(ui.drawer, d.session);
     case "tw-view": ui.twView = d.v; if (d.v === "conv") ui.convSeen = null; render(); if (ui.conv) drawPeek(true, ui.conv); return;
     case "tw-send": return taskSend(d.task);
+    case "try-again": return tryAgain(d.session, d.task);
     case "ask-fold": ui.askFold.has(d.task) ? ui.askFold.delete(d.task) : ui.askFold.add(d.task); return render();
     case "ask-rec": {
       const t = taskById(d.task);
