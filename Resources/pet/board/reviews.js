@@ -16,19 +16,23 @@ const RV_KIND = { pr: "PR", doc: T("Doc", "文档"), other: T("Other", "其它")
 const rvTag = (k) => `<span class="rv-kind ${k}">${RV_KIND[k]}</span>`;
 const rqDay = (iso) => esc(dayWord(localDate(iso)));
 
-// What to say of one PR: [words, needs the user's eye].
-function rqWords(r, duty) {
+// Its card has news of it (its author still trying things, mostly): that says it best (settle.js, waitWords).
+const rqNews = (r, w) => Boolean(r.group === "author" && w && waitsOn() && untold(w));
+// What its author did, in words: `x` as review.py's since_then has it.
+function rqDid(x) {
+  const n = [];
+  if (x.commits) n.push(T(`${x.commits} new commit${x.commits === 1 ? "" : "s"}`, `又推了 ${x.commits} 个 commit`));
+  if (x.replied) n.push(T("the author answered", "作者回复了"));
+  if (x.builds) n.push(T(`${x.builds} new test run${x.builds === 1 ? "" : "s"}`, `有 ${x.builds} 次新的测试运行`));
+  if (x.reasked) n.push(T("asks for your review again", "又请你 review"));
+  return n.join(T(", ", "，"));
+}
+// What to say of one PR (`w`: the card's wait for it).
+function rqWords(r, duty, w) {
   const said = [];
   if (r.group === "yours" && r.why === "answer") said.push(T("Looked at: say what goes to GitHub", "已看完，等你定怎么回") + (r.behind ? T(`; ${r.behind} new commit${r.behind === 1 ? "" : "s"} since`, `；之后又推了 ${r.behind} 个 commit`) : ""));
   if (r.why === "card") said.push(T("Has a card, with nothing under way", "有卡，现在没有在看"));
-  if (r.why === "again") {
-    const n = [];
-    if (r.commits) n.push(T(`${r.commits} new commit${r.commits === 1 ? "" : "s"}`, `又推了 ${r.commits} 个 commit`));
-    if (r.replied) n.push(T("the author answered", "作者回复了"));
-    if (r.builds) n.push(T(`${r.builds} new test run${r.builds === 1 ? "" : "s"}`, `有 ${r.builds} 次新的测试运行`));
-    if (r.reasked) n.push(T("asks for your review again", "又请你 review"));
-    said.push(T("Since you looked: ", "你看过之后：") + n.join(T(", ", "，")) + (r.at ? T(` (last ${rqDay(r.at)})`, `（最近是${rqDay(r.at)}）`) : ""));
-  }
+  if (r.why === "again") said.push(T("Since you looked: ", "你看过之后：") + rqDid(r) + (r.at ? T(` (last ${rqDay(r.at)})`, `（最近是${rqDay(r.at)}）`) : ""));
   if (r.why === "first") {
     const held = r.held === "busy" && !rqInLine(r) ? "" : r.held;       // (no scan, no turn)
     said.push({ big: T(`Changes more than ${duty.ask_over} lines: starts when you say`, `改动超过 ${duty.ask_over} 行，等你点`), cap: T("Today's number is used up", "今天的次数用完了，等你点"),
@@ -37,7 +41,11 @@ function rqWords(r, duty) {
       || (r.asked ? T(`Asked for your review ${rqDay(r.asked)}`, `${rqDay(r.asked)}请你 review`) : T("Asks for your review", "请你 review")));
   }
   if (r.group === "looking") said.push(T("A session is looking at it", "session 正在看"));
-  if (r.group === "author" && r.mine) said.push(T(`You last wrote ${rqDay(r.mine)}; nothing since`, `你${rqDay(r.mine)}回过，之后没有新动静`));
+  if (r.group === "author" && r.mine) {
+    const news = rqNews(r, w), did = rqDid(r.since || {});
+    said.push(T(`You last wrote ${rqDay(r.mine)}`, `你${rqDay(r.mine)}回过`) + (news ? "" : did ? T("; since then: ", "，之后：") + did : T("; nothing since", "，之后没有新动静")));
+    if (news) said.push(esc(waitWords(w)[1]));
+  }
   return said;
 }
 
@@ -52,11 +60,11 @@ function rqRow(r, duty) {
   } else if (r.group === "looking") ctl = open;
   else if (r.group === "author") {
     ctl = r.nudge === "open" ? `<span class="hp-tag">${T("Draft in Messages", "草稿在「消息」里")}</span>` : r.nudge === "sent" ? `<span class="hp-tag">${T("Asked", "催过了")}</span>`
-      : r.nudge ? rqBtn(r, "nudge", T("Draft a reminder", "起草催一句")) : "";
+      : r.nudge && !rqNews(r, w) ? rqBtn(r, "nudge", T("Draft a reminder", "起草催一句")) : "";
   } else ctl = `<button class="lnk" data-action="rv-unleave" data-key="${esc(r.key)}">${T("Bring back", "放回来")}</button>`;
   const [repo, n] = r.key.split("#");
   return `<div class="hp-row ${r.group === "author" || r.group === "left" ? "rv-dim" : ""}">${rvTag("pr")}<div class="hp-t"><a href="${webHref(r.url)}" data-action="link" data-url="${esc(r.url)}" title="${esc(repo)}">#${esc(n)}</a> ${esc(r.title)}
-    <small>${[esc(r.author) + size, ...rqWords(r, duty), ...(t ? [relId(r.task)] : [])].join(" · ")}</small></div>${ctl ? `<span class="hp-ctl">${ctl}</span>` : ""}</div>`;
+    <small>${[esc(r.author) + size, ...rqWords(r, duty, w), ...(t ? [relId(r.task)] : [])].join(" · ")}</small></div>${ctl ? `<span class="hp-ctl">${ctl}</span>` : ""}</div>`;
 }
 
 // A card to review that no PR of the queue stands for: a document, something handed over, several PRs at once.

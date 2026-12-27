@@ -252,7 +252,7 @@ def _():
     a = pr(1, asked=None, commits=[("a", 3), ("b", 1)], reviewed=("a", 2))
     scan()
     edit(review.review_start(a)["task"], status="done", closed=ago(0))
-    assert scan() == [] and at(a) == ("author", ""), rows()
+    assert scan() == [] and at(a) == ("author", "") and rows()[a]["since"] == {"commits": 1}, rows()
     PRS[1]["commits"]["nodes"].append(commit("c", 0.5))
     PRS[1]["headRefOid"] = "c" * 40
     scan()
@@ -352,6 +352,8 @@ def _():
     assert at(a) == ("yours", "again") and at(a, quiet) == ("author", ""), "dealt with on the card"
     quiet[t][0]["event"] = {"status": "new", "calls": True, "commits": 2, "at": ago(0)}
     assert rows(quiet)[a]["commits"] == 2
+    quiet[t][0]["event"]["calls"] = False
+    assert at(a, quiet) == ("author", "") and rows(quiet)[a]["since"] == {"commits": 1} and "commits" not in rows(quiet)[a], "still at it"
     asks.add_ask(path, "Post it?")
     assert at(a, quiet) == ("yours", "answer")
 
@@ -378,7 +380,16 @@ def _():
     a = pr(1, asked=None, commits=[("a", 9)], reviewed=("a", 6))
     b = pr(2, asked=None, commits=[("a", 9)], reviewed=("a", 1))
     scan()
-    assert rows()[a]["nudge"] == "may" and "nudge" not in rows()[b]
+    assert rows()[a]["nudge"] == "may" and "since" not in rows()[a] and "nudge" not in rows()[b]
+    c = pr(3, asked=None, commits=[("a", 9), ("b", 1)], reviewed=("a", 6), said_=[(ANN, 2)])
+    scan()
+    t = review.review_start(c)["task"]
+    edit(t, status="waiting-on-me")
+    seen = rows({t: [{"kind": "wait", "key": "https://github.com/o/r/pull/3", "looked": True, "event": {"status": "dismissed"}}]})[c]
+    assert seen["group"] == "author" and seen["since"] == {"commits": 1, "replied": 1} and "nudge" not in seen, seen
+    edit(t, status="done", closed=ago(0))
+    PRS.pop(3)
+    scan()
     text = review.review_nudge(a)["text"]
     assert text.startswith("Hi Ann, ") and "https://github.com/o/r/pull/1 (PR 1)" in text, text
     with messages.msg_edit() as st:
