@@ -192,6 +192,8 @@ struct PetRows {
             let task: String
             let text: String
             let session: String
+            /// When it was asked, or came back from Later.
+            var at: Date?
         }
 
         /// sessionId → "T-062 Claude-pet Dashboard"
@@ -202,6 +204,8 @@ struct PetRows {
         var statusByTask: [String: String] = [:]
         /// Questions waiting for an answer, card by card, oldest first within a card.
         var openAsks: [Ask] = []
+        /// Those that want the user now: not the ones of a task put aside while they were open.
+        var asksForYou: [Ask] = []
 
         static var home: URL {
             if let h = ProcessInfo.processInfo.environment["PET_HQ_HOME"], !h.isEmpty { return URL(fileURLWithPath: h) }
@@ -228,6 +232,8 @@ struct PetRows {
                 }
                 out.openAsks += asks(in: folder, task: id, now: now)
             }
+            let quiet = AsideAsks.quiet(focus: json(URL(fileURLWithPath: root).appending(path: "focus.json")), asks: out.openAsks.map { ($0.task, $0.at) })
+            out.asksForYou = out.openAsks.filter { !quiet.contains($0.task) }
             if let state = json(hq.appending(path: "state/sessions.json")) as? [String: [String: Any]] {
                 for (sid, entry) in state {
                     guard let task = entry["task"] as? String else { continue }
@@ -252,7 +258,8 @@ struct PetRows {
                       let id = e["id"] as? String else { continue }
                 switch e["type"] as? String {
                 case "open":
-                    let ask = Ask(id: id, task: task, text: e["text"] as? String ?? "", session: e["session"] as? String ?? "")
+                    let ask = Ask(id: id, task: task, text: e["text"] as? String ?? "", session: e["session"] as? String ?? "",
+                                  at: (e["ts"] as? String).flatMap(AsideAsks.date))
                     open[id] = ask
                     seen[id] = ask
                     order.append(id)
@@ -265,7 +272,7 @@ struct PetRows {
                 case "snooze":
                     let until = (e["until"] as? String).flatMap(localTime)
                     if let until, until > now { open[id] = nil }
-                    else if open[id] == nil, let a = seen[id], !resolved.contains(id) { open[id] = a }
+                    else if var a = seen[id], !resolved.contains(id) { a.at = until ?? a.at; open[id] = a }
                 default:
                     break
                 }

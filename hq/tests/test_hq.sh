@@ -602,8 +602,16 @@ PY
 "$HQ" focus --json | python3 -c 'import json,sys; f=json.load(sys.stdin); assert f["ids"]==["T-001","T-002"], f' && ok "migration keeps the day before's picks too, and skips malformed days" || fail "old focus migration lost picks or crashed"
 "$HQ" set T-002 status=done >/dev/null; "$HQ" focus --json | python3 -c 'import json,sys; assert "T-002" not in json.load(sys.stdin)["ids"]' && ok "a finished task leaves Focus" || fail "a done task stayed in Focus"
 "$HQ" set T-002 status=active >/dev/null; "$HQ" focus --json | python3 -c 'import json,sys; assert "T-002" in json.load(sys.stdin)["ids"]' && ok "reopened, it is back in Focus" || fail "a reopened task did not come back to Focus"
-"$HQ" focus add T-001 >/dev/null; python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d=={"focus":["T-001","T-002"]}, d' "$T/root/focus.json" && ok "Focus is saved as one list, not per day"
+"$HQ" focus add T-001 >/dev/null; python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["focus"]==["T-001","T-002"] and "days" not in d, d' "$T/root/focus.json" && ok "Focus is saved as one list, not per day"
 "$HQ" board --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["focus"]["ids"]==["T-001","T-002"]' && ok "board --json includes Focus"
+# The command line of it: aside until a day, the marks of the board, something to review.
+"$HQ" focus park T-002 --how date --until 2999-01-04 >/dev/null; "$HQ" focus | tr -d '\r' | grep -q "T-002.*2999-01-04" \
+  && "$HQ" board --json | python3 -c 'import json,sys; f=json.load(sys.stdin)["focus"]; assert f["ids"]==["T-001"] and f["parked"]["T-002"]["until"]=="2999-01-04" and f["max"]==5, f' && ok "hq focus park: out of Focus until a day" || fail "focus park: $("$HQ" focus)"
+rc=0; "$HQ" focus park T-001 --how date --until 2000-01-01 2>/dev/null || rc=$?; [ "$rc" = 1 ] && ok "a day gone by is refused" || fail "focus park in the past"
+"$HQ" focus add T-002 >/dev/null; cp "$T/root/focus.json" "$T/focus.keep"; RVT="$("$HQ" intake add "Read the handbook" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["task"])' | tr -d '\r')"
+"$HQ" board --json | python3 -c 'import json,sys; d=json.load(sys.stdin); t={x["id"]:x for x in d["tasks"]}; assert t[sys.argv[1]]["review"]=="other" and t["T-001"]["review"]=="" and sys.argv[1] not in d["focus"]["ids"], d["focus"]' "$RVT" \
+  && ok "hq intake add: a card to review, not in Focus" || fail "intake add $RVT"
+[ -n "$RVT" ] && rm -rf "$T/root/tasks/$RVT"-*; cp "$T/focus.keep" "$T/root/focus.json"
 "$HQ" set T-001 status=waiting-on-me "next=pick a dataset"
 "$HQ" board | grep -q "你: ping Robin" && ok "set + board shows your next todo"
 "$HQ" set T-002 "waiting_on_me=legacy text" && "$HQ" board | grep -q "legacy text" && ok "a leftover waiting_on_me still shows as yours"
@@ -3168,6 +3176,10 @@ while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - 
 LK="$T/look"; mkdir -p "$LK/home/.claude/hq" "$LK/root/tasks"; cp -R "$HOME/.claude/hq/template" "$LK/home/.claude/hq/"
 env HOME="$LK/home" USERPROFILE="$(wp "$LK/home")" HQ_ROOT="$LK/root" python3 "$SRC/tests/test_look.py" "$(dirname "$HQ")/.." > "$LK/out" 2>&1 || { cat "$LK/out"; fail "test_look.py"; }
 while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$LK/out"
+# ---- Focus, what is put aside and what is to be reviewed. The rules in test_focus.py, on an HQ of its own.
+FQ="$T/focus-q"; mkdir -p "$FQ/home/.claude/hq" "$FQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$FQ/home/.claude/hq/"
+env HOME="$FQ/home" USERPROFILE="$(wp "$FQ/home")" HQ_ROOT="$FQ/root" python3 "$SRC/tests/test_focus.py" "$(dirname "$HQ")/.." > "$FQ/out" 2>&1 || { cat "$FQ/out"; fail "test_focus.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$FQ/out"
 # ---- the review queue. The rules in test_review.py, on an HQ of its own.
 RQ="$T/reviews"; mkdir -p "$RQ/home/.claude/hq" "$RQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$RQ/home/.claude/hq/"
 env HOME="$RQ/home" USERPROFILE="$(wp "$RQ/home")" HQ_ROOT="$RQ/root" python3 "$SRC/tests/test_review.py" "$(dirname "$HQ")/.." > "$RQ/out" 2>&1 || { cat "$RQ/out"; fail "test_review.py"; }
@@ -3620,7 +3632,7 @@ ik() { env IK="$IK" PATH="$(pd "$IK/bin"):$PATH" "$HQ" "$@"; }
 printf '### github-review\nrepos: acme/web\nworkdir: %s\nrun: yes\npermissions: skip\n<!-- a note -->\nbogus: 1\ngoal: Look at it.\nNote: carefully\nprompt: Review {url} by {author}.\n\n### Steps\n<keep this>\nKeep it short.\n### jira-filter\nrepos: x\n' "$T/work-rev" | "$HQ" project section rev intake >/dev/null
 "$HQ" project show rev --json | python3 -c '
 import json,sys; i=json.load(sys.stdin)["intake"]; c=i["github-review"]
-assert c["repos"]==["acme/web"] and c["run"] is True and c["permissions"]=="review" and c["done"]=="manual" and c["focus"] is True, c
+assert c["repos"]==["acme/web"] and c["run"] is True and c["permissions"]=="review" and c["done"]=="manual" and c["focus"] is False, c
 assert c["prompt"]=="Review {url} by {author}.\n\n### Steps\n<keep this>\nKeep it short." and c["goal"]=="Look at it.\nNote: carefully", c
 assert len(c["problems"])==1 and "unknown key" in c["problems"][0], c
 assert "makes no tasks yet" in i["jira-filter"]["problems"][0], i' \
@@ -3731,7 +3743,7 @@ ik intake --claude "$IKC" | tail -1 | grep -q "github-review: 5 waiting, 2 new t
 free
 "$HQ" intake queue --json | python3 -c '
 import json,sys; v=json.load(sys.stdin); rows={r["key"]: r for r in v["prs"]}
-assert len(rows)==5 and sum(r["why"]=="card" for r in rows.values())==4 and v["count"]==1 and v["duties"][0]["per_day"]==v["duties"][0]["today"]==6, v
+assert len(rows)==5 and sum(r["why"]=="card" for r in rows.values())==4 and v["duties"][0]["per_day"]==v["duties"][0]["today"]==6, v
 assert [r["held"] for r in rows.values() if r["why"]=="first"]==["cap"], rows' && "$HQ" intake queue | grep -q "^Yours (5)" && "$HQ" board --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["reviews"]["prs"])==5' \
   && ok "hq intake queue: the PRs by whose move it is, on the board too" || fail "intake queue: $("$HQ" intake queue --json)"
 "$HQ" intake set rev per_day=20 ask_over=0 >/dev/null && "$HQ" project show rev --json | python3 -c 'import json,sys; c=json.load(sys.stdin)["intake"]["github-review"]; assert c["per_day"]==20 and c["ask_over"]==0 and c["prompt"].endswith("Keep it short."), c' \

@@ -8,7 +8,7 @@ from .core import atomic_write, card_lock, die, now_iso, OPEN_STATUSES, TODO_RE
 from .sessions import load_state, save_state, state_lock
 from .cards import append_log, find_card, parse_card, parse_frontmatter, set_fields
 from .asks import append_event, read_asks
-from .focus import focus_add, load_focus, new_card, save_focus
+from .focus import focus_add, focus_swap, new_card, review_kind
 
 
 # ---------------------------------------------------------------- continue
@@ -196,7 +196,7 @@ def continue_task(card, title=None):
             fields["waits"] = list(old["waits"])
         if old.get("next"):
             fields["next"] = old["next"]
-        for k in ("intake", "intake_key", "intake_done"):    # still the same piece of work that came in
+        for k in ("intake", "intake_key", "intake_done", "review"):    # still the same piece of work that came in
             if old.get(k):
                 fields[k] = old[k]
         if old.get("status") != "active":
@@ -214,11 +214,8 @@ def continue_task(card, title=None):
     set_fields(card, {"status": "done", "next": f"continued in {tid}", "closing": None, "watch": None, "waits": None})
     from .watch import carry_watch
     carry_watch(old["id"], tid)
-    # Focus: the new card takes the old one's place.
-    f = load_focus()
-    if old["id"] in f:
-        save_focus([tid if i == old["id"] else i for i in f])
-    else:
+    # Focus: the new card takes the old one's place, put aside if that was; one to review stays out of it.
+    if not focus_swap(old["id"], tid) and not review_kind(old):
         focus_add([tid])
     # Live sessions on the old card move to the new one; their next prompt tells them.
     moved = []

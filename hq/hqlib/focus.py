@@ -1,19 +1,23 @@
 """focus"""
+from contextlib import contextmanager
 from .compat import fcntl
 import json
 import os
 import re
+import shutil
+import sys
 
 from .core import (
     atomic_write, card_lock, HOME_DIR, hq_root, load_json, LOCK_DIR, OPEN_STATUSES, slugify, tasks_dir,
-    today,
+    read_text, today,
 )
 from .cards import append_log, card_paths, check_category, ensure_listed, parse_card, set_fields
 from .projects import ensure_project, project_for_dirs
 
 
 # ---------------------------------------------------------------- focus
-# <root>/focus.json: {"focus": ["T-062", "T-003", ...]} — the tasks kept in view, in order.
+# <root>/focus.json: {"focus": ["T-062", "T-003", ...]} — the tasks being pushed on, in order — and what
+# aside.py keeps beside it: "parked" (the tasks put aside, and how each comes back), "back", "held", "max".
 def focus_path():
     return os.path.join(hq_root(), "focus.json")
 
@@ -37,12 +41,54 @@ def load_focus():
     return out
 
 
-def save_focus(ids):
-    atomic_write(focus_path(), json.dumps({"focus": list(dict.fromkeys(ids))}, ensure_ascii=False, indent=1) + "\n")
+def focus_damaged():
+    """Whether focus.json is there but isn't what HQ writes (half of a merge, say): it reads as empty."""
+    try:
+        return not isinstance(json.loads(read_text(focus_path())), dict)
+    except OSError:
+        return os.path.exists(focus_path())
+    except ValueError:
+        return True
+
+
+@contextmanager
+def focus_edit():
+    """focus.json for one read-change-write, under its lock; written only when something changed.
+    A task is in Focus or put aside, never both: Focus wins. A damaged file is kept beside the new one."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(os.path.join(LOCK_DIR, "focus.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            was = load_json(focus_path(), {})
+            f = load_json(focus_path(), {})     # (a copy of its own: what is inside changes in place)
+            f = {k: v for k, v in f.items() if k != "days"} if isinstance(f, dict) else {}
+            f["focus"] = load_focus()
+            yield f
+            f["focus"] = list(dict.fromkeys(f["focus"]))
+            for part in ("parked", "back", "held"):
+                if isinstance(f.get(part), dict):
+                    f[part] = {k: v for k, v in f[part].items() if (k in f["focus"]) != (part == "parked")}
+            if f != was:
+                if focus_damaged():
+                    shutil.copyfile(focus_path(), focus_path() + ".damaged")
+                    print(f"focus.json couldn't be read: what was in it is in {focus_path()}.damaged", file=sys.stderr)
+                atomic_write(focus_path(), json.dumps(f, ensure_ascii=False, indent=1) + "\n")
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def focus_part(f, name):
+    """`parked`, `back` or `held` of focus.json: {task: …}."""
+    if not isinstance(f.get(name), dict):
+        f[name] = {}
+    return f[name]
 
 
 def focus_state():
-    ids = load_focus()
+    """For the board: the open tasks in Focus, those put aside, those that came back by themselves, and
+    how many Focus is meant to hold."""
+    f, ids = load_json(focus_path(), {}), load_focus()
+    f = f if isinstance(f, dict) else {}
     status = {}
     for p in card_paths():
         m = parse_card(p)
@@ -51,12 +97,47 @@ def focus_state():
     # that no longer exists is dropped.
     ids = [i for i in ids if status.get(i) in OPEN_STATUSES]
     # "today" / "last_day" / "carry" are kept for older readers; there is no daily list any more.
-    return {"ids": ids, "today": today(), "last_day": None, "carry": []}
+    parked = {i: p for i, p in focus_part(f, "parked").items() if status.get(i) in OPEN_STATUSES and i not in ids and isinstance(p, dict)}
+    return {"ids": ids, "today": today(), "last_day": None, "carry": [], "max": focus_max(f), "parked": parked,
+            "back": {i: b for i, b in focus_part(f, "back").items() if i in ids}}
+
+
+FOCUS_MAX = 5
+
+
+def focus_max(f):
+    n = f.get("max")
+    return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 20 else FOCUS_MAX
 
 
 def focus_add(ids):
-    cur = load_focus()
-    save_focus(cur + [i for i in ids if i not in cur])
+    with focus_edit() as f:
+        f["focus"] += [i for i in ids if i not in f["focus"]]
+
+
+def focus_swap(old, new):
+    """`new` takes the place of `old`: in Focus, or put aside as it was. False when it was in neither."""
+    with focus_edit() as f:
+        parked = focus_part(f, "parked")
+        if old in f["focus"]:
+            f["focus"] = [new if i == old else i for i in f["focus"]]
+        elif old in parked:
+            parked[new] = parked.pop(old)
+        else:
+            return False
+    return True
+
+
+def review_kind(m):
+    """What a card asks the user to look at for somebody else: "pr", "doc" or "other"; "" for work of
+    their own. Its `review:` line says, else a card the review queue made is one."""
+    v = str(m.get("review") or "").strip().lower()
+    if v in REVIEW_KINDS:
+        return v
+    return "pr" if not v and m.get("intake") == "github-review" else ""
+
+
+REVIEW_KINDS = ("pr", "doc", "other")
 
 
 def set_card_goal(card, text):

@@ -1,3 +1,4 @@
+import ClaudePetCore
 import Foundation
 
 /// What the pet needs from HQ (the task board), read straight from its files: which task each
@@ -12,6 +13,8 @@ final class TaskIndex {
         let task: String
         let text: String
         let session: String
+        /// When it was asked, or came back from Later.
+        var at: Date?
     }
 
     struct Snapshot {
@@ -22,6 +25,8 @@ final class TaskIndex {
         /// taskId → status
         var statusByTask: [String: String] = [:]
         var openAsks: [Ask] = []
+        /// Those that want the user now: not the ones of a task put aside while they were open.
+        var asksForYou: [Ask] = []
         var focusToday: [String] = []
         /// Open tasks from the last day that had picks, not yet on today's list.
         var carry: [String] = []
@@ -82,7 +87,10 @@ final class TaskIndex {
 
         // The Focus list (hq keeps it until you take a task off). An older per-day file reads as
         // its latest day's list, as hq reads it.
-        if let focus = json(URL(fileURLWithPath: rootPath).appending(path: "focus.json")) as? [String: Any] {
+        let focusFile = json(URL(fileURLWithPath: rootPath).appending(path: "focus.json"))
+        let quiet = AsideAsks.quiet(focus: focusFile, asks: snap.openAsks.map { ($0.task, $0.at) })
+        snap.asksForYou = snap.openAsks.filter { !quiet.contains($0.task) }
+        if let focus = focusFile as? [String: Any] {
             if let list = focus["focus"] as? [String] {
                 snap.focusToday = list
             } else if let days = focus["days"] as? [String: [String]], let last = days.keys.max() {
@@ -130,7 +138,8 @@ final class TaskIndex {
                   let id = e["id"] as? String else { continue }
             switch e["type"] as? String {
             case "open":
-                let ask = Ask(id: id, task: task, text: e["text"] as? String ?? "", session: e["session"] as? String ?? "")
+                let ask = Ask(id: id, task: task, text: e["text"] as? String ?? "", session: e["session"] as? String ?? "",
+                              at: (e["ts"] as? String).flatMap(AsideAsks.date))
                 open[id] = ask
                 seen[id] = ask
                 order.append(id)
@@ -143,7 +152,7 @@ final class TaskIndex {
             case "snooze":
                 // "Later" on the board: still open, but out of the badge until it comes back.
                 let until = (e["until"] as? String).flatMap(Self.localTime)
-                if let until, until > Date() { open[id] = nil } else if open[id] == nil, let a = seen[id], !resolved.contains(id) { open[id] = a }
+                if let until, until > Date() { open[id] = nil } else if var a = seen[id], !resolved.contains(id) { a.at = until ?? a.at; open[id] = a }
             default:
                 break
             }

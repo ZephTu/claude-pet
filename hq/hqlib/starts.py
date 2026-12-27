@@ -7,7 +7,7 @@ import time
 
 from .core import atomic_write, card_lock, die, hq_root, load_json, LOCK_DIR, now_iso, OPEN_STATUSES, ts_seconds
 from .cards import append_log, find_card, parse_card, set_fields
-from .focus import focus_add
+from .focus import focus_add, review_kind
 from .projects import load_projects
 
 START_WITHIN = 30 * 60      # seconds: older than this, nobody is waiting for it any more
@@ -71,7 +71,7 @@ def ask_start(path, src, next_="", what="", timetable=False, focus=True):
         if not _change(add):
             return ""
         append_log(path, f"a session was asked for by {src}", touch=False)
-    if focus:
+    if focus and not review_kind(meta):
         focus_add([tid])            # to be worked on now: where its session shows
     return ""
 

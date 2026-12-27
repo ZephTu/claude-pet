@@ -1061,7 +1061,7 @@ def project_intake(text):
         if "prompt" in c:
             c["prompt"] = c["prompt"].strip()
         c["repos"] = [r for r in re.split(r"[\s,，]+", c.get("repos", "")) if r]
-        for k, default in (("run", False), ("focus", True)):
+        for k, default in (("run", False), ("focus", False)):
             v = str(c.get(k, "")).strip().lower()
             if v and v not in INTAKE_YES + INTAKE_NO:
                 c["problems"].append(f"{k}: yes or no (got {v!r})")

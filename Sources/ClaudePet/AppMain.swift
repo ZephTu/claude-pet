@@ -486,7 +486,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
                              context: contextReadings,
                              tasks: hq.taskBySession, taskStatus: hq.statusBySession,
                              clickTarget: clickTarget,
-                             hqAsks: paused ? [] : hq.openAsks.map {
+                             hqAsks: paused ? [] : hq.asksForYou.map {
                                  ["id": $0.id, "task": $0.task, "text": $0.text,
                                   "status": hq.statusByTask[$0.task] ?? ""]
                              },
@@ -499,7 +499,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         let badge = PanelModel.badge(
             needsYou: PanelModel.needsYou(state.sessions)
                 .filter { !Snooze.isSnoozed($0, marks: snoozeMarks, now: now) }.count
-                + (paused ? 0 : hq.openAsks.count)    // questions on the HQ board want an answer too
+                + (paused ? 0 : hq.asksForYou.count)    // questions on the HQ board want an answer too
                 + jobs.unseenFailures,                 // and a scheduled job that failed wants a look
             unreadFinishes: PanelModel.completionRows(unread, live: state.sessions).count)
         bridge?.setBadge(badge)

@@ -175,9 +175,9 @@ function waitRow(t, w, full) {
     ${full ? `<button class="lnk" data-action="watch-drop" data-task="${esc(t.id)}" data-url="${esc(`wait:${w.key}`)}" title="${esc(w.of === "pr" ? T("HQ stops looking, until you review the PR again", "HQ 不再查它，等你再次 review 这个 PR 才重新开始") : T("HQ stops looking and takes it off the card", "HQ 不再查它，并从卡上去掉"))}">${T("Stop waiting", "不等了")}</button>` : ""}</div>`;
 }
 // On Needs you: news, for you to have looked at or not.
-const freshWaits = () => tasks().filter((t) => isOpen(t) && t.id !== secId()).flatMap((t) => waitNews(t).map((w) => [t, w]));
+const freshWaits = () => inPlay().filter((t) => isOpen(t) && t.id !== secId()).flatMap((t) => waitNews(t).map((w) => [t, w]));
 // A task whose PRs are all merged or closed, with nothing left on its card: close it, or say there is more.
-const freshWraps = () => tasks().filter(isOpen).flatMap((t) => watched(t).filter((w) => w.kind === "wrap" && untold(w)).map((w) => [t, w]));
+const freshWraps = () => inPlay().filter(isOpen).flatMap((t) => watched(t).filter((w) => w.kind === "wrap" && untold(w)).map((w) => [t, w]));
 function wrapRow(t, w) {
   return `<div class="wrow ok"><span class="dot"></span><div class="w-t">${T("Ready to close: ", "可以收尾了：")}${esc(watchWords(w)[1])}<small>${w.name ? `${T("Its next step says: ", "“下一步”写着：")}${esc(w.name)}` : ""}</small>
     <div class="w-acts"><button class="btn small" data-action="wrap-close" data-task="${esc(t.id)}">${T("Close the task", "关掉这张卡")}</button>${wakeButton(t, w)}<button class="lnk" data-action="hp-dismiss" data-id="${esc(w.key)}">${T("Not done yet", "还有事")}</button></div></div></div>`;

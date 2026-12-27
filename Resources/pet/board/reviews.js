@@ -1,14 +1,19 @@
-// The duty officer's review queue on the Helpers page (hqlib/review.py works it out): every open PR the
-// user is asked to review or has reviewed, by whose move it is. hq reads GitHub every 10 minutes; what
-// is here comes with the board, and so do the rules its reviews go by (hqlib/memory.py). Nothing here posts
-// on GitHub: a review is posted from its card (messages.js, mxReview).
-// Loaded after helpers.js and uses its rows, and those of board.js, projects.js and settle.js.
-const rq = { busy: new Set(), left: false };
+// The To review page: what others ask the user to look at, by whose move it is. The PRs come from the
+// duty officer's queue (hqlib/review.py: every open PR the user is asked to review or has reviewed; hq
+// reads GitHub every 10 minutes); documents and the rest are cards marked for it (`review:` on the card,
+// hqlib/toreview.py). The queue's settings, and the rules its reviews go by (hqlib/memory.py), are on the
+// Helpers page. Nothing here posts on GitHub: a review is posted from its card (messages.js, mxReview).
+// Loaded after helpers.js and uses its rows, and those of board.js, projects.js, settle.js and today.js.
+const rq = { busy: new Set(), left: false, adding: false, show: "all" };
 
 const reviews = () => (ui.board || {}).reviews || null;
-const reviewCount = () => ((intakeJob() || { enabled: true }).enabled && (reviews() || {}).count) || 0;
-const reviewsYours = () => list((reviews() || {}).prs).filter((r) => r.group === "yours" && r.held !== "busy").length;
+// In line for its first look, which HQ starts by itself: nothing for the user to do (with the scan off, nothing starts).
+const rqInLine = (r) => r.group === "yours" && r.held === "busy" && Boolean((intakeJob() || {}).enabled);
+const reviewsYours = () => list((reviews() || {}).prs).filter((r) => r.group === "yours" && !rqInLine(r)).length;
 const rqBtn = (r, act, label, cls = "") => `<button class="btn small ${cls}" data-action="rv-${act}" data-key="${esc(r.key)}" ${rq.busy.has(r.key) ? "disabled" : ""}>${rq.busy.has(r.key) ? T("Starting…", "正在开…") : label}</button>`;
+const rvToday = (attrs) => `<button class="lnk" data-action="rv-today" ${attrs} title="${T("To be done today: put it in Focus", "今天就要做：放进「今天」")}">${T("Into Focus", "放进今天")}</button>`;
+const RV_KIND = { pr: "PR", doc: T("Doc", "文档"), other: T("Other", "其它") };
+const rvTag = (k) => `<span class="rv-kind ${k}">${RV_KIND[k]}</span>`;
 const rqDay = (iso) => esc(dayWord(localDate(iso)));
 
 // What to say of one PR: [words, needs the user's eye].
@@ -25,7 +30,7 @@ function rqWords(r, duty) {
     said.push(T("Since you looked: ", "你看过之后：") + n.join(T(", ", "，")) + (r.at ? T(` (last ${rqDay(r.at)})`, `（最近是${rqDay(r.at)}）`) : ""));
   }
   if (r.why === "first") {
-    const held = r.held === "busy" && !(intakeJob() || {}).enabled ? "" : r.held;       // (no scan, no turn)
+    const held = r.held === "busy" && !rqInLine(r) ? "" : r.held;       // (no scan, no turn)
     said.push({ big: T(`Changes more than ${duty.ask_over} lines: starts when you say`, `改动超过 ${duty.ask_over} 行，等你点`), cap: T("Today's number is used up", "今天的次数用完了，等你点"),
       week: T("90% of the week's quota is used: starts when you say", "本周额度已用 90%，等你点"), busy: T("Its turn comes at one of the next scans", "排队中，轮到了自动开始"),
       unread: T("GitHub didn't say enough; asked again at the next scan", "GitHub 没读全，下次再看") }[held]
@@ -42,36 +47,89 @@ function rqRow(r, duty) {
   const open = t ? `<button class="btn small ${r.why === "answer" ? "primary" : ""}" data-action="goto" data-task="${esc(r.task)}">${r.why === "answer" ? T("See its findings", "看结论") : T("Open the card", "打开卡片")}</button>` : "";
   let ctl = "";
   if (r.group === "yours") {
-    ctl = t ? (r.why === "again" && w ? wakeButton(t, w) : "") + open
-      : rqBtn(r, "start", r.why === "again" ? T("Look again", "复查") : T("Look at it", "开始看"), r.held === "busy" ? "" : "primary") + `<button class="lnk" data-action="rv-leave" data-key="${esc(r.key)}" title="${T("Out of the list until its author does something", "先从列表里拿掉，作者有新动静再出现")}">${T("Leave it", "不用管")}</button>`;
+    ctl = t ? (r.why === "again" && w ? wakeButton(t, w) : "") + open + rvToday(`data-task="${esc(r.task)}"`)
+      : rqBtn(r, "start", r.why === "again" ? T("Look again", "复查") : T("Look at it", "开始看"), rqInLine(r) ? "" : "primary") + `${rvToday(`data-key="${esc(r.key)}"`)}<button class="lnk" data-action="rv-leave" data-key="${esc(r.key)}" title="${T("Out of the list until its author does something", "先从列表里拿掉，作者有新动静再出现")}">${T("Leave it", "不用管")}</button>`;
   } else if (r.group === "looking") ctl = open;
   else if (r.group === "author") {
     ctl = r.nudge === "open" ? `<span class="hp-tag">${T("Draft in Messages", "草稿在「消息」里")}</span>` : r.nudge === "sent" ? `<span class="hp-tag">${T("Asked", "催过了")}</span>`
       : r.nudge ? rqBtn(r, "nudge", T("Draft a reminder", "起草催一句")) : "";
   } else ctl = `<button class="lnk" data-action="rv-unleave" data-key="${esc(r.key)}">${T("Bring back", "放回来")}</button>`;
   const [repo, n] = r.key.split("#");
-  return `<div class="hp-row ${r.group === "author" || r.group === "left" ? "rv-dim" : ""}"><div class="hp-t"><a href="${webHref(r.url)}" data-action="link" data-url="${esc(r.url)}" title="${esc(repo)}">#${esc(n)}</a> ${esc(r.title)}
+  return `<div class="hp-row ${r.group === "author" || r.group === "left" ? "rv-dim" : ""}">${rvTag("pr")}<div class="hp-t"><a href="${webHref(r.url)}" data-action="link" data-url="${esc(r.url)}" title="${esc(repo)}">#${esc(n)}</a> ${esc(r.title)}
     <small>${[esc(r.author) + size, ...rqWords(r, duty), ...(t ? [relId(r.task)] : [])].join(" · ")}</small></div>${ctl ? `<span class="hp-ctl">${ctl}</span>` : ""}</div>`;
+}
+
+// A card to review that no PR of the queue stands for: a document, something handed over, several PRs at once.
+function rvCard(t) {
+  const ln = lane(t), g = ln === "run" ? "looking" : ln === "blocked" ? "author" : "yours", asks = openAsks(t), news = waitNews(t)[0], wrap = watched(t).find((w) => w.kind === "wrap" && untold(w));
+  const link = list(t.refs).map((r) => (/https?:\/\/\S+/.exec(String(r)) || [])[0]).find(Boolean);
+  const says = asks.length ? T("Has a question for you", "有问题问你") : news ? esc(waitWords(news)[1]) : wrap ? T("Ready to close", "可以收尾了") : g === "looking" ? T("A session is looking at it", "session 正在看") : esc(t.next || "");
+  const open = (main) => `<button class="btn small ${main ? "primary" : ""}" data-action="goto" data-task="${esc(t.id)}">${T("Open the card", "打开卡片")}</button>`;
+  const ctl = g !== "yours" ? open() : (link && !asks.length && !news && !wrap ? `<button class="btn small primary" data-action="link" data-url="${esc(link)}">${t.review === "pr" ? T("Open the PR", "打开 PR") : T("Open the document", "打开文档")}</button>` : open(true))
+    + `<button class="lnk" data-action="drawer-status" data-task="${esc(t.id)}" data-s="done" title="${T("Reviewed: closes its card", "看完了：关掉这张卡")}">${T("Done", "看完了")}</button>` + rvToday(`data-task="${esc(t.id)}"`);
+  return { kind: t.review, group: g, html: `<div class="hp-row ${g === "author" ? "rv-dim" : ""}">${rvTag(t.review)}<div class="hp-t"><span class="clickable" data-action="goto" data-task="${esc(t.id)}">${esc(t.title)}</span><small>${[says, relId(t.id)].filter(Boolean).join(" · ")}</small></div><span class="hp-ctl">${ctl}</span></div>` };
+}
+const rqDuty = (q, r) => q.duties.find((d) => d.repos.some((x) => x === "*" || x.toLowerCase() === r.key.split("#")[0].toLowerCase())) || q.duties[0];
+/** What is on the page: {rows: [{kind, group, html}], yours, elsewhere}. One in Focus or put aside is there, not here. */
+function reviewItems() {
+  const q = reviews(), rows = [], has = new Set();
+  let yours = 0, elsewhere = 0;
+  for (const r of q ? list(q.prs) : []) {
+    const t = r.task && taskById(r.task);
+    if (t && (focusIds().includes(t.id) || parkedOf(t))) { elsewhere++; continue; }
+    if (t) has.add(t.id);
+    const group = rqInLine(r) ? "looking" : r.group;
+    if (group === "yours") yours++;         // (the tab's number: the filter box doesn't change it)
+    if (filterText() && !(t && taskMatches(t)) && ![r.key, r.title, r.author].join(" ").toLowerCase().includes(filterText())) continue;
+    rows.push({ kind: "pr", group, html: rqRow(r, rqDuty(q, r)) });
+  }
+  for (const t of tasks()) if (toReview(t) && !has.has(t.id)) {
+    const x = rvCard(t);
+    if (x.group === "yours") yours++;
+    if (taskMatches(t)) rows.push(x);
+  }
+  return { rows, yours, elsewhere };
+}
+function renderReviews() {
+  const { rows, elsewhere } = reviewItems(), q = reviews(), shown = rows.filter((r) => rq.show === "all" || r.kind === rq.show);
+  const part = (k, title, none) => { const xs = shown.filter((r) => r.group === k); return xs.length || none ? `<div class="td-h"><b>${title}</b><span class="meta">${xs.length || ""}</span></div>${xs.length ? `<div class="td-box">${xs.map((r) => r.html).join("")}</div>` : `<div class="td-none">${none}</div>`}` : ""; };
+  const left = shown.filter((r) => r.group === "left"), n = (k) => rows.filter((r) => r.group !== "left" && (k === "all" || r.kind === k)).length;
+  return `<div class="vhead"><h1>${T("To review", "待审")}</h1><span class="meta">${T("What others ask you to look at: none of it is in Focus", "别人请你看的都在这里，不进「今天」")}</span><span class="spacer"></span>
+      <button class="btn small ${rq.adding ? "on" : ""}" data-action="rv-adding" aria-expanded="${rq.adding}">${T("＋ Add one", "＋ 加一个")}</button></div>
+    <div class="td-body">${rq.adding ? `<div class="row nowrap rv-add"><input class="note" data-key="rvadd" data-enter="review" value="${esc(draft("rvadd"))}" placeholder="${T("A PR or document link, a few words, or a task's id", "贴 PR 或文档链接，写一句话，或填任务编号")}"><button class="btn small primary" data-action="rv-add" ${rq.busy.has("add") ? "disabled" : ""}>${rq.busy.has("add") ? T("Adding…", "正在加…") : T("Add", "添加")}</button></div>` : ""}
+    <div class="rv-chips">${[["all", T("All", "全部")], ...Object.entries(RV_KIND)].map(([k, name]) => `<button class="qchip ${rq.show === k ? "on" : ""}" aria-pressed="${rq.show === k}" data-action="rv-show" data-k="${k}">${name} ${n(k) || ""}</button>`).join("")}</div>
+    ${part("yours", T("Your move", "该你看"), T("Nothing for you to look at.", "没有要你看的。"))}
+    ${part("looking", T("A session is looking, or will", "session 在看，或排着队"))}
+    ${part("author", T("Waiting for the others", "等对方"))}
+    ${left.length ? `<button class="lnk rv-left" data-action="rv-left">${rq.left ? T("Hide those left alone", "收起不用管的") : T(`${left.length} left alone`, `不用管的 ${left.length} 个`)}</button>${rq.left ? `<div class="td-box">${left.map((r) => r.html).join("")}</div>` : ""}` : ""}
+    <p class="meta td-note">${[elsewhere ? T(`${elsewhere} PR${elsewhere === 1 ? "" : "s"} with a task that is in Focus or put aside: not listed here.`, `另有 ${elsewhere} 个 PR 跟着「今天」或「先放着」里的任务，不在这里列。`) : "",
+      q ? (q.at ? T(`GitHub read ${ago(q.at)}.`, `GitHub ${ago(q.at)}看过。`) : "") : T("PRs come in by themselves once a duty takes them in: see Duty officer under Helpers.", "让职责接 PR 以后，请你 review 的会自己进来：见「帮手 → 值班员」。")].filter(Boolean).join(" ")}</p></div>`;
+}
+/** A link, some words or a task's id, onto the page. */
+async function addReview(text) {
+  text = String(text || "").trim();
+  if (!text) return toast(T("Paste a link or write a few words", "贴个链接，或写一句话"), true);
+  if (rq.busy.has("add")) return;
+  rq.busy.add("add");
+  render();
+  try {
+    const r = await apiObj("review-do", { action: "add", key: text, lang: LANG });
+    if (draft("rvadd").trim() === text) { delete ui.drafts.rvadd; saveDrafts(); }
+    toast(r.listed ? T("It is in the list already", "它已经在列表里了") : r.existing ? T(`${r.task} is on To review now`, `${r.task} 移到「待审」了`) : T(`Added: ${r.task}`, `加好了：${r.task}`));
+  } catch (e) { toast(String(e.message || e), true); } finally { rq.busy.delete("add"); render(); refresh(true); }
 }
 
 function reviewPanel() {
   const q = reviews(), j = intakeJob(), on = Boolean(j && j.enabled), noRunner = (jui.data || {}).runner === false;
   if (!q) return hpNote(T("No duty takes these in. Switch GitHub reviews on in a duty's page, under How work comes in, and name the repositories.", "还没有职责接这个。在职责页的「来活方式」里打开 GitHub review，写上仓库。"));
-  const last = j ? lastReal(j) : null, repos = [...new Set(q.duties.flatMap((d) => d.repos))], rows = list(q.prs);
-  const dutyOf = (r) => q.duties.find((d) => d.repos.some((x) => x === "*" || x.toLowerCase() === r.key.split("#")[0].toLowerCase())) || q.duties[0];
-  const group = (k) => rows.filter((r) => r.group === k);
-  const part = (k, title, none) => { const xs = group(k); return xs.length || none ? hpHead(title, xs.length) + (xs.map((r) => rqRow(r, dutyOf(r))).join("") || hpNote(none)) : ""; };
+  const last = j ? lastReal(j) : null, repos = [...new Set(q.duties.flatMap((d) => d.repos))], n = reviewsYours();
   const when = j && j.running ? T("looking now…", "正在看…") : q.at ? T(`last ${ago(q.at)}`, `上次 ${ago(q.at)}`) : T("not looked yet", "还没看过");
   const bad = last && isFail(last) ? `<br><span class="hp-bad">${esc(last.summary || T("The last look failed", "上次没看成"))}</span>` : "";
   const now = `<button class="btn small" data-action="rv-scan" ${j && j.running || rq.busy.has("scan") ? "disabled" : ""}>${T("Look now", "现在看一次")}</button>`;
   const watch = T("Watch GitHub", "盯着 GitHub");
-  const left = group("left");
   return `<div class="hp-row"><div class="hp-t"><b>${watch}</b> · ${esc(repos.join(", ").replace("*", T("any repository", "所有仓库")))}<small>${noRunner ? T("Only when you click: nothing runs on a timetable here", "只在你点的时候看：这里跑不了定时任务") : on ? T("Every 10 minutes, by rule: no model", "每 10 分钟一次，按规则算，不用模型") : T("Off: nothing is looked up, and no session starts", "关着：不查 GitHub，也不开 session")} · ${when}${bad}</small></div>
       <span class="hp-ctl">${now}${noRunner ? "" : hpSwitch(watch, on, `data-action="p-intake-job" data-on="${on ? "" : "1"}"`)}</span></div>
-    ${q.at ? `${part("yours", T("Your move", "该你动"), T("Nothing: no PR waits for you.", "没有：没有 PR 在等你。"))}
-    ${part("looking", T("Being looked at", "它在看"))}
-    ${part("author", T("Waiting for the author", "等作者"))}
-    ${left.length ? `<div class="hp-row"><button class="lnk" data-action="rv-left">${rq.left ? T("Hide those left alone", "收起不用管的") : T(`${left.length} left alone`, `不用管的 ${left.length} 个`)}</button></div>${rq.left ? left.map((r) => rqRow(r, dutyOf(r))).join("") : ""}` : ""}` : ""}
+    ${hpRow(n ? T(`${n} PR${n === 1 ? "" : "s"} for you to look at`, `有 ${n} 个 PR 该你看`) : T("No PR waits for you", "没有 PR 在等你"), T("They are on the To review page, with the documents", "都在「待审」页，和文档放在一起"), `<button class="btn small" data-action="mode" data-m="review">${T("To review", "去看")}</button>`)}
     ${q.duties.map((d) => rqMemory(d) + rqSettings(d)).join("")}`;
 }
 
@@ -95,7 +153,7 @@ function rqSettings(d) {
   return `${hpHead(T("How it works", "怎么做"))}
     <div class="hp-row"><div class="hp-t">${esc((p || {}).title || d.name)}<small>${T("The duty whose cards these become; the prompt and the folder are set there", "建的卡归在这项职责；提示词和工作目录在那里改")}</small>${problems.map((x) => `<small class="hp-bad">${esc(x)}</small>`).join("")}</div><button class="btn small" data-action="p-open" data-p="${esc(d.name)}">${T("Open", "打开")}</button></div>
     ${hpRow(auto, T("A card and a session for each new PR. Off: they are only listed, and you start each", "每个新 PR 建一张卡，开一个 session。关掉就只列出来，由你一个个点"), set(auto, d.run, "run", d.run ? "no" : "yes"))}
-    ${d.run ? hpRow(big, T("They wait under Your move", "留在「该你动」里等你点"), set(big, Boolean(d.ask_over), "ask_over", d.ask_over ? 0 : 1000))
+    ${d.run ? hpRow(big, T("They wait on the To review page, under Your move", "留在「待审」的「该你看」里等你点"), set(big, Boolean(d.ask_over), "ask_over", d.ask_over ? 0 : 1000))
       + hpRow(T("At most this many a day by itself", "一天最多自动看几个"), T(`${d.today || 0} today. Two at a time`, `今天已经看了 ${d.today || 0} 个。同时最多 2 个`) + ((jui.data || {}).runner === false ? "" : T("; none once 90% of the week's quota is used", "；本周额度用到 90% 就停")), `<span class="hp-ctl rv-step">${step(d.per_day - 1, "−", T("One fewer", "少一个"))}<b>${d.per_day}</b>${step(d.per_day + 1, "＋", T("One more", "多一个"))}</span>`) : ""}
     ${hpRow(T("When the author has changed something", "作者改完以后"), T("It is only listed: you say whether to look again", "只列出来，要不要复查由你点"), "")}
     ${hpRow(T("What it never does by itself", "不会自己做的"), T("Comment, approve, merge or push. It asks on the card first", "发评论、批准、合并、推代码。都先在卡上问你"), "")}`;
@@ -104,6 +162,10 @@ function rqSettings(d) {
 async function reviewAction(d) {
   const act = d.action.slice(3);
   if (act === "left") { rq.left = !rq.left; return render(); }
+  if (act === "show") { rq.show = d.k; return render(); }
+  if (act === "adding") { rq.adding = !rq.adding; render(); const el = $('[data-key="rvadd"]'); if (el) el.focus(); return; }
+  if (act === "add") return addReview(draft("rvadd"));
+  if (act === "today" && d.task) return focusWant(d.task);
   const mark = act === "scan" ? "scan" : act === "forget" ? d.set : d.key || d.p;
   if (rq.busy.has(mark)) return;
   rq.busy.add(mark);
@@ -116,6 +178,10 @@ async function reviewAction(d) {
       const r = await startSession("review-do", { action: "start", key: d.key, lang: LANG });
       if (r.cancelled) return;
       if (r.error) toast(r.error, true); else toast(r.existing ? T(`${r.task} has it already`, `${r.task} 已经在管这个 PR`) : T(`${r.task}: a session has started on it`, `${r.task}：session 开始看了`));
+    } else if (act === "today") {              // no card yet: one is made, with no session
+      const r = await apiObj("review-do", { action: "card", key: d.key, lang: LANG });
+      await refresh();
+      focusWant(r.task);
     } else if (act === "nudge") {
       const r = await apiObj("review-do", { action: "nudge", key: d.key });
       if (r.text) await copyText(r.text, T("Reminder copied: paste it where you talk to them", "催一句的话已复制，粘贴给对方就行")); else toast(T("Drafted on the Messages page: nothing is sent until you do", "起草好了，在「消息」里；你点了才会发"));

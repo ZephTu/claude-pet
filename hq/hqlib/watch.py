@@ -710,6 +710,13 @@ def cmd_watch(args):
                     r = r and w and (r[0] + w[0], r[1] + w[1]) or r
                 except Exception as e:
                     (r or ([], 0))[0].append(f"waits: {type(e).__name__}: {e}")
+            if r is not None:       # what it found brings tasks put aside back into Focus
+                from .aside import focus_settle
+                try:
+                    metas = [parse_card(p) for p in card_paths()]
+                    focus_settle(metas, watch_view(metas))
+                except Exception as e:
+                    r[0].append(f"focus: {type(e).__name__}: {e}")
         out = {"busy": r is None, "errors": r[0] if r else [], "asked": r[1] if r else 0, "tell": claim(to_tell(args.lang, skip)),
                "say": [] if r is None else to_say(args.lang, skip)}      # (busy: the program ignores the rest)
         if args.json:

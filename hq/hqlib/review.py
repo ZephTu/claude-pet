@@ -18,7 +18,6 @@ REVIEW_SOURCE = "github-review"
 REVIEW_AT_ONCE = 2          # first looks at a time: each is a session with subagents of its own
 REVIEW_WEEK_PCT = 90        # of the week's quota used, no first look starts by itself (the job guards' default)
 REVIEW_STARTING = 600       # a session this new may not be seen running yet
-REVIEW_FRESH = 7200         # a queue older than this is not counted on the board's tab
 REVIEW_ASK_AFTER = 3 * 86400        # an author quiet for this long may be asked
 REVIEW_LEFT_DAYS = 30       # a PR gone from the queue (a draft for a while, say) is still left alone this long
 QUEUE_FIELDS = {"title", "url", "author", "name", "added", "deleted", "lines", "head", "commits", "replies"}
@@ -196,9 +195,12 @@ def key_url(key):
 def _asks_about(m, key):
     """Whether an open question on the card is about this PR: any, on the card made for it."""
     from .asks import read_asks
+    from .focus import review_kind
     asks = [a for a in (m["asks"] if "asks" in m else read_asks(m["dir"])) if a.get("state") == "open"]
     if str(m.get("intake_key") or "").lower() == key.lower():
         return bool(asks)
+    if review_kind(m) and any(not re.search(r"(?:#|pull/|\bPR )\d", str(a.get("text") or ""), re.I) for a in asks):
+        return True         # one that names no PR, on a card there only to review it
     return any(re.search(rf"(?:#|pull/|\bPR ){key.rsplit('#', 1)[1]}(?!\d)", str(a.get("text") or ""), re.I) for a in asks)
 
 
@@ -237,7 +239,7 @@ def place(f, key, card, wait, item, closed, held, left, looked=None, draft=None)
 
 
 def review_view(metas, watching):
-    """For the board: {at, count, prs: [rows], duties: [{name, settings}], today}. None without a duty for it."""
+    """For the board: {at, prs: [rows], duties: [{name, settings}], today}. None without a duty for it."""
     from .intake import card_closed_at, intake_duties, intake_state, repo_matches
     from .memory import memory_view
     from .messages import draft_open, msg_state
@@ -281,10 +283,7 @@ def review_view(metas, watching):
         rows.append({k: v for k, v in dict(row, **more).items() if v})
     order = {"yours": 0, "looking": 1, "author": 2, "left": 3}
     rows.sort(key=lambda r: (order[r["group"]], ["answer", "card", "again", "first", ""].index(r.get("why", "")), -_secs(r.get("at") or r.get("mine") or r.get("asked"))))
-    fresh = q["at"] and time.time() - _secs(q["at"]) < REVIEW_FRESH
     return {"at": q["at"], "prs": rows,
-            # Those with a card show on it already; one that starts by itself needs nobody.
-            "count": sum(1 for r in rows if r["group"] == "yours" and not r.get("task") and r.get("held") != "busy") if fresh else 0,
             "duties": [{"name": d["name"], "repos": c["repos"], "today": started_today(st, d["name"]), **memory_view(d), **{k: c[k] for k in ("run", "ask_over", "per_day")}} for d, c in duties]}
 
 

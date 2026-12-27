@@ -1,5 +1,5 @@
-// The duty officer's review queue on the Helpers page (Resources/pet/board/reviews.js), run with a
-// stand-in for the rest of the board: which buttons a PR gets, and what each sends.
+// The To review page and the duty officer's review settings (Resources/pet/board/reviews.js), run with a
+// stand-in for the rest of the board: what is on the page, which buttons a row gets, and what each sends.
 //   cd windows; node --test test/
 "use strict";
 
@@ -12,13 +12,15 @@ const vm = require("vm");
 const SRC = path.join(__dirname, "..", "..", "Resources", "pet", "board", "reviews.js");
 const row = (n, group, more) => ({ key: `o/r#${n}`, url: `https://github.com/o/r/pull/${n}`, title: `PR <${n}>`, author: "Ann", group, added: 5, deleted: 1, ...more });
 
-function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, waits = [] } = {}) {
+function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, waits = [], tasks = [], focus = [], parked = [] } = {}) {
   const sent = [], toasts = [], copied = [];
   const g = {
     LANG: "en", T: (en) => en, esc: (s) => String(s).replace(/</g, "&lt;").replace(/"/g, "&quot;"), list: (x) => (Array.isArray(x) ? x : []),
     ui: { board: { reviews: { at: "2026-01-01T00:00:00Z", prs, count: 2, duties: [{ name: "team", today: 1, repos: ["o/r"], run: true, ask_over: 1000, per_day: 6, ...duty }] } } },
     jui: { data: { runner } }, intakeJob: () => ({ enabled, runs: [] }), lastReal: () => null, isFail: () => false, ago: () => "1m ago", dayWord: (d) => d, localDate: (d) => d,
-    taskById: (id) => ({ id }), watched: () => waits, wakeButton: (t, w) => `<wake ${t.id}>`, relId: (id) => id, webHref: (u) => u,
+    tasks: () => tasks, taskById: (id) => tasks.find((t) => t.id === id) || { id }, focusIds: () => focus, parkedOf: (t) => parked.includes(t.id), toReview: (t) => Boolean(t.review) && !focus.includes(t.id) && !parked.includes(t.id),
+    filterText: () => "", taskMatches: () => true, lane: (t) => t.lane, openAsks: () => [], waitNews: () => [], untold: () => true, draft: () => "", saveDrafts() {}, focusWant: (id) => sent.push(["want", id]), $: () => null,
+    watched: () => waits, wakeButton: (t, w) => `<wake ${t.id}>`, relId: (id) => id, webHref: (u) => u,
     projectByName: () => ({ name: "team", title: "Team", intake: {} }), hpHead: (t, n) => `<h>${t} ${n ?? ""}</h>`, hpNote: (t) => `<note>${t}</note>`, hpRow: (a, b, c) => `<row>${a}|${b}|${c}</row>`,
     hpSwitch: (l, on, act) => `<sw ${on} ${act}>`, render() {}, refresh() {}, toast: (m, bad) => toasts.push([m, Boolean(bad)]), copyText: async (t) => copied.push(t),
     api: async (op, b) => { sent.push([op, b && { ...b }]); if (reply.error) throw new Error(reply.error); },
@@ -26,7 +28,7 @@ function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, wait
   };
   vm.createContext(g);
   vm.runInContext(fs.readFileSync(SRC, "utf8"), g);
-  return { sent, toasts, copied, html: () => vm.runInContext("reviewPanel()", g), g, count: () => vm.runInContext("reviewCount()", g) };
+  return { sent, toasts, copied, html: () => vm.runInContext("reviewPanel()", g), page: () => vm.runInContext("renderReviews()", g), g, count: () => vm.runInContext("reviewItems().yours", g) };
 }
 const make = (...a) => { const b = board(...a); b.act = vm.runInContext("reviewAction", b.g); return b; };
 
@@ -34,7 +36,7 @@ test("each PR has the button for whose move it is", () => {
   const h = make([
     row(1, "yours", { why: "answer", task: "T-1" }), row(2, "yours", { why: "again", commits: 2, replied: 1, at: "d" }), row(3, "yours", { why: "first", held: "big" }),
     row(4, "looking", { task: "T-4" }), row(5, "author", { mine: "d", nudge: "may" }), row(6, "author", { mine: "d" }), row(7, "author", { mine: "d", nudge: "open" }), row(8, "left"),
-  ]).html();
+  ]).page();
   const of = (n) => h.split('<div class="hp-row').find((x) => x.includes(`#${n}</a>`));
   assert.match(of(1), /data-action="goto" data-task="T-1">See its findings/);
   assert.match(of(2), /2 new commits, the author answered/);
@@ -48,11 +50,22 @@ test("each PR has the button for whose move it is", () => {
   assert.match(of(7), /Draft in Messages/);
   assert.strictEqual(of(8), undefined);
   assert.match(h, /1 left alone/);
+  assert.match(of(3), /rv-today" data-key="o\/r#3"/);
+});
+
+test("the filter box changes the rows, not the tab's number", () => {
+  const b = make([row(1, "yours", { why: "first" }), row(2, "yours", { why: "first" })], { tasks: [{ id: "T-7", title: "Doc", review: "doc", lane: "ready", refs: [] }] });
+  assert.strictEqual(b.count(), 3);
+  b.g.filterText = () => "#2";
+  b.g.taskMatches = () => false;
+  assert.strictEqual(b.count(), 3);
+  assert.match(b.page(), /#2<\/a>/);
+  assert.doesNotMatch(b.page(), /#1<\/a>|T-7/);
 });
 
 test("news on a PR a card follows: its own button wakes that session", () => {
   const w = { kind: "wait", key: "https://github.com/o/r/pull/2" };
-  const h = make([row(2, "yours", { why: "again", commits: 1, task: "T-2" })], { waits: [w] }).html();
+  const h = make([row(2, "yours", { why: "again", commits: 1, task: "T-2" })], { waits: [w] }).page();
   assert.match(h, /<wake T-2>/);
   assert.doesNotMatch(h, /rv-start/);
 });
@@ -78,14 +91,12 @@ test("a reminder is a draft, or on the clipboard with Messages off; an error is 
   assert.deepStrictEqual(bad.toasts, [["boom", true]]);
 });
 
-test("without a job runner: scans go straight to hq, and there is no switch; a paused scan isn't counted", async () => {
+test("without a job runner: scans go straight to hq, and there is no switch", async () => {
   const b = make([], { runner: false });
   await b.act({ action: "rv-scan" });
   assert.deepStrictEqual(b.sent, [["review-do", { action: "scan" }]]);
   assert.doesNotMatch(b.html(), /p-intake-job|week's quota/);
   assert.match(make([]).html(), /1 today.*week's quota/s);
-  assert.strictEqual(make([]).count(), 2);
-  assert.strictEqual(make([], { enabled: false }).count(), 0);
 });
 
 test("first looks off: their limits aren't shown", () => {
@@ -101,4 +112,39 @@ test("what it remembers: a proposal asks, a rule can be forgotten, and each butt
   await b.act({ action: "rv-forget", key: "team", set: "Say \"must\" once" });
   assert.deepStrictEqual(b.sent, [["review-do", { action: "remember", key: "M-3" }], ["review-do", { action: "forget", key: "team", set: "Say \"must\" once" }]]);
   assert.match(make([]).html(), /Nothing yet/);
+});
+
+test("one in line for its first look isn't the user's move, unless nothing will start it", () => {
+  const prs = [row(1, "yours", { why: "first", held: "busy" }), row(2, "yours", { why: "first", held: "big" })];
+  const on = make(prs), off = make(prs, { enabled: false });
+  assert.strictEqual(on.count(), 1);
+  assert.match(on.page(), /or will<\/b><span class="meta">1.*#1<.*Its turn comes/s);
+  assert.strictEqual(off.count(), 2);
+  assert.match(on.html(), /1 PR for you to look at/);
+});
+
+test("cards to review sit with the PRs; one in Focus or put aside is not on the page", () => {
+  const doc = { id: "T-1", title: "The <plan>", review: "doc", lane: "ready", refs: ["Plan https://docs.example.com/1"] };
+  const b = make([row(1, "yours", { why: "card", task: "T-4" }), row(2, "yours", { why: "card", task: "T-5" }), row(3, "yours", { why: "first" })], {
+    tasks: [doc, { id: "T-2", title: "Numbers", review: "other", lane: "run" }, { id: "T-3", title: "Plan B", review: "doc", lane: "blocked" }, { id: "T-4", title: "x", review: "pr", lane: "ready" },
+      { id: "T-5", title: "y", review: "pr", lane: "ready" }, { id: "T-6", title: "Mine", review: "", lane: "ready" }], focus: ["T-5"], parked: [] });
+  const h = b.page();
+  assert.strictEqual(b.count(), 3);                            // #1 (and not its card again), #3, the document
+  assert.match(h, /The &lt;plan>/);
+  assert.match(h, /data-action="link" data-url="https:\/\/docs.example.com\/1">Open the document/);
+  assert.match(h, /drawer-status" data-task="T-1" data-s="done"/);
+  assert.match(h, /or will<\/b>.*Numbers.*Waiting for the others<\/b>.*Plan B/s);
+  assert.doesNotMatch(h, /#2<\/a>|Mine/);
+  assert.match(h, /1 PR with a task that is in Focus/);
+});
+
+test("adding one, and putting one in Focus", async () => {
+  const b = make([row(1, "yours", { why: "first" })], { reply: { task: "T-9", kind: "doc" } });
+  await vm.runInContext("addReview", b.g)("  ");
+  await vm.runInContext("addReview", b.g)(" https://docs.example.com/1 ");
+  await b.act({ action: "rv-today", key: "o/r#1" });
+  await b.act({ action: "rv-today", task: "T-3" });
+  assert.deepStrictEqual(b.sent, [["review-do", { action: "add", key: "https://docs.example.com/1", lang: "en" }], ["review-do", { action: "card", key: "o/r#1", lang: "en" }], ["want", "T-9"], ["want", "T-3"]]);
+  assert.match(b.toasts[0][0], /Paste a link/);
+  assert.match(b.toasts[1][0], /Added: T-9/);
 });

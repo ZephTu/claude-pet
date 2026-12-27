@@ -20,7 +20,7 @@ const HELPERS = () => [
   ["secretary", T("Secretary", "秘书"), T("Knows your work", "懂你的脑子"), T("Answers about the board, looks for what was missed", "回答看板上的事、找漏掉的事"),
     secGo() ? T("On call", "随叫随到") : T("Not set up", "没设置"), secGo()],
   ["duty", T("Duty officer", "值班员"), T("One duty each", "一项职责一个"), T("Makes a task when work is due, looks first at the PRs you are to review", "到点的活建好卡，请你 review 的 PR 先看一遍"),
-    dutyOn() ? (reviewsYours() ? T(`${reviewsYours()} for you`, `${reviewsYours()} 个该你动`) : T("On", "开着")) : T("Off", "没启用"), dutyOn()],
+    dutyOn() ? (reviewsYours() ? T(`${reviewsYours()} for you`, `${reviewsYours()} 个该你看`) : T("On", "开着")) : T("Off", "没启用"), dutyOn()],
 ];
 const dutyOn = () => Boolean((intakeJob() || {}).enabled) || allRecur().some((j) => j.enabled);
 const secGo = () => Boolean(ui.secretary && ui.secretary.ready && ui.secretary.job);
