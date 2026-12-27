@@ -69,6 +69,16 @@ test("waiting for the author: what the card says is new, else what they did sinc
   assert.match(of(1), /since then: 2 new commits/);
 });
 
+test("waiting for the author: the last word on Zulip, theirs or the user's", () => {
+  const url = "https://z.example.com/#narrow/dm/7";
+  const b = make([row(1, "author", { mine: "d", talk: { ts: 1, url, name: "Ann <A>" } }), row(2, "author", { mine: "d", since: { commits: 1 }, talk: { ts: 1, url, me: true, with: "Bo <B>" } }), row(3, "author", { mine: "d" })]);
+  const of = (n) => b.page().split('<div class="hp-row').find((x) => x.includes(`#${n}</a>`));
+  assert.match(of(1), /You last wrote on GitHub d; nothing there since · <a class="rv-talk" href="https:\/\/z\.example\.com\/#narrow\/dm\/7"[^>]*>Ann &lt;A> wrote on Zulip 16:40<\/a>/);
+  assert.match(of(2), /You last wrote on GitHub d; since then: 1 new commit · <a [^>]*>You wrote on Zulip 16:40<\/a> \(Bo &lt;B>\)/);
+  assert.match(of(3), /; nothing since/);
+  assert.doesNotMatch(of(3), /Zulip/);
+});
+
 test("what somebody said on Zulip: their words on the row, and one click takes them to its session", async () => {
   const said = { conv: "dm:7", name: "Ann <A>", ts: 1, text: "[PR 1](https://x) please <look>", url: "https://z.example.com/#narrow/dm/7" };
   const prs = [row(1, "yours", { why: "said", task: "T-1", said }), row(2, "yours", { why: "said", said }), row(3, "author", { mine: "d", task: "T-3" }), row(4, "yours", { why: "again", commits: 1, task: "T-4", said })];

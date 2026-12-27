@@ -333,7 +333,7 @@ def review_view(metas, watching):
     from .intake import card_closed_at, intake_duties, intake_state, repo_matches
     from .memory import memory_view
     from .messages import draft_open, msg_state
-    from .prtalk import said_on, wrote_on
+    from .prtalk import last_on, said_on, wrote_on
     duties = intake_duties(REVIEW_SOURCE)
     if not duties:
         return None
@@ -350,7 +350,8 @@ def review_view(metas, watching):
     rows, checks = [], load_checks()
     prs = {key: _posted(f, key, talk) for key, f in q["prs"].items()
            if any(repo_matches(key.rsplit("#", 1)[0], c["repos"]) for _, c in duties)}
-    said, wrote = said_on(talk, _seen_before(prs, left), _holders(prs, by_url), checks), wrote_on(talk, prs)
+    holders = _holders(prs, by_url)
+    said, wrote, last = said_on(talk, _seen_before(prs, left), holders, checks), wrote_on(talk, prs), last_on(talk, prs, holders)
     for key, f in prs.items():
         url = f["url"].lower()
         mine = by_url.get(url, [])
@@ -368,7 +369,7 @@ def review_view(metas, watching):
         quiet = _secs(f.get("mine_at"))
         if group == "author":       # what they did since the user's last word, dealt with on a card or not
             did = since_then(f)
-            more = {"since": {k: did[k] for k in ("commits", "replied", "reasked") if did[k]}}
+            more = {"since": {k: did[k] for k in ("commits", "replied", "reasked") if did[k]}, "talk": last.get(key)}
             quiet = max(quiet, _secs(did["at"]), wrote.get(key, 0))
         row = {"key": key, "url": f["url"], "title": f["title"], "author": f["name"] or f["author"], "added": f["added"], "deleted": f["deleted"],
                "group": group, "why": why, "task": card and card["id"], "asked": f.get("asked"), "mine": f.get("mine_at"), "verdict": f.get("verdict"),

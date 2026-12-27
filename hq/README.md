@@ -1283,7 +1283,7 @@ into `<root>/secretary/intake/queue.json`; `hq intake queue [--json]`, and `revi
 with nothing under way (`card`), reviewed and since then new commits, an answer from the author or
 another request (`again`), reviewed and somebody wrote about it on Zulip (`said`: {conv, id, ts, name, text, url}, on an `again` row
 too), or never reviewed (`first`, with `held` saying why it didn't start:
-`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it (one at rest once your review is posted isn't; one at work on the card made for the PR is, whatever the card's status). `author`: reviewed, nothing new.
+`big`, `cap`, `week`, `busy`, `unread`). `looking`: a session is on it (one at rest once your review is posted isn't; one at work on the card made for the PR is, whatever the card's status). `author`: reviewed, nothing new (`talk`: {ts, url, name}, or {ts, url, me, with} for your own: who last wrote about it on Zulip since your word on GitHub; a message that names no PR goes on about the single one before it, within 3 days).
 `left`: left alone. New commits are those after the one you reviewed, merges not counted; for a PR that a
 card follows (`hq waits`), what that says is new. Left out: drafts, your own, approved with nothing new,
 and, of those you never reviewed, the ones whose card you closed since the request. What was there when a

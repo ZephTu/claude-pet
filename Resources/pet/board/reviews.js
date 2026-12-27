@@ -29,6 +29,13 @@ function rqDid(x) {
 }
 // What somebody wrote about it on Zulip, waiting for the user (hqlib/prtalk.py): their words, and the way there.
 const rqSaid = (r) => (r.said ? `<small class="rv-said">${T(`${esc(r.said.name)} on Zulip, ${mxWhen(r.said.ts)}: `, `${esc(r.said.name)} ${mxWhen(r.said.ts)} 在 Zulip 上说：`)}<a href="${webHref(r.said.url)}" data-action="link" data-url="${esc(r.said.url)}" title="${T("Open the conversation in Zulip", "在 Zulip 打开这段对话")}">${esc(clipText(mxPlain(r.said.text), 160))}</a></small>` : "");
+// The last word on Zulip about a PR that waits for the others, theirs or the user's own: who and when, and the way there.
+function rqTalk(r) {
+  const t = r.talk, link = (words) => `<a class="rv-talk" href="${webHref(t.url)}" data-action="link" data-url="${esc(t.url)}" title="${T("Open the conversation in Zulip", "在 Zulip 打开这段对话")}">${words}</a>`;
+  if (!t) return "";
+  return t.me ? link(T(`You wrote on Zulip ${mxWhen(t.ts)}`, `你 ${mxWhen(t.ts)} 在 Zulip 上说过`)) + T(` (${esc(t.with)})`, `（${esc(t.with)}）`)
+    : link(T(`${esc(t.name)} wrote on Zulip ${mxWhen(t.ts)}`, `${esc(t.name)} ${mxWhen(t.ts)} 在 Zulip 上说过`));
+}
 // Has its session look again, or a new one: what they wrote, and what is new on GitHub, go along.
 const rqCheck = (r, t, main) => rqBtn(r, "check", T("Look again", "复查"), main ? "primary" : "", t ? T(`Tells the session of ${t.id} to look at this PR again; one that has ended is resumed`, `让 ${t.id} 的 session 再看一遍这个 PR；已结束的会恢复`) : T("Makes a card and starts a session on it", "建一张卡，开一个 session 再看一遍"));
 const rqLeave = (r) => `<button class="lnk" data-action="rv-leave" data-key="${esc(r.key)}" title="${T("Out of the list until its author does something", "先从列表里拿掉，作者有新动静再出现")}">${T("Leave it", "不用管")}</button>`;
@@ -48,8 +55,9 @@ function rqWords(r, duty, w) {
   if (r.group === "looking") said.push(T("A session is looking at it", "session 正在看"));
   if (r.group === "author" && r.mine) {
     const news = rqNews(r, w), did = rqDid(r.since || {});
-    said.push(T(`You last wrote ${rqDay(r.mine)}`, `你${rqDay(r.mine)}回过`) + (news ? "" : did ? T("; since then: ", "，之后：") + did : T("; nothing since", "，之后没有新动静")));
+    said.push(T(`You last wrote ${r.talk ? "on GitHub " : ""}${rqDay(r.mine)}`, `你${rqDay(r.mine)}回过`) + (news ? "" : did ? T("; since then: ", "，之后：") + did : r.talk ? T("; nothing there since", "，之后 GitHub 上没有新动静") : T("; nothing since", "，之后没有新动静")));
     if (news) said.push(esc(waitWords(w)[1]));
+    if (r.talk) said.push(rqTalk(r));
   }
   return said;
 }
