@@ -734,10 +734,15 @@ function approveBar(s, narrow) {
   if (!p || p.state !== "waiting" || p.asks !== "permission" || !p.askId) return "";
   const armed = ui.allowArmed && ui.allowArmed.ask === p.askId;
   const data = `data-session="${esc(s.sessionId)}" data-ask="${esc(p.askId)}"`;
+  // Who asks, when it isn't the session itself; then the part to look at (the `rm -rf`), over the whole of it.
+  const lead = list(p.approveLead);
+  const who = p.asker ? `<div class="ap-who" title="${esc(p.askerType ? T(`A subagent of this session (${p.askerType})`, `这个 session 派出的 subagent（${p.askerType}）`) : T("A subagent of this session", "这个 session 派出的 subagent"))}">${T(`Asked by its subagent “${esc(p.asker)}”`, `它的 subagent「${esc(p.asker)}」在问`)}</div>` : "";
   return `<div class="approve"><div class="ap-head"><span class="ap-k">${T("Approve", "批准")}</span>
       <button class="btn small ${armed ? "armed" : ""}" data-action="decide" data-behavior="allow" ${data}
         title="${armed ? T("Click again to allow it", "再点一下就允许") : T("Allow — click twice", "允许——要点两下")}">${armed ? T("Allow?", "允许？") : T("Allow", "允许")}</button>
       <button class="btn small ghost" data-action="decide" data-behavior="deny" ${data}>${T("Deny", "拒绝")}</button></div>
+    ${who}${lead.length ? `<div class="ap-lead"><small>${T("Look at this", "先看这句")}</small>${lead.map((x) => `<code>${esc(x)}</code>`).join("")}${p.approveMore > 0 ? `<small>${T(`and ${p.approveMore} more like it`, `这类的还有 ${p.approveMore} 句`)}</small>` : ""}</div>
+      <small class="ap-all">${String(p.approveText).length >= 2000 ? T("The command, its first 2,000 characters", "命令的前 2000 个字符") : T("The whole command", "完整命令")}</small>` : ""}
     <code class="ap-what">${esc(p.approveText || s.waitingOn || T("this tool call", "这次工具调用"))}</code></div>`;
 }
 // A question menu (AskUserQuestion) or a plan (ExitPlanMode) the session has up in its terminal.

@@ -2789,6 +2789,7 @@ struct Runner {
         RemoteAccessTests.run(t)
         QuickPhraseTests.run(t)
         SeenCardsTests.run(t)
+        ApproveTests.run(t)
         SharedReadsTests.run(t)
         BoardPushTests.run(t)
         PetLaunchTests.run(t)

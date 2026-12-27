@@ -412,7 +412,8 @@ final class WebBridge {
     private(set) var dotState: [String: [String: Any]] = [:]
     private static let dotKeys: Set<String> = ["state", "quiet", "asks", "agent", "struggle", "background",
                                                "activity", "replied", "context", "contextTokens",
-                                               "contextBudget", "askId", "approveText", "promptAsk", "askKind"]
+                                               "contextBudget", "askId", "approveText", "approveLead", "approveMore", "asker", "askerType",
+                                               "promptAsk", "askKind"]
 
     func pushSessions(_ sessions: [SessionState], now: Date, hiddenCount: Int = 0,
                       background: [String: [BackgroundShells.Shell]] = [:],

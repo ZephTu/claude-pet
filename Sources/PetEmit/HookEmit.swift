@@ -587,7 +587,13 @@ enum HookEmit {
             "detail": message,
             "since": iso8601(askedAt),
         ]
-        if !agent.isEmpty { ask["agent"] = agent }
+        if !agent.isEmpty {
+            ask["agent"] = agent
+            let who = AgentName.of(agent, transcript: hook["transcript_path"] as? String ?? "",
+                                   type: hookAgent.isEmpty ? "" : hook["agent_type"] as? String ?? "")
+            ask["asker"] = who.name
+            ask["askerType"] = who.type
+        }
         if let id = call?["id"] as? String { ask["toolUseId"] = id }
         // What tells its command's shell from another call's — see `shellIsShared`.
         ask["fp"] = fp
@@ -596,6 +602,15 @@ enum HookEmit {
         // grant, and neither has a phrase. The board answers both with their own controls.
         if askKind.isEmpty {
             ask["waitingOn"] = PermissionSummary.describe(toolName: toolName, toolInput: toolInput)
+            if toolName == "Bash", let command = toolInput["command"] as? String {
+                let lead = CommandLead.of(command, suggested: suggestedRules(hook))
+                if !lead.parts.isEmpty {
+                    ask["lead"] = lead.parts
+                    ask["leadMore"] = lead.more
+                }
+                // One too long for the bubble: the `rm -rf` rather than the `cd` before it.
+                if let phrase = lead.phrase(of: command) { ask["waitingOn"] = phrase }
+            }
             ask["waitingOnFull"] = PermissionSummary.full(toolName: toolName, toolInput: toolInput)
             ask["command"] = askCommand(toolName: toolName, toolInput: toolInput)
         } else {
@@ -666,6 +681,7 @@ enum HookEmit {
         ("id", "askId"), ("waitingOn", "waitingOn"), ("waitingOnFull", "waitingOnFull"),
         ("askKind", "askKind"), ("plan", "plan"), ("questions", "questions"),
         ("heldBy", "askHeldBy"), ("heldUntil", "askHeldUntil"), ("command", "askCommand"),
+        ("lead", "askLead"), ("leadMore", "askLeadMore"), ("asker", "asker"), ("askerType", "askerType"),
     ]
 
     ///
@@ -749,6 +765,14 @@ enum HookEmit {
             if let v = old[from] { ask[to] = v }
         }
         return [ask]
+    }
+
+    /// The Bash rules Claude Code offers to add for this prompt.
+    private static func suggestedRules(_ hook: [String: Any]) -> [String] {
+        (hook["permission_suggestions"] as? [[String: Any]] ?? [])
+            .flatMap { $0["rules"] as? [[String: Any]] ?? [] }
+            .filter { $0["toolName"] as? String == "Bash" }
+            .compactMap { $0["ruleContent"] as? String }
     }
 
     /// The command a Bash prompt asks to run — what its approval starts a shell for (see
