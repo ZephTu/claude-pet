@@ -831,7 +831,8 @@ put aside and comes back by itself. All of it is in `<root>/focus.json`, written
 - `hq focus park T-012 [--how news|date|hand] [--until YYYY-MM-DD]` puts one aside. `news` (the default):
   back when something it watches has a result or an answer, a session asks something new, a todo of yours
   comes due, or the card gets a new one for you; `date`: back that day; `hand`: when you take it back (`hq focus add`). The board goes through
-  those with nothing to bring them back once a week (`hq focus keep T-012`: still aside).
+  those with nothing to bring them back once a week (`hq focus keep T-012`: still aside). It needn't be in Focus first.
+  `hq focus undo T-012` takes the last `park` back: to its place in Focus, to how it was put aside before, or to neither.
 - A question asked after its task was put aside counts in Needs you and in the pet's number whatever `how` says; those
   open before that don't until it is back.
 - A `focus.json` that can't be read shows as an empty Focus and is left alone; the next change to Focus keeps it as

@@ -178,8 +178,8 @@ def main():
     p.add_argument("--parent", help="the duty a goal sits under")
     p.add_argument("--json", action="store_true"); p.set_defaults(fn="projects.cmd_project")
     p = sub.add_parser("focus", help="the Focus list: hq focus [add|remove|order T-012 ...] | park T-012 [--how news|date|hand] "
-                                       "[--until YYYY-MM-DD] | keep|seen T-012 | max N [--json]")
-    p.add_argument("action", nargs="?", choices=["show", "add", "remove", "order", "park", "keep", "seen", "max", "carry"], default="show")
+                                       "[--until YYYY-MM-DD] | undo|keep|seen T-012 | max N [--json]")
+    p.add_argument("action", nargs="?", choices=["show", "add", "remove", "order", "park", "undo", "keep", "seen", "max", "carry"], default="show")
     p.add_argument("--how", choices=["news", "date", "hand"], default="news", help="park: what brings it back"); p.add_argument("--until", default="", help="park --how date: the day")
     p.add_argument("--why", choices=["", "swap"], default="", help="park: it made room for another task")
     p.add_argument("tasks", nargs="*"); p.add_argument("--json", action="store_true"); p.set_defaults(fn="commands.cmd_focus")

@@ -139,6 +139,30 @@ def _():
     assert a in s["ids"] and "PR web#1" in s["back"][a]["why"]["en"] and b in s["parked"], s
 
 
+@case("undo: back to its place in Focus, to how it was put aside before, or to neither")
+def _():
+    (a, _x), (b, _y), (c, _z) = task(), task(), task()
+    for x in (a, b):
+        aside.focus_do("add", [x])
+    ids = lambda: [i for i in saved()["focus"] if i in (a, b, c)]  # noqa: E731
+    first = ids()
+    aside.focus_do("park", [first[0]])
+    aside.focus_do("undo", [first[0]])
+    assert ids() == first and first[0] not in saved()["parked"], saved()
+    with aside.focus_edit() as f:
+        f["focus"] = [i for i in f["focus"] if i != c]
+    aside.focus_do("park", [c], how="hand")
+    aside.focus_do("undo", [c])
+    assert c not in ids() and c not in saved()["parked"], saved()
+    with aside.focus_edit() as f:
+        f["parked"][c] = {"how": "news", "auto": True, "at": "2026-01-01T08:00:00", "asked": "2026-01-02"}
+    aside.focus_do("park", [c], how="date", until=day(3))
+    aside.focus_do("undo", [c])
+    assert saved()["parked"][c] == {"how": "news", "auto": True, "at": "2026-01-01T08:00:00", "asked": "2026-01-02"}, saved()
+    aside.focus_do("undo", [c])
+    assert c in saved()["parked"], "nothing to undo: left alone"
+
+
 @case("a new question for the user brings one back")
 def _():
     a, ca = task()

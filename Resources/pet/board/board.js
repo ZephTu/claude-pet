@@ -1232,7 +1232,13 @@ function textSelected() {
 const PRESS_HOLD_MS = 15000, APPROVE_HOLD_MS = 10000;
 const holdTimed = () => (ui.pointerDown && Date.now() - (ui.pressAt || 0) < PRESS_HOLD_MS)
   || (ui.overApprove && Date.now() - (ui.movedAt || 0) < APPROVE_HOLD_MS)
-  || (textSelected() && Date.now() - (ui.selectSince || Date.now()) < SELECT_HOLD_MS);
+  || (textSelected() && Date.now() - (ui.selectSince || Date.now()) < SELECT_HOLD_MS) || dateTyping();
+// A date half typed has no value yet: a redraw would empty its box.
+function dateTyping() {
+  const el = document.activeElement, on = Boolean(el && el.type === "date");
+  ui.dateSince = on ? ui.dateSince || Date.now() : 0;
+  return on && Date.now() - ui.dateSince < SELECT_HOLD_MS;
+}
 // The redraw held back, once nothing holds it any more.
 function flushPending() {
   if (!ui.pendingRender || holdTimed()) return;
@@ -1807,7 +1813,7 @@ function render() {
       const held = [];
       for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight) held.push([p, p.scrollTop]);
       el.focus({ preventScroll: true });
-      if (sel && el.setSelectionRange) el.setSelectionRange(sel[0], sel[1]);
+      if (sel && sel[0] !== null && el.setSelectionRange) el.setSelectionRange(sel[0], sel[1]);
       for (const [p, top] of held) p.scrollTop = top;
     }
   }
@@ -3219,7 +3225,7 @@ function kcard(t, opt = {}) {
   const back = opt.today ? cameBack(t) : "";
   return `<div class="kc l-${ln} ${opt.today ? "today" : ""} ${back ? "td-new" : ""} ${opt.compact ? "compact" : ""} ${ln === "done" ? "done" : ""} ${ui.drawer === t.id ? "sel" : ""} ${chg ? "chg" : ""} ${pj ? "has-p" : ""}" id="kc-${esc(t.id)}"
       ${pj ? `style="--ph:${projHue(t.project)}"` : ""}
-      data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !opt.today && !kcReplyOn(t) && !kcPrompting(t) ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
+      data-action="open-task" data-task="${esc(t.id)}" ${isOpen(t) && !opt.today && !kcReplyOn(t) && !kcPrompting(t) && ui.dateMenu !== `park|card|${t.id}` ? `draggable="true" data-drag-card="${esc(t.id)}"` : ""}
       title="${opt.today ? T("Click for details", "点击看详情") : T("Click for details · drag to another column to change its status", "点击看详情 · 拖到别的列改状态")}">
     <div class="kc-top">${opt.today ? todayState(ln) : ""}${pj ? projIcon(t.project) : ""}<span class="id tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${pj ? `<span class="proj-n">${esc(projTitle(t.project))}</span>` : ""}
       ${t.status === "abandoned" ? `<span class="stag abandoned">${STATUS_SHORT.abandoned}</span>` : ""}${chg}
@@ -3227,7 +3233,7 @@ function kcard(t, opt = {}) {
       ${ln === "run" && forYou(t) ? `<span class="stag needs" title="${T("It has something for you to do now as well", "它同时有你现在能动手的事")}">${T(`${forYou(t)} for you`, `${forYou(t)} 件等你`)}</span>` : ""}
       ${t.stale && isOpen(t) ? `<span class="stag stale" title="${esc(T(`Nobody has updated this card since ${t.updated}: move it on, close it, or turn a recurring todo into a scheduled job`, `这张卡从 ${t.updated} 起没人更新：推进它、关掉它，或者把周期性的待办改成定时任务`))}">${T(`${t.stale}d untouched`, `${t.stale} 天没动`)}</span>` : ""}
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
-      ${parkedOf(t) && isOpen(t) ? `<span class="stag">${T("aside", "先放着")}</span>` : ""}${isOpen(t) && !opt.today ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}</div>
+      ${isOpen(t) && !opt.today ? `<span class="kc-acts">${t.id === secId() ? "" : parkMenu(t, "card|")}<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button></span>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>${back}
     ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 3)}${wait}${next}${opt.compact ? "" : relOnCard(t)}
     ${ln === "done" ? "" : kcardSessions(t, opt)}${opt.today ? todayFoot(t) : ""}
@@ -3414,7 +3420,7 @@ function renderDrawer() {
   const seg = `<span class="seg tw-seg">${[["conv", T("Conversation", "对话")], ["info", T("Task", "任务信息")]].map(([k, w]) => `<button class="${ui.twView === k ? "on" : ""}" data-action="tw-view" data-v="${k}">${w}</button>`).join("")}</span>`;
   el.querySelector(".dr-head").innerHTML = `<div class="r1"><span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span>
         ${t.project ? `<span class="chip link" data-action="project-panel" data-p="${esc(t.project)}">${projIcon(t.project, "", false)}${kindIcon(pr)}${esc(pr && pr.title && pr.title !== t.project ? pr.title : t.project)}</span>` : ""}<span class="spacer"></span>
-        ${isOpen(t) ? `<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}${close}</div>
+        ${isOpen(t) ? `${t.id === secId() ? "" : parkMenu(t, "win|")}<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button>` : ""}${close}</div>
       <h2>${esc(t.title)}</h2>
       <div class="tw-st">${drawerStatus(t, ln)}${seg}</div>
       ${focusFlags(t)}`;
@@ -6402,7 +6408,7 @@ async function saveField(el) {
   await act("set", { task: el.dataset.task, fields: [`${el.dataset.field}=${v}`] }, T("Saved", "已保存"));
 }
 
-const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, .atts, .kc-reply, .approve";
+const NO_EXPAND = "input, textarea, select, label, a, .card, .askgroup, .bsess, .atts, .kc-reply, .approve, .menu";
 
 // Record the answers to a task's asks (the ones shown: ids), then type them into their session as
 // one message. An ask with no pick is a Yes: its words, or "as you suggested" when it has none.

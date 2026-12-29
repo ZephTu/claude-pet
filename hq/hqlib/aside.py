@@ -9,7 +9,7 @@ from .focus import focus_damaged, focus_edit, focus_part, focus_path, review_kin
 
 # In focus.json, beside the list: "parked": {task: {"how": news | date | hand, "until" (a day, for date),
 # "why" (swap: it made room for another), "auto" (HQ put it aside: it waits for others), "at", "asked" (the day
-# the user last said "still aside")}}. "back": {task: {"why": {en, zh}, "at"}}: it came back by itself. "held":
+# the user last said "still aside"), "was" (for undo: its place in Focus, what stood here before, or null)}}. "back": {task: {"why": {en, zh}, "at"}}: it came back by itself. "held":
 # {task: what its card said when the user, or some news, put it in Focus}: HQ doesn't put it aside again
 # until the card says something else.
 BACK_DAYS = 3               # how long the board says why a task came back
@@ -128,7 +128,7 @@ def focus_settle(metas, watching):
 
 
 def focus_do(action, ids, how="news", until="", why=""):
-    """hq focus park | keep | seen | add: what the user decides about each."""
+    """hq focus park | undo | keep | seen | add: what the user decides about each."""
     metas = [parse_card(find_card(x)) for x in ids]
     if action == "park" and how == "date":
         try:
@@ -146,8 +146,16 @@ def focus_do(action, ids, how="news", until="", why=""):
                 f["focus"] += [tid] if tid not in f["focus"] else []
                 held[tid] = card_says(m)
             elif action == "park":
+                before = parked.get(tid) if isinstance(parked.get(tid), dict) else None
+                was = f["focus"].index(tid) if tid in f["focus"] else before and {k: v for k, v in before.items() if k != "was"}
                 f["focus"] = [i for i in f["focus"] if i != tid]
-                parked[tid] = {k: v for k, v in {"how": how, "until": until if how == "date" else "", "why": why, "at": now_iso()}.items() if v}
+                parked[tid] = {**{k: v for k, v in {"how": how, "until": until if how == "date" else "", "why": why, "at": now_iso()}.items() if v}, "was": was}
+            elif action == "undo" and "was" in (parked.get(tid) or {}):
+                was = parked.pop(tid)["was"]
+                if isinstance(was, dict):
+                    parked[tid] = was
+                elif was is not None and tid not in f["focus"]:
+                    f["focus"].insert(was, tid)
             elif action == "keep" and tid in parked:
                 parked[tid]["asked"] = today()
             elif action == "seen":
