@@ -67,6 +67,43 @@ test("putting aside sends how, and a day only when it is one to come", async () 
   assert.strictEqual(b.toasts.filter((t) => t[1]).length, 2);
 });
 
+test("a task outside Focus is put aside straight away; undo is hq's, which knows how it was", async () => {
+  const b = board(three, { ids: ["T-1", "T-2"] }), undo = [];
+  b.g.toast = (m, bad, back) => undo.push(back);
+  await b.run("parkTask")("T-4", "hand");
+  await undo[0]();
+  assert.deepStrictEqual(b.sent, [["focus", { action: "park", tasks: ["T-4"], how: "hand" }], ["focus", { action: "undo", tasks: ["T-4"] }]]);
+});
+
+test("the menu: its own on a card and in the window; one put aside can be let go", async () => {
+  const b = board([...three, { id: "T-5", title: "PR", review: "pr" }], { ids: ["T-1"], parked: { "T-3": { how: "hand", at: day(0) } } }, { ui: { dateMenu: "park|card|T-3" } });
+  const menu = (id, place) => b.run(`parkMenu(taskById("${id}"), "${place}")`);
+  assert.match(menu("T-3", "card|"), /td-park on".*You take it back yourself.*data-action="td-unpark" data-task="T-3"/s);
+  assert.doesNotMatch(menu("T-3", "win|"), /role="menu"/);
+  b.g.ui.dateMenu = "park|card|T-5";
+  assert.doesNotMatch(menu("T-5", "card|"), /td-unpark|td-review/);
+  await b.act({ action: "td-unpark", task: "T-3" });
+  assert.deepStrictEqual(b.sent, [["focus", { action: "remove", tasks: ["T-3"] }]]);
+});
+
+test("a full Focus: the new one can be put aside instead, unless it is already", async () => {
+  const b = board(three, { ids: ["T-1", "T-2", "T-3"] });
+  await b.act({ action: "td-back", task: "T-4" });
+  assert.match(b.box.innerHTML, /data-action="td-aside"/);
+  await b.act({ action: "td-aside" });
+  assert.deepStrictEqual(b.sent, [["focus", { action: "park", tasks: ["T-4"], how: "news" }]]);
+  assert.strictEqual(b.box.hidden, true);
+  const swap = board(three, { ids: ["T-1", "T-2", "T-3"] });
+  await swap.act({ action: "td-back", task: "T-4" });
+  swap.g.ui.fullAsk.busy = true;
+  await swap.act({ action: "td-aside" });
+  await swap.act({ action: "td-anyway" });
+  assert.deepStrictEqual(swap.sent, []);
+  const back = board(three, { ids: ["T-1", "T-2", "T-3"], parked: { "T-4": { how: "news", at: day(0) } } });
+  await back.act({ action: "td-back", task: "T-4" });
+  assert.doesNotMatch(back.box.innerHTML, /td-aside/);
+});
+
 test("the weekly look: those nothing will bring back, once a week", async () => {
   const pr = { kind: "pr" };
   const b = board([...three.slice(0, 3), { ...three[3], watched: [pr] }], { ids: [], parked: {

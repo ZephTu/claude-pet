@@ -32,22 +32,26 @@ function cameBack(t) {
   const b = (focusState().back || {})[t.id];
   return b && b.why ? `<div class="td-back">${T("Back: ", "回来了：")}${esc(T(b.why.en, b.why.zh))}</div>` : "";
 }
-function parkMenu(t) {
-  const key = `park|${t.id}`, open = ui.dateMenu === key, day = `parkday:${t.id}`, picking = ui.parkDay === t.id;
+// On a card in Focus; on any other card and in the task's window as well (`place`), so that a task needs no place
+// in Focus to be put aside.
+function parkMenu(t, place = "") {
+  const aside = parkedOf(t), key = `park|${place}${t.id}`, open = ui.dateMenu === key, day = `parkday:${t.id}`, picking = ui.parkDay === t.id;
   const item = (word, how, until, tip) => `<button class="mitem" role="menuitem" data-action="td-park" data-task="${esc(t.id)}" data-how="${how}" data-day="${until}"><span>${word}${tip ? `<small>${tip}</small>` : ""}</span></button>`;
-  return `<span class="dsplit td-park"><button class="btn small ghost" data-action="date-menu" data-key="${esc(key)}" aria-haspopup="menu" aria-expanded="${open}" title="${T("Out of sight until it can go on", "先不看它，能推进了再回来")}">${T("Put aside", "先放着")} ▾</button>${open ? `<div class="menu" role="menu">
+  return `<span class="dsplit td-park ${aside ? "on" : ""}"><button class="btn small ghost" data-action="date-menu" data-key="${esc(key)}" aria-haspopup="menu" aria-expanded="${open}" title="${aside ? `${parkedHow(t, aside)} · ${T("click to change", "点击修改")}` : T("Out of sight until it can go on", "先不看它，能推进了再回来")}">${T("Put aside", "先放着")} ▾</button>${open ? `<div class="menu" role="menu">
     ${item(T("Until there is news", "等有动静"), "news", "", T("Its PR, issue or document moves, or a session has a question for you", "PR、工单、文档有更新，或 session 有问题问你"))}
     ${item(T("Tomorrow", "明天"), "date", dayIn(1))}${nextMonday() === dayIn(1) ? "" : item(T("Next Monday", "下周一"), "date", nextMonday())}
     ${picking ? `<div class="td-day"><input type="date" class="note" data-key="${esc(day)}" min="${dayIn(1)}" value="${esc(draft(day))}" aria-label="${T("The day it comes back", "哪天回来")}"><button class="btn small" data-action="td-park" data-task="${esc(t.id)}" data-how="date">${T("OK", "好")}</button></div>`
       : `<button class="mitem" role="menuitem" data-action="td-day" data-task="${esc(t.id)}"><span>${T("Pick a day…", "选一天…")}</span></button>`}
     ${item(T("No time set", "不定时间"), "hand", "", T("Gone through with you every Monday, so it isn't forgotten", "每周一带你过一遍，不会忘掉"))}<hr>
-    <button class="mitem" role="menuitem" data-action="td-review" data-task="${esc(t.id)}"><span>${T("Move to To review", "移到待审")}<small>${T("You are only asked to look at it: a PR, a document", "别人请你看的：PR、文档")}</small></span></button></div>` : ""}</span>`;
+    ${aside ? `<button class="mitem" role="menuitem" data-action="td-unpark" data-task="${esc(t.id)}"><span>${T("No longer put aside", "不放着了")}<small>${t.review ? T("Back to To review; ☆ puts it in Focus", "回到「待审」；要放进「今天」点 ☆") : T("Only on its project's page; ☆ puts it in Focus", "只留在项目页里；要放进「今天」点 ☆")}</small></span></button>` : ""}
+    ${toReview(t) ? "" : `<button class="mitem" role="menuitem" data-action="td-review" data-task="${esc(t.id)}"><span>${T("Move to To review", "移到待审")}<small>${T("You are only asked to look at it: a PR, a document", "别人请你看的：PR、文档")}</small></span></button>`}</div>` : ""}</span>`;
 }
 const todayFoot = (t) => `<div class="td-foot"><button class="btn small ${lane(t) === "you" ? "primary" : ""}" data-action="goto" data-task="${esc(t.id)}">${T("Open", "打开")}</button><span class="spacer"></span>${parkMenu(t)}</div>`;
 
+const parkedHow = (t, p) => p.how === "date" ? T(`Back ${dayWord(p.until)}`, `${dayWord(p.until)}回来`)
+  : p.how === "hand" ? T("You take it back yourself", "你自己拿") : blindWait(t, p) ? T("HQ can't see any news on it: gone through every Monday", "HQ 看不到它的动静，每周一带你过一遍") : T("Back when there is news", "有动静时回来");
 function parkedRow(t, weekly) {
-  const p = parkedOf(t), how = p.how === "date" ? T(`Back ${dayWord(p.until)}`, `${dayWord(p.until)}回来`)
-    : p.how === "hand" ? T("You take it back yourself", "你自己拿") : blindWait(t, p) ? T("HQ can't see any news on it: gone through every Monday", "HQ 看不到它的动静，每周一带你过一遍") : T("Back when there is news", "有动静时回来");
+  const p = parkedOf(t), how = parkedHow(t, p);
   const why = p.why === "swap" ? T("made room for another", "给别的任务腾位置") : p.auto ? T("waits for others: put aside by itself", "在等别人，自动放下的") : "";
   return `<div class="hp-row"><div class="hp-t"><span class="clickable" data-action="goto" data-task="${esc(t.id)}">${esc(t.title)}</span> <span class="tid" data-task="${esc(t.id)}">${esc(t.id)}</span>${isRunning(t) ? ` <span class="td-run">● ${T("running", "在跑")}</span>` : ""}${asksAside(t) ? ` <span class="td-asks">${T("asks you something", "有问题问你")}</span>` : ""}
       <small>${[how, why, esc(t.next || "")].filter(Boolean).join(" · ")}</small></div>
@@ -89,7 +93,7 @@ function drawFullAsk() {
   box.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="stitle">${title}</div>
     <div class="meta">${T(`Which one to put aside, to make room for “${esc(t ? t.title : a.task)}”?`, `先放下哪一个，给「${esc(t ? t.title : a.task)}」腾位置？`)}</div>
     <div class="td-picks">${on.map((x) => `<button class="btn" data-action="td-swap" data-task="${esc(x.id)}">${esc(x.title)} <span class="meta">${esc(x.id)}</span></button>`).join("")}</div>
-    <div class="row cf-btns"><button class="btn ghost" data-action="td-anyway">${T("Both: just add it", "都要，就加上")}</button><span class="spacer"></span><button class="btn" data-action="td-close">${T("Don't add it", "不加了")}</button></div></div>`;
+    <div class="row cf-btns"><button class="btn ghost" data-action="td-anyway">${T("Both: just add it", "都要，就加上")}</button>${t && !parkedOf(t) ? `<button class="btn ghost" data-action="td-aside">${T("Put this one aside", "这个先放着")}</button>` : ""}<span class="spacer"></span><button class="btn" data-action="td-close">${T("Don't add it", "不加了")}</button></div></div>`;
   box.hidden = false;
   box.querySelector("button").focus();
 }
@@ -110,11 +114,10 @@ function seenBack(id) {
 async function parkTask(id, how, until, more = {}) {
   ui.dateMenu = ui.parkDay = null;
   delete ui.drafts["parkday:" + id];
-  const was = focusIds().slice();
   try {
     await api("focus", { action: "park", tasks: [id], how, ...(until ? { until } : {}), ...more });
     toast(how === "date" ? T(`${id} is put aside: back ${dayWord(until)}`, `${id} 先放着：${dayWord(until)}回来`) : how === "hand" ? T(`${id} is put aside: you take it back`, `${id} 先放着：你自己拿回来`) : T(`${id} is put aside until there is news`, `${id} 先放着：有动静时回来`), false,
-      async () => { await api("focus", { action: "add", tasks: [id] }); await act("focus", { action: "order", tasks: was }); });
+      () => act("focus", { action: "undo", tasks: [id] }));
   } catch (e) { toast(String(e.message || e), true); render(); return false; }
   await refresh();
   return true;
@@ -134,8 +137,11 @@ async function todayAction(d) {
     case "keep": return act("focus", { action: "keep", tasks: id ? [id] : parkedTasks().filter((t) => weeklyDue(t, parkedOf(t))).map((t) => t.id) }, T("Asked again next Monday", "下周一再问"));
     case "max": { const n = focusMax() >= 5 || focusMax() < 3 ? 3 : focusMax() + 1; return act("focus", { action: "max", tasks: [String(n)] }, T(`${n} at once at most; when it is full, adding one asks which to put aside`, `最多同时推进 ${n} 个；满了会先问你放下哪个`)); }
     case "review": ui.dateMenu = null; return addReview(id);
-    case "close": return endFullAsk();
-    case "anyway": endFullAsk(); return focusPut(ask.task);
+    case "unpark": ui.dateMenu = null; return act("focus", { action: "remove", tasks: [id] }, T(`${id} is no longer put aside`, `${id} 不放着了`));
+    case "close": case "anyway": case "aside":
+      if (!ask || ask.busy) return;       // (a swap on its way puts it in Focus)
+      endFullAsk();
+      return act_ === "anyway" ? focusPut(ask.task) : act_ === "aside" ? parkTask(ask.task, "news") : undefined;
     case "swap":
       if (!ask || ask.busy) return;
       ask.busy = true;

@@ -2573,6 +2573,14 @@ button.mx-st:hover { text-decoration: underline; }
 .td-park .menu { width: 250px; cursor: default; }
 .td-park .mitem { white-space: normal; text-align: left; }
 .td-park .mitem small { display: block; color: var(--faint); font-size: 11.5px; line-height: 1.4; }
+.kc-top { flex-wrap: wrap; }
+.kc-acts { display: flex; align-items: center; margin: 0 -4px 0 auto; }
+.kc-acts .star { margin-left: 0; }
+.kc-top .td-park > .btn { font-size: 11px; padding: 0 5px; min-height: 0; height: 19px; color: var(--faint); border-color: transparent; background: none; }
+.kc-top .td-park > .btn:hover { color: var(--text); }
+.td-park.on > .btn, .kc-top .td-park.on > .btn { color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); }
+/* The first lane begins at the page's edge: its menu opens to the right. */
+@media (min-width: 641px) { [data-lane="you"] .kc-top .td-park .menu { right: auto; left: 0; } }
 .td-day { display: flex; gap: 6px; padding: 4px 8px; }
 .td-day input { flex: 1; min-width: 0; }
 .td-box { border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel) 45%, transparent); padding: 0 14px; margin-bottom: 14px; }

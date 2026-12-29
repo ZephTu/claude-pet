@@ -76,7 +76,7 @@ def cmd_category(args):
 
 
 def cmd_focus(args):
-    if args.action in ("add", "remove", "park", "keep", "seen", "max"):
+    if args.action in ("add", "remove", "park", "undo", "keep", "seen", "max"):
         from .aside import focus_do, focus_limit
         if not args.tasks:
             die(f"usage: hq focus {args.action} " + ("N" if args.action == "max" else "T-012 ..."))
