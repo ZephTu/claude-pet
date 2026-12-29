@@ -22,6 +22,7 @@ from .comments import (
 )
 from .ghreview import review_drafted, review_ended, REVIEW_MAX_CHARS, review_post, review_target, reviews_here, SHA_RE, verdict_of
 from .memory import draft_done
+from .drafttold import draft_logged
 from .feeds import (
     feed_configured, feed_open, feed_since, FeedError, site_setting, zulip_conf, zulip_conversations, zulip_get, zulip_read,
 )
@@ -60,6 +61,7 @@ MSG_MAX_CHARS = 10000          # Zulip cuts a longer message short without sayin
 MSG_DELAY = 8                  # seconds between the click and the message going out
 MSG_LATE = 15                  # a countdown nobody finished in this time (the pet quit, the Mac slept): not sent
 MSG_STUCK = 180                # still "sending" after this long: whoever was sending is gone
+MSG_DROP_SENT = 3600           # the words of a draft dropped up to this long before are taken for it having been sent
 MSG_IMG_SECONDS = 60           # one fetch spends on pictures; the rest are left to the next
 MSG_IMG_TRIES = 3
 MSG_IMG_MAX = 10 * 1024 * 1024
@@ -441,8 +443,9 @@ def _msg_fetch():
                 row["pics"] = msg_uploads(text)
             rows.append(row)
         got.append({"key": c["key"], "name": name, "kind": kind, "to": to, "url": c["url"], "msgs": rows})
-    new = 0
+    new, went, typed = 0, [], {}
     with msg_edit() as st:
+        out = {d["id"] for d in st["drafts"] if d["state"] == "sent"}
         if not same:
             # Another account or server: its people and messages are others'. Drafts stay, their text is the
             # user's; whom they were for is looked up again.
@@ -454,6 +457,7 @@ def _msg_fetch():
             c = st["convs"].get(g["key"])
             if not c:
                 if all(m["me"] for m in g["msgs"]):
+                    typed[g["key"]] = [m for m in g["msgs"] if not msg_posted(st, g, m)]
                     continue
                 c = st["convs"][g["key"]] = {"key": g["key"], "msgs": []}
             c.update({k: g[k] for k in ("name", "kind", "to", "url")})
@@ -463,12 +467,19 @@ def _msg_fetch():
             new += any(not m["me"] for m in add)
             # Answered in Zulip itself: what came before the answer was read there. A message this page sent
             # says nothing of the kind: something may have come in just before it, not seen by the user yet.
-            own = [m["id"] for m in add if m["me"] and not msg_posted(st, c, m)]
+            typed[c["key"]] = [m for m in add if m["me"] and not msg_posted(st, c, m)]
+            own = [m["id"] for m in typed[c["key"]]]
             if own:
                 c["done"] = max([c.get("done") or 0] + [m["id"] for m in c["msgs"] if not m["me"] and m["id"] < max(own)])
         st.update(me=me, site=conf["site"], email=conf["email"], last_id=last, users=known, last_scan=now_iso(), error=None)
+        went = [dict(d) for d in st["drafts"] if d["state"] == "sent" and d["id"] not in out]
     msg_reread(conf)
     msg_resolve_open(conf)
+    if any(typed.values()):         # once it is known whom each draft is for
+        with msg_edit() as st:
+            went += msg_wrote(st, typed)
+    for d in went:
+        draft_logged(d)
     msg_pictures(conf)
     return {"new": new}
 
@@ -539,6 +550,37 @@ def msg_posted(st, c, m):
             m.update({"task": d["task"]} if d.get("task") else {})
             return True
     return False
+
+
+def msg_wrote(st, typed):
+    """What the user typed in Zulip itself (`typed`: by conversation) to someone a draft is for. The draft's own words: it
+    went out. Others: the draft says so (`wrote`), for the session that wrote it to look."""
+    went = []
+    for key, m in ((k, m) for k, ms in typed.items() for m in ms):
+        ds = [d for d in reversed(st["drafts"]) if d.get("key") == key and m["ts"] >= int(ts_seconds(d["at"]) or 0) and (
+            d["state"] == "draft" or d["state"] == "dropped" and m["ts"] <= (ts_seconds(d.get("ended")) or 0) + MSG_DROP_SENT)]
+        # One still open first, the newest of them; one dropped only when it was put away around then.
+        d = next((d for s in ("draft", "dropped") for d in ds if d["state"] == s and d["body"].strip() == m["text"].strip()), None)
+        if d:
+            d.update(state="sent", ended=dt.datetime.fromtimestamp(m["ts"]).astimezone().isoformat(timespec="seconds"), err=None, mid=m["id"])
+            for kept in (st["convs"].get(key) or {"msgs": []})["msgs"] if d.get("task") else []:
+                if kept["id"] == m["id"]:
+                    kept["task"] = d["task"]
+            went.append(dict(d))
+            continue
+        for d in ds:
+            if d["state"] == "draft" and d.get("task") and m["id"] > (d.get("wrote") or [0])[0]:
+                d["wrote"] = [m["id"], m["ts"]]
+    return went
+
+
+def msg_moved(old, new):
+    """A task was continued in another: its drafts go along, for the sessions that did (continuation.py)."""
+    if any(d.get("task") == old for d in msg_state()["drafts"]):
+        with msg_edit() as st:
+            for d in st["drafts"]:
+                if d.get("task") == old:
+                    d["task"] = new
 
 
 def msg_pictures(conf):
@@ -872,6 +914,7 @@ def take_drafts(text, task, sid):
                     d = None
                 if d:
                     d.update(body=body, first=body, at=now_iso(), **mail)
+                    d.pop("wrote", None)
                     if (d.get("err") or {}).get("kind") != "who":
                         d["err"] = None
                     r = told(d)
@@ -908,7 +951,7 @@ def msg_change(did, text=None, to=None, subject=None):
             if any(v != (d.get(k) or "") for k, v in new.items()):
                 d.update(new, edited=True)
         elif to is not None and msg_norm(to) != msg_norm(d.get("name")):
-            for k in ("seen", "cut", "from", "gone"):
+            for k in ("seen", "cut", "from", "gone", "wrote"):
                 d.pop(k, None)
             msg_address(st, d, to)
         return d
@@ -1023,6 +1066,8 @@ def msg_send(did):
         err = {"kind": "unsure", "text": str(e)}
     with msg_edit() as st:
         d = msg_draft(st, did)
+        if d["state"] == "sent":
+            return d                # it took so long that a fetch found it on Zulip first, and logged it
         if err:
             d.update(state="draft", err=err)
             return d
@@ -1042,6 +1087,7 @@ def msg_send(did):
                         m["task"] = d["task"]
             c["done"] = max(c.get("done") or 0, d.get("shown") or 0)       # not what came in since the click
     msg_review_done(d)
+    draft_logged(d)
     return d
 
 
@@ -1450,7 +1496,9 @@ def msg_mail(did, what, text=None, to=None, subject=None):
             d.update(opened=now_iso(), edited=True)     # the user's from here on, as in msg_queue
         else:
             d.update(state="sent", ended=now_iso())
-        return d
+        d = dict(d)
+    draft_logged(d)
+    return d
 
 
 def cmd_messages(args):
@@ -1526,3 +1574,5 @@ def msg_print(v):
         print(f"  {c['key']}  {c['name']}" + (f"  ({c['new']} new)" if c["new"] else "") + msg_where(c) + f": {clip(c['msgs'][-1].get('text') or '', 80)}")
     for d in v["drafts"]:
         print(f"  {d['id']}  → {MSG_NAMES.get(d['ch'], 'email') + ' ' if d.get('ch') else ''}{d['name']} [{d['state']}]: {clip(d['body'], 80)}")
+    for d in v["sent"]:
+        print(f"  {d['id']}  → {MSG_NAMES[d['ch']] + ' ' if d.get('ch') else ''}{d['name']} [sent {(d.get('ended') or '')[:16].replace('T', ' ')}{', ' + d['task'] if d.get('task') else ''}]: {clip(d['body'], 80)}")

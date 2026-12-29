@@ -246,7 +246,7 @@ def _hook_main():
     )
     from .protocol import (
         answer_text, ask_key, card_changes_text, card_snapshot, open_asks_text, owned_elsewhere, seen_after_write,
-        start_context,
+        start_context, START_CONTEXT_CHARS,
     )
     from .update import apply_update, NEW_TASKS_MAX
     try:
@@ -262,16 +262,21 @@ def _hook_main():
         seen = []
         asks = open_asks_text(meta, sid=sid, state=state, shown=seen)
         reviews = review_waiting(meta)
+        from .drafttold import drafts_start, told_whole
+        sent, drafts_seen = drafts_start(meta["id"])
+        text = start_context(meta, "", [brief, prefs, history_text(meta)], [asks, review_waiting_text(meta)], payload.get("source") or "", drafts=sent)
+        if len(text) > START_CONTEXT_CHARS or not told_whole(sent, text):
+            drafts_seen = []        # no room, or Claude Code shows only the head of it: the next prompt tells them
 
         def note_start(e):
-            e.update(announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen, reviews_seen=[x.get("id") for x in reviews],
+            e.update(drafts_seen=drafts_seen, announced=True, brief=brief_hash(brief), prefs=brief_hash(prefs), asks_seen=seen, reviews_seen=[x.get("id") for x in reviews],
                      card_seen=card_snapshot(meta))
             for k in ("card_notes", "grants", "grants_task"):     # the last two: what retired standing grants kept
                 e.pop(k, None)
             if payload.get("source") != "compact":     # which happens mid-turn; the others begin anew
                 e.pop("turn_open", None)
         update_session(sid, note_start)
-        emit(event, start_context(meta, "", [brief, prefs, history_text(meta)], [asks, review_waiting_text(meta)], payload.get("source") or ""))
+        emit(event, text)
 
     elif event == "UserPromptSubmit":
         if meta.get("intake") and meta.get("status") == "waiting-on-me":
@@ -346,6 +351,10 @@ def _hook_main():
         changes = card_changes_text(meta, s.get("card_seen"), snap, s.get("card_notes") or (), bool(fresh)) if announced else ""
         if changes:
             lines.append(changes)
+        from .drafttold import drafts_news, drafts_start, told_whole
+        sent, drafts_seen = drafts_news(meta["id"], s.get("drafts_seen")) if announced else drafts_start(meta["id"])
+        if sent and announced:
+            lines.append(sent)
         # Open asks: only those this session hasn't been told of. Every prompt used to repeat them
         # all, each copy staying in the conversation; a session not yet told any (just bound, or
         # from before asks_seen) gets them all.
@@ -358,9 +367,14 @@ def _hook_main():
         reviews = [x.get("id") for x in review_waiting(meta)]
         waiting = review_waiting_text(meta, s.get("reviews_seen") or [] if announced else [])
 
+        if start is not None:
+            start = start_context(meta, start, [brief, prefs, history_text(meta)], [t, waiting], reserve=sum(len(x) + 1 for x in lines), drafts=sent)
+            if len(start) + sum(len(x) + 1 for x in lines) > START_CONTEXT_CHARS or not told_whole(sent, start):
+                drafts_seen = []        # as at SessionStart
+
         def note_turn(entry):
             entry.update(turn_start=turn_start, work_start=work_start, turn_open=True, announced=True, brief=brief_hash(brief),
-                         prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap, reviews_seen=reviews)
+                         prefs=brief_hash(prefs), asks_seen=seen, card_seen=snap, reviews_seen=reviews, drafts_seen=drafts_seen)
             for k in ("update_problems", "resolved_problems", "new_tasks", "stale_card", "card_notes", "grants", "grants_task"):  # the last two: retired standing grants
                 entry.pop(k, None)
             entry.pop("continued_from", None)
@@ -368,8 +382,7 @@ def _hook_main():
             entry["delivered"] = sorted(set(entry.get("delivered", [])) | told)
         update_session(sid, note_turn)
         if start is not None:
-            lines.insert(0, start_context(meta, start, [brief, prefs, history_text(meta)], [t, waiting],
-                                          reserve=sum(len(x) + 1 for x in lines)))
+            lines.insert(0, start)
         else:
             lines += [x for x in (t, waiting) if x]
         emit(event, "\n".join(lines))
