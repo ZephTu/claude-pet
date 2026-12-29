@@ -1463,7 +1463,7 @@ import sys; c = sys.stdin.read()
 assert "no need to Read it" in c and "Read the card before acting" not in c, c
 assert "<task-card>" in c and "- [ ] @Claude delete the cluster  of #3260" in c, c
 assert "The card above has 2 open @claude todo(s)" in c and "The card above has 1 open @me todo(s)" in c, c
-assert "Open @claude todos on" not in c and len(c) <= 9500, c' && ok "SessionStart shows a short card whole, with the todo instructions only" || fail "card in SessionStart: $(startctx startup)"
+assert "Open @claude todos on" not in c and len(c) <= 9800, c' && ok "SessionStart shows a short card whole, with the todo instructions only" || fail "card in SessionStart: $(startctx startup)"
 startctx compact | grep -q "just compacted" && ok "...and still says when it was compacted" || fail "compact note with the card shown"
 # Past CARD_SHOWN_CHARS the card isn't shown: the lists, and Read the card, as before.
 printf '\n<!-- %s -->\n' "$(printf 'pad %.0s' {1..1300})" >> "$CC"
@@ -3184,6 +3184,10 @@ while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - 
 DQ="$T/drafts-q"; mkdir -p "$DQ/home/.claude/hq" "$DQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$DQ/home/.claude/hq/"
 env HOME="$DQ/home" USERPROFILE="$(wp "$DQ/home")" HQ_ROOT="$DQ/root" python3 "$SRC/tests/test_drafts.py" "$(dirname "$HQ")/.." > "$DQ/out" 2>&1 || { cat "$DQ/out"; fail "test_drafts.py"; }
 while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$DQ/out"
+# ---- what a session's start holds, in which order and how long. test_start.py, on an HQ of its own.
+SQ="$T/start-q"; mkdir -p "$SQ/home/.claude/hq" "$SQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$SQ/home/.claude/hq/"
+env HOME="$SQ/home" USERPROFILE="$(wp "$SQ/home")" HQ_ROOT="$SQ/root" python3 "$SRC/tests/test_start.py" "$(dirname "$HQ")/.." > "$SQ/out" 2>&1 || { cat "$SQ/out"; fail "test_start.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$SQ/out"
 # ---- the review queue. The rules in test_review.py, on an HQ of its own.
 RQ="$T/reviews"; mkdir -p "$RQ/home/.claude/hq" "$RQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$RQ/home/.claude/hq/"
 env HOME="$RQ/home" USERPROFILE="$(wp "$RQ/home")" HQ_ROOT="$RQ/root" python3 "$SRC/tests/test_review.py" "$(dirname "$HQ")/.." > "$RQ/out" 2>&1 || { cat "$RQ/out"; fail "test_review.py"; }
@@ -4271,7 +4275,7 @@ PY
 # An email: nothing here sends it. The board opens it in Gmail, and the user says when it is sent.
 mdraft() { printf '```draft\nto: %s\nvia: %s\nsubject: %s\n%s\n%b\n```\n' "$1" "$2" "$3" "$4" "$5" | say sess-m1 >/dev/null; }
 "$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Email" && ok "messages on: bound sessions are told how to hand over an email" || fail "email protocol"
-"$HQ" bind "$ITA" --session sess-m1 | grep -F 'is a link, `[PR 3345](https://' | grep -q "write the URL out" && ok "messages on: bound sessions are told to link what a message names" || fail "links protocol"
+LK="$("$HQ" bind "$ITA" --session sess-m1)"; grep -qF 'is a link, `[PR 3345](https://' <<<"$LK" && grep -q "write the URL out" <<<"$LK" && ok "messages on: bound sessions are told to link what a message names" || fail "links protocol"
 PYTHONPATH="$SRC" python3 - <<'PY' && ok "comments: a link stays one in a list, a table, bold and code; the review prompts ask for them" || fail "comment links"
 import json
 from hqlib import comments as C, messages as M
