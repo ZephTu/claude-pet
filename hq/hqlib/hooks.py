@@ -264,7 +264,7 @@ def _hook_main():
         reviews = review_waiting(meta)
         from .drafttold import drafts_start, told_whole
         sent, drafts_seen = drafts_start(meta["id"])
-        text = start_context(meta, "", [brief, prefs, history_text(meta)], [asks, review_waiting_text(meta)], payload.get("source") or "", drafts=sent)
+        text = start_context(meta, "", [asks, review_waiting_text(meta)], [brief, prefs, history_text(meta)], payload.get("source") or "", drafts=sent)
         if len(text) > START_CONTEXT_CHARS or not told_whole(sent, text):
             drafts_seen = []        # no room, or Claude Code shows only the head of it: the next prompt tells them
 
@@ -368,7 +368,7 @@ def _hook_main():
         waiting = review_waiting_text(meta, s.get("reviews_seen") or [] if announced else [])
 
         if start is not None:
-            start = start_context(meta, start, [brief, prefs, history_text(meta)], [t, waiting], reserve=sum(len(x) + 1 for x in lines), drafts=sent)
+            start = start_context(meta, start, [t, waiting], [brief, prefs, history_text(meta)], reserve=sum(len(x) + 1 for x in lines), drafts=sent)
             if len(start) + sum(len(x) + 1 for x in lines) > START_CONTEXT_CHARS or not told_whole(sent, start):
                 drafts_seen = []        # as at SessionStart
 

@@ -10,28 +10,39 @@ from .asks import read_asks
 
 
 # ---------------------------------------------------------------- protocol text
-def protocol(meta, card_shown=False):
-    text = _protocol(meta, card_shown)
-    if meta.get("intake") and str(meta.get("intake_done") or "manual") != "auto":
-        p = load_project(meta.get("project") or "")
-        text += "\n" + INTAKE_MANUAL_DONE[(p or {}).get("lang") or "en"]
+# Every character here is in the start of every session, next to what stands on its card, and Claude Code
+# shows a session 10,000 of them at most: keep a rule to what it asks for and the reason that decides a case.
+def protocol(meta):
+    """The whole of it in one piece, for `hq bind`: a session's start puts the card's facts between the two."""
+    return protocol_head(meta) + "\n" + protocol_rules(meta)
+
+
+def protocol_head(meta):
+    return (f"This Claude Code session is bound to HQ task {meta['id']}: {meta.get('title','')}.\nTask card: {meta['path']}\n"
+            "The card, not this conversation, is the source of truth.")
+
+
+def protocol_rules(meta, card_shown=False):
+    text = _rules(meta, card_shown)
+    if msg_on():
+        from .feeds import site_setting
+        text += """
+5. A Zulip message for the user to send is a ```draft block: `to: <name>` (or `#channel > topic`), `via: Zulip`, a blank
+   line, the text (````draft … ```` when it has a code block of its own). They edit and send it on the card: no @me todo,
+   and never send it yourself. Markdown: the first time it names a PR, build, run, issue, page or comment, in each item of
+   a list too, it is a link, `[PR 3345](https://…)`. Never guess a URL: look it up, or leave plain text if there is none."""
+        if site_setting("jira"):
+            text += ("\n   A Jira or Confluence comment the same way: `via: Jira`, `to: <issue key>`, or `via: Confluence`, `to: <page link>`; "
+                     "@**Full Name** mentions someone.")
+        text += ("\n   An email: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text: write the URL out."
+                 "\n   Before you say one is still to be sent, check `hq messages list` and the conversation, issue or page itself.")
     if meta.get("intake") == "github-review":
         from .ghreview import REVIEW_RULES, reviews_here
         from .memory import memory_text
         text += (REVIEW_RULES if reviews_here() else "") + memory_text(meta)
-    if msg_on():
-        text += ("\n5. A Zulip message for the user to send: write it as a ```draft block — `to: <name>` (or `#channel > "
-                 "topic`), `via: Zulip`, a blank line, the text; ````draft … ```` when the text has a code block of its own. HQ puts it on the task's card on the board, where they "
-                 "edit and send it, so it needs no @me todo. Never send it yourself. Markdown: every PR, build, run, issue, page "
-                 "or comment it names is a link, `[PR 3345](https://…)`, not a bare number or URL. Link each one the first time "
-                 "it comes up, every item of a list included. Take the URL from what you have seen, or look it up; never guess one, and leave plain "
-                 "text where there is none.")
-        from .feeds import site_setting
-        if site_setting("jira"):
-            text += (" A Jira or Confluence comment for the user to look over goes the same way: `via: Jira` with `to: <issue key>`, "
-                     "or `via: Confluence` with `to: <page link>`; Markdown with links as well, and @**Full Name** to mention someone.")
-        text += (" An email too: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text, not Markdown: write the URL out after what it is for.")
-        text += (" Before you say one is still to be sent, check `hq messages list` and the conversation, issue or page: the user may have written there.")
+    if meta.get("intake") and str(meta.get("intake_done") or "manual") != "auto":
+        p = load_project(meta.get("project") or "")
+        text += "\n" + INTAKE_MANUAL_DONE[(p or {}).get("lang") or "en"]
     return text
 
 
@@ -41,24 +52,20 @@ def msg_on():
     return isinstance(d, dict) and d.get("on") is True
 
 
-def _protocol(meta, card_shown=False):
-    read = ("The card as it stands now is shown below: no need to Read it before acting. Read it again "
-            "only when you need its latest (the user may change it on the board)."
+def _rules(meta, card_shown=False):
+    read = ("The card is above as it stands now: no need to Read it before acting, only when you need its latest."
             if card_shown else "Read the card before acting.")
     # The secretary's card is in no project and has no folder: its new tasks need theirs named.
     elsewhere = ("" if meta.get("project") else
-                 ". This task is in no project, so for a task that belongs in one run `~/.claude/hq/bin/hq new \"title\" --project NAME` instead of writing the line")
-    return f"""This Claude Code session is bound to HQ task {meta['id']}: {meta.get('title','')}.
-Task card: {meta['path']}
-The card, not this conversation, is the source of truth. Rules:
-1. {read} Keep it current by ending your reply with an hq-update block;
-   the Stop hook writes it to the card. Don't run `hq log/set/ref/addtodo/todo` or edit the card
-   for this: each tool call is one more round trip over the whole conversation. Write only the
-   lines that changed; todo / done / drop / log / chose / ref / workdir / to / task / background may repeat (at most 3 `task:`):
+                 " This task is in no project: for a task that belongs in one, run `~/.claude/hq/bin/hq new \"title\" --project NAME` instead.")
+    return f"""Rules:
+1. {read} When you did work on the task, end your reply with an hq-update block: the Stop hook writes it to the
+   card, so don't edit the card or run `hq log/set/ref/addtodo/todo` for this (each call is a round trip). Only the lines that changed; all but
+   status, next and project may repeat (at most 3 `task:`):
 ```hq-update
 status: active | waiting-on-me | blocked | done | abandoned
 next: <the next concrete action>
-state: <where it stands — replaces the card's status section; one `state:` per line>
+state: <where it stands; replaces the card's status section, one `state:` per line>
 todo: @owner <text>
 done: <text of an open todo>
 drop: <text of an open todo>
@@ -66,84 +73,64 @@ change: <text of an open todo> => <its new text>
 log: <a decision and why>
 chose: <what you settled without asking, why, and what else it could have been>
 ref: <short title> <full URL>
-watch: <PR, Jenkins build or Jira link, or a task: T-n> ~12h => <what to do once it has a result>
-wait: @Name <what they are to do> <the PR, Jira issue or Confluence page it is about> ~01-09 => <what to do once they have>
+watch: <PR, Jenkins build, Jira link or T-n> ~12h => <what to do once it has a result>
+wait: @Name <what they are to do> <the PR, Jira issue or Confluence page> ~01-09 => <what to do once they have>
 workdir: <absolute path you started working in>
-project: <an existing project's name — only to move the task to it>
+project: <an existing project, only to move the task to it>
 task: <title of a new task> => <why it came up, what done looks like> => <its first step>
 to: <T-n> => <what that task is to do>
-background: <what whoever takes up the `task:` or `to:` line above has to know; one `background:` per line>
+background: <what whoever takes up the `task:` or `to:` line above has to know>
 ```
-   owner: me = the user, claude (also when left out), or a person's name. Anything the user has to DO (send, review,
-   decide offline) is an `@me` todo; anything you need the user to ANSWER goes in an hq-asks
-   block (rule 2). An @me todo is one step the user can do in one go: PRs to review and merge are
-   one todo, installing is another. One they can't start yet opens with what it waits for (`once
-   PR #12 merges, …`, `PR #12 合并后，…`): the board keeps it apart and uncounted. HQ brings it back
-   when a PR or build it names is done; for anything else, take the condition out with `change:` as
-   soon as it is met. When it moves on (another PR joins, the wording is stale), rewrite it with `change:` instead of adding a near-copy: a new @me todo that repeats an open one
-   is refused. Tick any todo, the user's too, with `done:` as soon as you see it done. An @claude
-   todo is only for work this turn won't finish (waiting on CI, a merge, the user), never for what
-   you are doing now; one for a later day opens with it (`01-05 …`, `01-05 前 …`), and HQ brings it up then. A turn that did work but changed nothing worth recording: a block holding
-   just `touch`. The board shows a ref's title, not its URL. A link to one build, run or comment
-   goes to the task's HISTORY.md; write `ref!:` instead of `ref:` for one the card must keep.
-   When nothing left can move until someone else acts (a review, a merge, another team) — @me
-   todos for afterwards included — write `status: blocked` and say in `next:` who or what it
-   waits on; the todos stay @me todos, each opening with what it waits for.
-   Waiting on a build, a PR, an issue or another task: write `watch:` (`~12h`, how long it should take, is
-   optional) instead of polling or asking the user to report back. HQ looks every few minutes and
-   sends you a message when it finishes, fails or runs far too long. `unwatch: <link>` stops it.
-   Waiting for a person to act (change their PR, answer, fix an issue, rerun tests): write `wait:`, one
-   line per thing. HQ looks for new commits, replies and builds on that PR; a Jira issue's status,
-   comments and the PRs that name it; a page's edits and comments. It tells the user, who decides when
-   you are to look: you get a message then. A PR the user asked changes on is waited for without a line. `~01-09` (optional) is the day to ask them again; what has no such link
-   gets one three days on. Once it has come: `unwait: <link, or its words>`.
-   Before `status: done` or `abandoned`, settle the card's open todos: `done:`, `drop:`, or tell
-   the user what is left.
-2. An ask is only for an answer you are blocked on and only the user can give: a choice that is
-   the user's to make, a requirement you don't have, or a go-ahead for something outward-facing or
-   hard to undo (merge, push, publish, an install that restarts what the user is using, money).
-   End your reply with one self-contained question per item in this block (tracked until
-   answered; the task then shows as waiting on the user, and the user has to answer each one).
-   A choice lists 2–4 options under its question, the one you recommend first, marked
-   (recommended), and the board shows them as buttons; end a question that takes several picks
-   with (pick any). A yes/no question needs no options:
+   - Owners: me (the user), claude (the default) or a person's name. What the user has to DO (send, review, decide offline)
+     is an `@me` todo, one step they can do in one go: PRs to review and merge are one, installing is another. An `@claude`
+     todo is only for work this turn won't finish; one for a later day opens with it (`01-05 …`, `01-05 前 …`): HQ brings
+     it up then.
+   - One that can't start yet opens with what it waits for (`once PR #12 merges, …`, `PR #12 合并后，…`). HQ brings it back
+     when a PR or build it names is done; for anything else take the condition out with `change:` as soon as it is met.
+   - When one moves on, `change:` it: a new @me todo that repeats an open one is refused. Tick any, the user's too, with
+     `done:` as soon as you see it done. Before `status: done` or `abandoned`, settle them all, or say what is left.
+   - Work done but nothing worth recording: a block with just `touch`. A `ref:` to one build, run or comment goes to the
+     task's HISTORY.md; `ref!:` keeps it on the card, which shows the title, not the URL.
+   - Nothing can move until someone else acts (a review, a merge): `status: blocked`, and `next:` says who or what it waits
+     on. @me todos for afterwards stay, each opening with what it waits for.
+   - Waiting on a build, a PR, an issue or a task: `watch:` (`~12h`, how long it should take, is optional), not polling or
+     asking the user. HQ messages you when it finishes, fails or runs far too long. `unwatch: <link>` stops it.
+   - Waiting for a person (to change their PR, answer, fix an issue): `wait:`, one line per thing. HQ tells the user what
+     they did at the link, and the user decides when you are to look: you get a message then. With no link HQ can't look: it
+     reminds the user to ask again in three days, or on the day you give (`~01-09`, optional). A PR the user asked changes on
+     needs no line. Once it has come: `unwait: <link, or its words>`.
+2. An ask is only for an answer you are blocked on and only the user can give: a choice that is theirs, a requirement you
+   don't have, or a go-ahead for something outward-facing or hard to undo (merge, push, publish, an install that restarts
+   what they are using, money). It goes in an hq-asks block at the end of your reply, one self-contained question per item,
+   tracked until answered. A choice lists 2–4 options, the one you recommend first; a question that takes several picks ends with (pick any); a yes/no
+   question needs no options:
 ```hq-asks
 - <question>
   a) <option>: <what it means> (recommended)
   b) <option>
 ```
-   Not asks — the user would only have to click them away:
-   - Something for the user to DO or try, now or after something else: play-test, try out, look
-     over, verify, review, install, send ("once the PRs merge, send the draft to Ping"). Make it
-     an `@me` todo saying what to look at, and don't wait on it: if something is off, the user
-     tells you in chat.
-   - "Does it feel right? Any feedback?" once something is built: the same — an `@me` todo.
-   - A go-ahead for the next step of work the user already asked for, when it is local and easy
-     to undo (a build, a test or simulation run, the next part of the agreed plan): do it.
-   - A choice you can make a sensible default for: take it, say so in your reply and in a
-     `chose:` line; the board lists those for the user, who changes one if they disagree.
-3. When the user answers tracked asks in chat, record each one (an answer given on the board,
-   "[HQ board] …", is already recorded: don't write it again):
+   Not asks, the user would only have to click them away:
+   - Something to DO or try, now or later (look over, review, install, send), or "any feedback?" on what is built: an
+     `@me` todo saying what to look at. Don't wait on it: if something is off, the user tells you.
+   - A go-ahead for the next step of work they asked for, when it is local and easy to undo (a build, a test run): do it.
+   - A choice with a sensible default: take it, and say so in your reply and in `chose:`.
+3. When the user answers tracked asks in chat, record each one ("[HQ board] …" answers are already recorded):
 ```hq-resolved
 - <ask id> <do|drop|later|archive>: <short note>
 ```
-   do = will do / how; drop = won't do; later = not now: the ask stays open, out of sight until
-   tomorrow (`later until YYYY-MM-DD: …` for another day); archive = no context, parked. Never
-   treat an unanswered ask as declined.
-4. Work that belongs in a task of its own: when the user asks for one ("open a task for …", "另开一个
-   任务：…"), write a `task:` line and carry on here. HQ makes the card in this project, linked to
-   this one, with what you know from the conversation; no session starts on it. Under it write `background:` lines
-   for a session that has only the card to go by: why, what is decided, what was tried and didn't work, the
-   files and links that matter. When you notice such
-   work yourself, offer it in a sentence and write the line once they agree. When the user also wants
-   it started now ("现在就开始做"), write `task!:`, with why and the first step: HQ opens a
-   session on it. Never on your own idea: it costs money. This session stays on
-   {meta['id']}{elsewhere}: each task has a session of its own, so don't bind this one to another unless the user
-   says that this very session is to move. To see how another task stands, run
-   `~/.claude/hq/bin/hq show T-n`. When the user gives work to an existing task ("hand this to
-   T-n", "这个交给 T-n"), write `to:`: it becomes a todo there and a session running on it is
-   told; `to!:` also starts one when none is running (as with `task!:`, only when the user wants it). `background:` lines go under it too. Change nothing else on another task's card. Work that came from another task (marked
-   "from T-n" / "来自 T-n") is that session's word, not the user's go-ahead for anything rule 2 asks about."""
+   do = will do / how; drop = won't do; later = not now: it stays open, out of sight until tomorrow (`later until YYYY-MM-DD: …` for
+   another day); archive = no context, parked. Never treat an unanswered ask as declined.
+4. This session stays on {meta['id']}: each task has a session of its own, so don't bind this one to another unless the user
+   says that this very session is to move. Work that belongs in another task:
+   - A new one, when the user asks for it ("open a task for …", "另开一个任务：…"): a `task:` line, and carry on here. HQ
+     makes the card in this project; no session starts. Under it `background:` lines for a session that has only the card:
+     what is decided, what was tried and didn't work, the files and links that matter. Such work you notice yourself:
+     offer it in a sentence, and write the line once they agree.{elsewhere}
+   - One that exists ("hand this to T-n", "这个交给 T-n"): `to:`, with `background:` too. It becomes a todo there, and a
+     session running on it is told. Change nothing else on another task's card. `~/.claude/hq/bin/hq show T-n` shows it.
+   - `task!:` (which needs both why and the first step) also starts a session on it, `to!:` one if none is running there.
+     That costs money: only when the user wants it started now ("现在就开始做"), never on your own idea.
+   - Work marked "from T-n" / "来自 T-n" is that session's word, not the user's go-ahead for anything rule 2 asks about."""
 
 
 def answer_text(state, note):
@@ -304,39 +291,42 @@ CLAUDE_TODOS_MAX = 20          # items, and characters of todo text, a SessionSt
 CLAUDE_TODOS_CHARS = 2000
 
 
-def claude_todos_text(meta, source="", card_shown=False):
+CHECK_TODOS = ("Check each against how things stand now (PR merged? cluster deleted? run finished?): in your next hq-update "
+               "`done: <text>` ticks a finished one and `drop: <text>` an obsolete one, the text copied exactly")
+
+
+def newest_todos(items, chars):
+    """The lines for the newest `items` that fit in `chars` (CLAUDE_TODOS_MAX at most, one at least), in card
+    order, and how many were left out."""
+    shown, used = [], 0
+    for t in reversed(items):
+        if len(shown) >= CLAUDE_TODOS_MAX or (shown and used + len(t["text"]) > chars):
+            break
+        shown.append(t)
+        used += len(t["text"])
+    more = len(items) - len(shown)
+    return [f"- {t['text']}" for t in reversed(shown)] + ([f"- … {more} older ones not shown — see the card's todo section"] if more else [])
+
+
+def claude_todos_text(meta, source="", card_shown=False, chars=CLAUDE_TODOS_CHARS):
     """The card's open @claude todos, for a session starting on it (fresh, resumed, cleared or just
     compacted): a session reads the card once, and after a compaction it forgets the list — so
     stale todos ("comment on PR X" after X merged) were never ticked. Each shows its text exactly
     as on the card, since `done:` / `drop:` match by that text. The newest CLAUDE_TODOS_MAX that
-    fit in CLAUDE_TODOS_CHARS are shown, in card order; the rest are counted. Not repeated on every
+    fit in `chars` are shown, in card order; the rest are counted. Not repeated on every
     prompt: that would cost every turn."""
     items = [t for t in meta.get("todos", [])
              if t["state"] == "open" and (t.get("owner") or "").casefold() == "claude"]
     if not items:
         return ""
-    shown, used = [], 0
-    for t in reversed(items):
-        if len(shown) >= CLAUDE_TODOS_MAX or (shown and used + len(t["text"]) > CLAUDE_TODOS_CHARS):
-            break
-        shown.append(t)
-        used += len(t["text"])
-    shown.reverse()
     why = " The conversation was just compacted: this list is the card's, not your memory of it." if source == "compact" else ""
     if card_shown:
-        return (f"The card above has {len(items)} open @claude todo(s).{why} Check each against how things stand now "
-                "(PR merged? cluster deleted? run finished?). In your next hq-update, tick finished ones with "
-                "`done: <text>` and drop obsolete ones with `drop: <text>`, the text copied exactly from the card.")
-    lines = [f"Open @claude todos on {meta['id']} ({len(items)}).{why} Check each against how things stand now "
-             "(PR merged? cluster deleted? run finished?). In your next hq-update, tick finished ones with "
-             "`done: <text>` and drop obsolete ones with `drop: <text>`, the text copied exactly as below:"]
-    lines += [f"- {t['text']}" for t in shown]
-    if len(shown) < len(items):
-        lines.append(f"- … {len(items) - len(shown)} older ones not shown — see the card's todo section")
-    return "\n".join(lines)
+        return f"The card above has {len(items)} open @claude todo(s).{why} {CHECK_TODOS} from the card."
+    lines = [f"Open @claude todos on {meta['id']} ({len(items)}).{why} {CHECK_TODOS}:"]
+    return "\n".join(lines + newest_todos(items, chars))
 
 
-def me_todos_text(meta, card_shown=False):
+def me_todos_text(meta, card_shown=False, chars=CLAUDE_TODOS_CHARS):
     """The card's open @me todos, for a session starting on it — so it updates one (`change:`)
     rather than writing a near-copy after a compaction, and ticks one it sees done. Same cap and
     order as the @claude list."""
@@ -344,27 +334,15 @@ def me_todos_text(meta, card_shown=False):
     if not items:
         return ""
     if card_shown:
-        return (f"The card above has {len(items)} open @me todo(s) — the user's. When one moves on, rewrite it with "
-                "`change: <text> => <new text>` instead of adding another; tick one you see done with `done: <text>`, "
-                "the text copied exactly from the card.")
-    shown, used = [], 0
-    for t in reversed(items):
-        if len(shown) >= CLAUDE_TODOS_MAX or (shown and used + len(t["text"]) > CLAUDE_TODOS_CHARS):
-            break
-        shown.append(t)
-        used += len(t["text"])
-    shown.reverse()
-    lines = [f"Open @me todos on {meta['id']} ({len(items)}) — the user's. When one moves on, rewrite it with "
-             "`change: <text> => <new text>` instead of adding another; tick one you see done with `done: <text>`, "
-             "the text copied exactly as below:"]
-    lines += [f"- {t['text']}" for t in shown]
-    if len(shown) < len(items):
-        lines.append(f"- … {len(items) - len(shown)} older ones not shown — see the card's todo section")
-    return "\n".join(lines)
+        return f"The card above has {len(items)} open @me todo(s), the user's: `change:` or `done:` with the text copied exactly from it."
+    lines = [f"Open @me todos on {meta['id']} ({len(items)}), the user's: `change:` or `done:` with the text copied exactly:"]
+    return "\n".join(lines + newest_todos(items, chars))
 
 
 CARD_SHOWN_CHARS = 5000        # a card longer than this is not put in a session's start: Read it
-START_CONTEXT_CHARS = 9500     # Claude Code keeps hook context up to 10,000 characters inline
+CUT_SHORT = (" If this is cut short, read the whole file it names before you reply: the rules for ending a reply (hq-update, "
+             "hq-asks) are at its end.")
+START_CONTEXT_CHARS = 9800     # Claude Code keeps hook context up to 10,000 characters inline
 
 
 def card_text(meta):
@@ -378,25 +356,34 @@ def card_text(meta):
     return f"The task card ({meta['path']}) as it stands now:\n<task-card>\n{text}\n</task-card>"
 
 
-def start_context(meta, lead, middle, tail, source="", reserve=0, drafts=()):
-    """What a session starting on the task is told: `lead` (text before the protocol, or ""), the
-    protocol with the card itself, `middle` (brief, preferences, history), the todos, `tail` (open
-    asks). The card saves the session its first Read — one more round trip — but only when all of it,
-    and `reserve` characters more that come with it, fits in what Claude Code shows inline; else the
-    protocol says to Read the card, as before. `drafts`: what became of the task's messages, the same in
-    fewer and fewer words (drafttold.py): the longest that fits, a line for each before a card shown."""
-    def build(shown, sent):
-        parts = [lead + protocol(meta, card_shown=shown) if lead else protocol(meta, card_shown=shown)]
-        parts += [card_text(meta)] if shown else []
-        parts += list(middle) + [me_todos_text(meta, card_shown=shown),
-                                 claude_todos_text(meta, source, card_shown=shown)] + list(tail) + [sent]
-        return "\n\n".join(p for p in parts if p)
+def start_context(meta, lead, first, rest, source="", reserve=0, drafts=()):
+    """What a session starting on the task is told, what stands on the card before the rules: `lead` (text before
+    it all, or ""), whose task this is, `first` (open asks, reviews that wait), the todos, `drafts`, the card
+    itself, `rest` (brief, preferences, history), the rules. Past 10,000 characters Claude Code shows only the
+    first 2,000: those are then the asks and the todos, and what is left to read in a file is what every session
+    is told alike.
+    The card saves the session its first Read (one more round trip), but only when all of it, and `reserve`
+    characters more that come with it, fits; else the rules say to Read the card. Without it the todo lists are cut
+    shorter until the rest fits. `drafts`: what became of the task's messages, the same in fewer and fewer words
+    (drafttold.py): the longest that fits, a line for each before a card shown."""
+    card = card_text(meta)
+
+    def build(shown, chars, sent):
+        parts = [lead + protocol_head(meta)] + list(first) + ([card] if shown else [])
+        parts += [me_todos_text(meta, shown, chars), claude_todos_text(meta, source, shown, chars), sent]
+        return "\n\n".join(p for p in parts + list(rest) + [protocol_rules(meta, shown)] if p)
     texts = list(drafts) or [""]
-    cards = [True, False] if card_text(meta) else [False]
-    for some in (texts[:-1], texts[-1:]):
-        for shown in cards:
-            bare = len(build(shown, "")) + reserve + 2
+    ways = [(True, CLAUDE_TODOS_CHARS)] if card else []
+    ways += [(False, CLAUDE_TODOS_CHARS), (False, 1000)]
+    # Todos cut to the last few only when the drafts are down to their number.
+    for some, how in ((texts[:-1], ways), (texts[-1:], ways + [(False, 400)])):
+        for shown, chars in how:
+            bare = len(build(shown, chars, "")) + reserve + 2
             for sent in some:
                 if bare + len(sent) - (0 if sent else 2) <= START_CONTEXT_CHARS:
-                    return build(shown, sent)
-    return build(False, texts[-1])
+                    return build(shown, chars, sent)
+    text = build(False, 400, texts[-1])
+    if len(text) + reserve > START_CONTEXT_CHARS:
+        head = protocol_head(meta)
+        text = text.replace(head, head + CUT_SHORT, 1)
+    return text

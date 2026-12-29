@@ -18,7 +18,7 @@ SHA_RE = re.compile(r"[0-9a-f]{7,40}")
 # Told to every session on a card a review request made, whenever it is bound: its prompt is long gone when
 # the author's next commits come.
 REVIEW_RULES = """
-For GitHub, on this task: when the review is done, put the outcome and each comment (must fix, suggestion or minor, with file and line) in `state:`, and the review itself, in English, in your reply as
+For GitHub, on this task: when the review is done, put the outcome and each comment (must fix, suggestion or minor, with file and line) in `state:`, write `status: waiting-on-me`, and the review itself, in English, in your reply:
 
 ```draft
 to: <the PR's URL>
@@ -28,7 +28,7 @@ commit: <the commit you reviewed>
 
 <the text of the review>
 ```
-(````draft … ```` when the text has a code block of its own.) HQ puts it on the card, where the user edits it and clicks how it goes out: exactly that text is posted. So don't ask whether to post it, neither in hq-asks nor as an @me todo, write `status: waiting-on-me`, and post nothing on GitHub yourself: no comment, review or approval, not with gh either. `request changes` when something must be fixed, `approve` only when nothing is left to do."""
+(````draft … ```` when the review has a code block of its own; a new draft only if the review itself changes.) The user edits it on the card and clicks how it goes out: don't ask whether to post it, no @me todo either, and post nothing on GitHub yourself, not with gh either. `request changes` when something must be fixed, `approve` only when nothing is left to do."""
 
 
 def reviews_here():

@@ -365,10 +365,18 @@ The hooks inject a short protocol into the session (see `protocol()` in `hqlib/p
    task closed`); one answered by hand stays answered.
 
    **The card itself comes along at session start**, so the session needn't spend a round trip
-   reading it: the protocol says it is shown, and the card follows it, when the card is at most
-   5000 characters and all of the start's context fits in 9500 (Claude Code keeps hook context
+   reading it: it is shown, and the protocol says so, when the card is at most
+   5000 characters and all of the start's context fits in 9800 (Claude Code keeps hook context
    up to 10,000 characters inline). Then the todo lists below shrink to their instructions, the
    todos being on the card above. Otherwise the protocol says to Read the card, as before.
+
+   **What stands on the card comes before the rules** (`start_context()`): whose task it is, the open asks
+   and the reviews that wait, the card or its todo lists, what became of its drafts, the project's brief,
+   the preferences, where the history is, then the protocol. Of a longer context Claude Code shows the
+   first 2,000 characters and a file path, so what is cut is what every session is told alike. When it doesn't
+   fit in 9800, the todo lists are cut to 1000 characters each, the drafts to their number, then the lists to 400;
+   when that is too long as well, its first lines say to read the whole file. The rules themselves are held to
+   a length by `tests/test_start.py`: a new one has to make room for itself.
 
    **The card's open todos come along at session start.** SessionStart — for every source:
    `startup`, `resume`, `clear` and `compact` — appends the card's open `@me` todos (to tick one

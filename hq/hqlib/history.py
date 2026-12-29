@@ -158,8 +158,7 @@ def history_text(meta):
     what = ", ".join(x for x in (f"{h['log']} older log entries and todo ticks" if h["log"] else "",
                                  f"{h['todos']} closed todos" if h["todos"] else "",
                                  f"{h['links']} process links (builds, runs, comments)" if h["links"] else "") if x)
-    return (f"{meta['id']}'s history is in {h['path']}: {what}. It is not the current state — read it only "
-            "when you need something from it.")
+    return (f"{meta['id']}'s history is in {h['path']}: {what}. Not the current state: read it only when you need something from it.")
 
 
 def enforce_budget(card):
