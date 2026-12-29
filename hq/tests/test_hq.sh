@@ -155,7 +155,7 @@ loaded() { echo "$1" | python3 -X importtime "$HQPY" hook 2>&1 >/dev/null | sed 
 got="$(loaded '{"session_id":"s-unbound","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
 [ "$got" = "hqlib hqlib.compat hqlib.core hqlib.hooks hqlib.sessions " ] && ok "an unbound session's hook loads only core and sessions" || fail "unbound hook loads: $got"
 got="$(loaded '{"session_id":"sess-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}')"
-[ -n "$got" ] && [ -z "$(echo "$got" | tr ' ' '\n' | grep -v '^$' | grep -vxE 'hqlib(\.(compat|core|sessions|hooks|cards|refs|history|projects|asks|protocol|update))?')" ] \
+[ -n "$got" ] && [ -z "$(echo "$got" | tr ' ' '\n' | grep -v '^$' | grep -vxE 'hqlib(\.(compat|core|sessions|hooks|cards|refs|history|projects|asks|protocol|update|drafttold))?')" ] \
   && ok "a bound session's hook loads no command line, subprocess or unrelated module" || fail "bound hook loads: $got"
 
 MSG='Done.\n\n```hq-asks\n- Approve plan v2?\n- Ask Robin for the dataset\n```'
@@ -3180,6 +3180,10 @@ while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - 
 FQ="$T/focus-q"; mkdir -p "$FQ/home/.claude/hq" "$FQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$FQ/home/.claude/hq/"
 env HOME="$FQ/home" USERPROFILE="$(wp "$FQ/home")" HQ_ROOT="$FQ/root" python3 "$SRC/tests/test_focus.py" "$(dirname "$HQ")/.." > "$FQ/out" 2>&1 || { cat "$FQ/out"; fail "test_focus.py"; }
 while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$FQ/out"
+# ---- what became of a session's drafts. The rules in test_drafts.py, on an HQ of its own.
+DQ="$T/drafts-q"; mkdir -p "$DQ/home/.claude/hq" "$DQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$DQ/home/.claude/hq/"
+env HOME="$DQ/home" USERPROFILE="$(wp "$DQ/home")" HQ_ROOT="$DQ/root" python3 "$SRC/tests/test_drafts.py" "$(dirname "$HQ")/.." > "$DQ/out" 2>&1 || { cat "$DQ/out"; fail "test_drafts.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$DQ/out"
 # ---- the review queue. The rules in test_review.py, on an HQ of its own.
 RQ="$T/reviews"; mkdir -p "$RQ/home/.claude/hq" "$RQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$RQ/home/.claude/hq/"
 env HOME="$RQ/home" USERPROFILE="$(wp "$RQ/home")" HQ_ROOT="$RQ/root" python3 "$SRC/tests/test_review.py" "$(dirname "$HQ")/.." > "$RQ/out" 2>&1 || { cat "$RQ/out"; fail "test_review.py"; }

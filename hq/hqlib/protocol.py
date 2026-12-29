@@ -31,6 +31,7 @@ def protocol(meta, card_shown=False):
             text += (" A Jira or Confluence comment for the user to look over goes the same way: `via: Jira` with `to: <issue key>`, "
                      "or `via: Confluence` with `to: <page link>`; Markdown with links as well, and @**Full Name** to mention someone.")
         text += (" An email too: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text, not Markdown: write the URL out after what it is for.")
+        text += (" Before you say one is still to be sent, check `hq messages list` and the conversation, issue or page: the user may have written there.")
     return text
 
 
@@ -377,20 +378,25 @@ def card_text(meta):
     return f"The task card ({meta['path']}) as it stands now:\n<task-card>\n{text}\n</task-card>"
 
 
-def start_context(meta, lead, middle, tail, source="", reserve=0):
+def start_context(meta, lead, middle, tail, source="", reserve=0, drafts=()):
     """What a session starting on the task is told: `lead` (text before the protocol, or ""), the
     protocol with the card itself, `middle` (brief, preferences, history), the todos, `tail` (open
     asks). The card saves the session its first Read — one more round trip — but only when all of it,
     and `reserve` characters more that come with it, fits in what Claude Code shows inline; else the
-    protocol says to Read the card, as before."""
-    def build(shown):
+    protocol says to Read the card, as before. `drafts`: what became of the task's messages, the same in
+    fewer and fewer words (drafttold.py): the longest that fits, a line for each before a card shown."""
+    def build(shown, sent):
         parts = [lead + protocol(meta, card_shown=shown) if lead else protocol(meta, card_shown=shown)]
         parts += [card_text(meta)] if shown else []
         parts += list(middle) + [me_todos_text(meta, card_shown=shown),
-                                 claude_todos_text(meta, source, card_shown=shown)] + list(tail)
+                                 claude_todos_text(meta, source, card_shown=shown)] + list(tail) + [sent]
         return "\n\n".join(p for p in parts if p)
-    if card_text(meta):
-        text = build(True)
-        if len(text) + reserve <= START_CONTEXT_CHARS:
-            return text
-    return build(False)
+    texts = list(drafts) or [""]
+    cards = [True, False] if card_text(meta) else [False]
+    for some in (texts[:-1], texts[-1:]):
+        for shown in cards:
+            bare = len(build(shown, "")) + reserve + 2
+            for sent in some:
+                if bare + len(sent) - (0 if sent else 2) <= START_CONTEXT_CHARS:
+                    return build(shown, sent)
+    return build(False, texts[-1])

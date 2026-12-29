@@ -214,6 +214,8 @@ def continue_task(card, title=None):
     set_fields(card, {"status": "done", "next": f"continued in {tid}", "closing": None, "watch": None, "waits": None})
     from .watch import carry_watch
     carry_watch(old["id"], tid)
+    from .messages import msg_moved
+    msg_moved(old["id"], tid)
     # Focus: the new card takes the old one's place, put aside if that was; one to review stays out of it.
     if not focus_swap(old["id"], tid) and not review_kind(old):
         focus_add([tid])

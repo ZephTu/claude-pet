@@ -1132,7 +1132,7 @@ up in both.
 
 | Command | What it does |
 | --- | --- |
-| `list` (the default) | the conversations waiting and the drafts; `--json` prints `view.json` |
+| `list` (the default) | the conversations waiting, the drafts and what was sent in the last 7 days; `--json` prints `view.json` |
 | `on`, `off` | the switch |
 | `fetch` | new direct messages since the last fetch, pictures too (first: the last 72 hours; bots left out unless the feed's `bots` is on; never @-mentions). It also reads up to 200 messages it holds again, those of waiting conversations first, then the newest (one request, `message_ids`: Zulip 10 or later), so one edited or deleted on Zulip since is edited or gone here. The oldest of them is never taken for deleted: a plan that hides old messages leaves them out of the answer too. Claude Pet runs it every 3 minutes |
 | `reply KEY` | an empty draft for the conversation (the open one, if it has one) |
@@ -1201,6 +1201,14 @@ wrote again after it (`late`), or edited (`fixed`) or deleted (`gone`) what it a
 `view.json` also has the drafts sent or dropped in the last 7 days (`sent`, `dropped`), and for a session's
 draft a hash of the text it wrote (`was`) and where it asked for it to go, when that reads otherwise now
 (`asked`, `first_subject`), so that the board can show on the block in the conversation what became of it.
+
+**What became of a draft** (`drafttold.py`). One that goes out puts a line in its card's log (a review: its own, above). A
+session bound to the task is told at its next prompt, once, what was sent (when, the link, and the text where the user had changed
+it) or dropped, and at every start (`startup`, `resume`, `clear`, `compact`) all of the last 7 days, 8 at most, with what still waits
+(only how many, where the start has no room for them: then the next prompt tells them). `hq continue` takes the drafts along to the new card.
+What the user types into a direct message on Zulip itself counts as well: a draft's own words make it `sent` at the next fetch,
+even one dropped within the hour before; other words to that person after it was written leave it a draft (`wrote` in `state.json`) and the session is told to read them.
+Channels, Jira and Confluence are not matched like that: the session is told to look there before it asks. `list` prints what was sent too.
 
 State is in `<root>/secretary/messages/` (readable by you only): `state.json`, `view.json` (what the
 board reads, rewritten with every change) and `img/`. A conversation quiet for 30 days is forgotten; a
@@ -1550,6 +1558,7 @@ and reaches a later one with an import inside the function that needs it.
 | `starts` | sessions asked for with `task!:` or `to!:` |
 | `inbox`, `feeds`, `intake`, `autoclose`, `watch`, `house` | notes, Zulip/Jira feeds, Auto intake, closing settled todos, watched links, the housekeeper |
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
+| `drafttold` | what became of a task's drafts: the card's log, and what its sessions are told |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |
 | `ghreview` | a PR review as a draft on its card, and posting it |
 | `finish` | `hq finish` |
