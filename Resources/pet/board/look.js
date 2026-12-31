@@ -112,7 +112,7 @@ async function lookGo(id) {
     return got && lookDo(id, { action: "take", id });
   }
   const r = await lookDo(id, { action: "take", id }, d.kind === "open" ? "" : did);
-  if (r && d.kind === "open") openTaskAt(d.task);
+  if (r && d.kind === "open") openDrawer(d.task);        // (no session is meant; a closed task may have none)
 }
 function lookSay(text) {
   if (!text.trim() || lui.busy.has("say")) return;
