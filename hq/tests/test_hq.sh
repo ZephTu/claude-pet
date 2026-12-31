@@ -3910,7 +3910,7 @@ PY
 msg fetch >/dev/null; msg --json | mj 'assert not v["convs"], v["convs"]' && ok "messages: an answer given in Zulip itself deals with it" || fail "messages own answer after send"
 # Drafts from a session's replies.
 say() { python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"hook_event_name":"Stop","last_assistant_message":sys.stdin.read()}))' "$1" | "$HQ" hook; }
-printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\nvia: Slack\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft to send" \
+printf 'Here:\n```draft\nto: Alice Wu\nvia: Zulip\n\nHi Alice,\n\nmerged.\n```\n```draft\nto: Alice Wu\n\nno\n```\n````text\n```draft\nto: Alice Wu\nvia: Zulip\n\nan example\n```\n````\n' | say sess-m1 | grep -q "1 draft to send" \
   && msg --json | mj 'd=v["drafts"]; assert len(d)==1 and d[0]["body"]=="Hi Alice,\n\nmerged." and d[0]["task"]=="'"$ITA"'" and d[0]["by"]=="session" and d[0]["to"]=={"type":"dm","ids":[7]}, d' && ok "a session's Zulip draft waits to be sent; other channels and quoted examples don't" || fail "messages hook: $(msg --json)"
 draft() { printf '```draft\nto: %s\nvia: Zulip\n\n%s\n```\n' "$1" "$2" | say sess-m1 >/dev/null; }
 draft "Alice Wu" "merged, v2"; draft "Alice Wu" "merged, v2"
@@ -4302,7 +4302,7 @@ printf '```draft\nto: eve@example.com\nvia: Email\ncc: a@example.com\n\nOne\n```
 msg --json | mj 'b=sorted((d["body"], d.get("cc"), d.get("bcc")) for d in v["drafts"] if d["name"]=="eve@example.com"); assert b==[("One","a@example.com",None),("Two",None,"b@example.com")], b' && ok "two emails to one person keep their own cc" || fail "email cc"
 mdraft evex@example.com Email Hi '' 'Same text.'; mdraft evex@example.com Email Hi 'cc: dana@example.com' 'Same text.'; E2="$(msg --json | mj 'd,=[d for d in v["drafts"] if d["name"]=="evex@example.com"]; assert d["cc"]=="dana@example.com", d; print(d["id"])')" && ok "an email whose cc alone changed is a new version" || fail "email cc version"
 msg edit "$E2" --to evexexample.com >/dev/null; msg edit "$E2" --to evex@example.com --json | mj 'assert v["name"]=="evex@example.com", v' && mdraft evex@example.com Email Hi '' 'Newer.' && msg --json | mj 'assert sum(d.get("subject")=="Hi" for d in v["drafts"])==2, v' && ok "an email's address is kept to the letter, and one the user addressed is theirs" || fail "email address"
-Z="$(printf '```draft\nto: Bob Li\nvia: Zulip\n\nnot an email\n```\n' | say sess-m1 >/dev/null; msg --json | mj 'print(v["drafts"][0]["id"])')"; { msg mailed "$Z" 2>&1 || true; } | grep -q "is no email" && { msg opened "$Z" --text changed 2>&1 || true; } | grep -q "is no email" && msg --json | mj 'd=v["drafts"][0]; assert d["body"]=="not an email", d' || fail "a Zulip draft put away as an email"
+Z="$(printf '```draft\nto: Bob Li\nvia: Zulip\n\nnot an email\n```\n' | say sess-m1 >/dev/null; msg --json | mj 'print(v["drafts"][0]["id"])')"; { msg opened "$Z" --text changed 2>&1 || true; } | grep -q "is no email" && msg --json | mj 'd=v["drafts"][0]; assert d["body"]=="not an email", d' || fail "a Zulip draft put away as an email"
 for d in $(msg --json | mj 'print(*[d["id"] for d in v["drafts"] if d.get("ch")=="email"])') "$Z"; do msg drop "$d" >/dev/null; done
 # Another account: ids are other people there. Neither the click nor a countdown under way sends.
 rm -f "$ZM/posted"; D6="$(msg --json | mj 'print([d["id"] for d in v["drafts"] if d["body"]=="Looks good."][0])')"; msg queue "$D6" >/dev/null; ripe

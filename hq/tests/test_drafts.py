@@ -72,7 +72,10 @@ def hook(event, sid="s-1", **more):
     finally:
         sys.stdin = old
     got = out.getvalue().strip()
-    return json.loads(got)["hookSpecificOutput"]["additionalContext"] if got.startswith("{") else got
+    if not got.startswith("{"):
+        return got
+    got = json.loads(got)
+    return got["hookSpecificOutput"]["additionalContext"] if "hookSpecificOutput" in got else got.get("systemMessage", "")
 
 
 def prompt(sid="s-1"):
@@ -369,6 +372,166 @@ def _():
         with open(p, "w", encoding="utf-8") as f:
             f.write(bad)
         assert "Messages drafted" not in prompt()
+
+
+FIRST = "Hi Ann, I looked at the new head of PR 12. Both points from my last review are fixed and the run looks good. One thing still blocks it: a partial load has to count as a failure. Thanks!"
+NEXT = FIRST.replace("Thanks!", "Details are in my review. Thanks!")
+
+
+@case("a version of what the user sent while the session was writing isn't put before them; told of it, one is")
+def _():
+    def state(did):
+        return next(d for d in messages.msg_state()["drafts"] if d["id"] == did)
+    fresh()
+    a = draft(FIRST)
+    messages.msg_queue(a, None)                                 # counting down when the turn ends
+    b = draft(NEXT)
+    assert b != a and state(b)["state"] == "dropped" and state(b)["again"] == a, state(b)
+    view = messages.msg_view(messages.msg_state())
+    assert [d["id"] for d in view["drafts"]] == [a] and [d["again"] for d in view["dropped"]] == [a]
+    messages.msg_unqueue(a)                                     # taken back: both are there again
+    assert state(b)["state"] == "draft" and not state(b)["again"]
+    # Sent, then written again before the session's next prompt; the user can still have it.
+    fresh()
+    a = draft(FIRST)
+    send(a, FIRST + " Bye")
+    b = draft(NEXT)
+    assert state(b)["again"] == a
+    said = prompt()
+    assert f"{b}, Zulip message to Ann Lee: not sent, and not waiting" in said and f"already sent {a}" in said, said
+    messages.msg_end(b, False)
+    assert state(b)["state"] == "draft" and "still waits" not in prompt()
+    # Told that it went out, a session that writes one more means it; so does one that says something else.
+    fresh()
+    send(draft(FIRST))
+    prompt()
+    assert state(draft(NEXT))["state"] == "draft"
+    fresh()
+    send(draft(FIRST))
+    assert state(draft("Hi Ann, could you also look at the nightly job? It is red since Monday."))["state"] == "draft"
+    # A send that failed: the newer one waits too.
+    fresh()
+    a = draft(FIRST)
+    messages.msg_queue(a, None)
+    b = draft(NEXT)
+    with messages.msg_edit() as st:
+        messages.msg_draft(st, a)["send_at"] = time.time() - 60
+    with messages.msg_edit():
+        pass
+    assert [state(x)["state"] for x in (a, b)] == ["draft", "draft"]
+    # …until the first goes out after all; one the user has changed since stays.
+    send(a)
+    assert (state(b)["state"], state(b)["again"]) == ("dropped", a)
+    # Sent before this turn began: the session means it, told of the sending or not.
+    fresh()
+    a = draft(FIRST)
+    send(a)
+    with messages.msg_edit() as st:
+        messages.msg_draft(st, a)["ended"] = "2026-01-02T03:04:05+08:00"
+    assert state(draft(NEXT))["state"] == "draft"
+    # The line after the turn doesn't count it among those to send.
+    fresh()
+    a = draft(FIRST)
+    messages.msg_queue(a, None)
+    said = hook("Stop", last_assistant_message=f"Done.\n\n```draft\nto: Ann Lee\nvia: Zulip\n\n{NEXT}\n```")
+    assert "1 draft put aside" in said and "draft to send" not in said, said
+
+
+@case("a version that says something new waits, however like the one that went out it is")
+def _():
+    same, new = [], []
+    for old, now, put in (
+            (FIRST, NEXT, same), (FIRST, FIRST + " Bye", same), (NEXT, FIRST, same),
+            ("You may merge the release branch now, Ann, all the checks are green.", "You may not merge the release branch now, Ann, all the checks are green.", new),
+            ("The build passed and it is safe to merge today, all checks are green.", "The build failed and it is safe to merge today, all checks are green.", new),
+            ("Hi Ann, could you review PR 12?", "Hi Ann, could you review PR 12 and PR 13?", new),
+            ("Hi Ann, please run it on 3 machines tonight and tell me.", "Hi Ann, please run it on 5 machines tonight and tell me.", new),
+            ("Ann，发布分支今天可以合并，检查都过了。", "Ann，发布分支今天不可以合并，检查都过了。", new),
+            ("Ann，发布分支今天可以合并，检查都过了，麻烦你看一下。", "Ann，发布分支今天可以合并，检查都过了，麻烦你看一下，谢谢。", same),
+            (FIRST, FIRST + " One more thing came up today: the nightly job is red again since Monday morning, please look.", new)):
+        fresh()
+        a = draft(old)
+        messages.msg_queue(a, None)
+        b = draft(now)
+        put.append((now, state(b)["state"]))
+    assert {s for _, s in same} == {"dropped"} and {s for _, s in new} == {"draft"}, (same, new)
+    # An email to one more person is another email.
+    fresh()
+    mail = lambda more="": messages.take_drafts(f"```draft\nto: ann@example.com\nvia: Email\nsubject: Load\n{more}\n{FIRST}\n```", "T-1", "s-1")
+    mail()
+    a = messages.msg_state()["drafts"][-1]["id"]
+    messages.msg_mail(a, "opened")
+    messages.msg_mail(a, "mailed")
+    mail("cc: dana@example.com\n")
+    assert messages.msg_state()["drafts"][-1]["state"] == "draft"
+    # One opened in Gmail from here can be taken back as well.
+    messages.msg_end(a, False)
+    assert state(a)["state"] == "draft" and f"[{a}]" not in open(os.path.join(ROOT, "tasks", "T-1-x", "TASK.md"), encoding="utf-8").read()
+
+
+@case("already sent, and more: a newer answer stays open, the version put aside comes back, the same words later are others")
+def _():
+    fresh()
+    says(ANN, "any news?")
+    a = draft("Done, it is merged.")
+    late = says(ANN, "wait, please revert!")
+    messages.msg_mail(a, "mailed")
+    assert (messages.msg_state()["convs"]["dm:7"].get("done") or 0) < late
+    fresh()
+    a = draft(FIRST)
+    messages.msg_mail(a, "mailed")
+    b = draft(NEXT)
+    assert state(b)["again"] == a
+    messages.msg_end(a, False)
+    assert [state(x)["state"] for x in (a, b)] == ["draft", "draft"]
+    # Typed on Zulip around then: that is the one. The same words two hours on are not.
+    for ago, mine in ((0, True), (-7200, False)):
+        fresh()
+        says(ANN, "any news?")
+        a = draft("Thanks!")
+        messages.msg_mail(a, "mailed")
+        got = says(ME, "Thanks!", time.time() - ago)
+        assert (state(a).get("mid") == got) is mine
+        assert messages.msg_view(messages.msg_state())["convs"] == []
+
+
+@case("already sent: said by the user, logged as theirs, told, and taken back")
+def _():
+    log = lambda: open(os.path.join(ROOT, "tasks", "T-1-x", "TASK.md"), encoding="utf-8").read()
+    fresh()
+    says(ANN, "any news?")
+    for via, to, word in (("Zulip", "Ann Lee", "Zulip message sent to Ann Lee"), ("Slack", "Ann Lee", "Slack message sent to Ann Lee"), ("Jira", "AB-7", "commented on Jira (AB-7)")):
+        with messages.msg_edit() as st:
+            if via == "Jira":
+                messages.draft_add(st, "Done.", "session", name=to, asked=to, first="Done.", task="T-1", session="s-1", ch="jira")
+            did = st["drafts"][-1]["id"] if via == "Jira" else None
+        did = did or draft("Done.", to, via)
+        before, answered = log(), messages.msg_state()["convs"]["dm:7"].get("done") or 0
+        got = messages.msg_mail(did, "mailed")
+        assert got["state"] == "sent" and got["hand"] and f"{word} (by you, not from the board) [{did}]" in log(), log()
+        if via == "Zulip":
+            assert messages.msg_view(messages.msg_state())["convs"] == []       # answered
+        assert "the user says they sent it themselves" in prompt()
+        messages.msg_end(did, False)
+        assert log() == before and messages.msg_draft(messages.msg_state(), did)["state"] == "draft"
+        assert (messages.msg_state()["convs"]["dm:7"].get("done") or 0) == answered
+        assert f"{did}, " in (said := prompt()) and "still waits for the user" in said, said
+        messages.msg_mail(did, "mailed")
+    # One sent from the board can't be taken back, and HQ sends nothing to a channel it doesn't know.
+    did = draft("One more thing.", "Ann Lee")
+    send(did)
+    other = draft("Hello there.", "#general", "Slack")
+    for f in (lambda: messages.msg_end(did, False), lambda: messages.msg_queue(other)):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                f()
+        except SystemExit:
+            continue
+        raise AssertionError("not refused")
+    row = next(d for d in messages.msg_view(messages.msg_state())["drafts"] if d["id"] == other)
+    assert (row["ch"], row["via"], row["name"]) == ("other", "Slack", "#general")
+    messages.take_drafts("```draft\nto: https://github.com/o/r/issues/3\nvia: GitHub\n\nSame here.\n```", "T-1", "s-1")
+    assert (messages.msg_state()["drafts"][-1]["ch"], messages.msg_state()["drafts"][-1]["via"]) == ("other", "GitHub")
 
 
 @case("the rules name the check, and hq messages lists what was sent")

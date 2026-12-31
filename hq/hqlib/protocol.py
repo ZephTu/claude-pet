@@ -35,7 +35,7 @@ def protocol_rules(meta, card_shown=False):
             text += ("\n   A Jira or Confluence comment the same way: `via: Jira`, `to: <issue key>`, or `via: Confluence`, `to: <page link>`; "
                      "@**Full Name** mentions someone.")
         text += ("\n   An email: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text: write the URL out."
-                 "\n   Before you say one is still to be sent, check `hq messages list` and the conversation, issue or page itself.")
+                 "\n   Any other channel, `via: Slack`: they copy it. Before you call one unsent, check `hq messages list` and the conversation, issue or page itself.")
     if meta.get("intake") == "github-review":
         from .ghreview import REVIEW_RULES, reviews_here
         from .memory import memory_text

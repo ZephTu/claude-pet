@@ -1,5 +1,6 @@
 """Messages: Zulip conversations waiting for the user, and what they send from the board: replies, and
 comments on Jira issues and Confluence pages."""
+import collections
 import contextlib
 import datetime as dt
 import difflib
@@ -22,7 +23,7 @@ from .comments import (
 )
 from .ghreview import review_drafted, review_ended, REVIEW_MAX_CHARS, review_post, review_target, reviews_here, SHA_RE, verdict_of
 from .memory import draft_done
-from .drafttold import draft_logged
+from .drafttold import draft_logged, draft_unlogged
 from .feeds import (
     feed_configured, feed_open, feed_since, FeedError, site_setting, zulip_conf, zulip_conversations, zulip_get, zulip_read,
 )
@@ -40,6 +41,8 @@ from .feeds import (
 # email (`via: Email`), which nothing here sends: the board opens it in Gmail, filled in, and the user
 # says when it has gone out. Or a review of a pull request (`via: GitHub`, ghreview.py): how it goes out, a
 # request for changes or a comment, is the button the user clicks. Those are taken with the page off too.
+# Any other `via:` ("Slack") is a draft HQ can't send ("ch": "other"): the user copies it, and says when it
+# has gone out, as they may of any but a review (`mailed`; "hand" on the draft).
 #
 # Sending is the user's alone. `queue` starts a countdown and `send` posts, only once it has run out;
 # both refuse inside a Claude Code session. That keeps a session from sending by mistake. It is no
@@ -73,6 +76,8 @@ MSG_DRAFT_KEYS = {"to": "to", "收件人": "to", "发给": "to", "via": "via", "
 MSG_VIA = {"zulip": None, "email": "email", "e-mail": "email", "mail": "email", "gmail": "email", "邮件": "email",
            "github": "github", **{ch: ch for ch in COMMENT_NAMES}}      # a draft's "ch"
 MSG_NAMES = {**COMMENT_NAMES, "email": "email", "github": "GitHub"}
+MSG_AGAIN = 0.8               # how alike a version is to the one that went out while the session was writing
+MSG_AGAIN_WORDS = 8           # …and how many words it adds at most
 MSG_SAME_BREATH = 5 * 60      # s before a request: said together with it
 MSG_ASK_MSGS = 20
 MSG_REVIEW_EXTRA = {
@@ -150,9 +155,25 @@ def msg_settle(st):
     msg_unwait(st)
     for d in st["drafts"]:
         if d["state"] == "queued" and d["send_at"] < now - MSG_LATE:
-            d.update(state="draft", send_at=None, err={"kind": "stopped"})
+            msg_unsent(st, d, err={"kind": "stopped"})
         elif d["state"] == "sending" and (ts_seconds(d.get("sending")) or 0) < now - MSG_STUCK:
-            d.update(state="draft", err={"kind": "unsure", "text": "stopped while sending"})
+            msg_unsent(st, d, err={"kind": "unsure", "text": "stopped while sending"})
+
+
+def msg_unsent(st, d, **more):
+    """A send that didn't come about: it is a draft again, and so is the version of it that was put aside for it
+    (take_drafts), until that one is sent after all (msg_sending)."""
+    d.update(state="draft", send_at=None, **more)
+    for x in st["drafts"]:
+        if x.get("again") == d["id"] and x["state"] == "dropped":
+            x.update(state="draft", ended=None, again=None, held=d["id"], back=now_iso())
+
+
+def msg_sending(st, d):
+    """It goes out, or did: the version put aside for it before, and not touched since, is again."""
+    for x in st["drafts"]:
+        if x.get("held") == d["id"] and x["state"] == "draft" and not x.get("edited"):
+            x.update(state="dropped", ended=now_iso(), again=d["id"], held=None)
 
 
 def msg_unwait(st):
@@ -315,7 +336,7 @@ def msg_view(st):
     drafts, sent, dropped = [], [], []
     for d in sorted(st["drafts"], key=lambda d: d["n"], reverse=True):
         row = {k: d.get(k) for k in ("id", "name", "to", "key", "body", "by", "task", "state", "send_at", "err", "at", "ended", "ch", "link",
-                                   "subject", "cc", "bcc", "opened", "gone", "suggested", "verdict", "commit", "session")
+                                   "subject", "cc", "bcc", "opened", "via", "hand", "again", "gone", "suggested", "verdict", "commit", "session")
                if d.get(k) is not None}
         # What the session wrote, for its block in the conversation to show what became of it (messages.js,
         # mxBlockDraft): the text as a hash, and where it asked for it to go when that reads otherwise now.
@@ -452,7 +473,9 @@ def _msg_fetch():
             st["convs"] = {}
             for d in st["drafts"]:
                 if d["state"] in ("draft", "queued") and not d.get("ch"):
-                    d.update(to=None, key=None, state="draft", send_at=None, err=None)
+                    if d["state"] == "queued":
+                        msg_unsent(st, d)
+                    d.update(to=None, key=None, err=None)
         for g in got:
             c = st["convs"].get(g["key"])
             if not c:
@@ -540,12 +563,22 @@ def msg_posted(st, c, m):
         # By its id where that is known: the same words may be typed in Zulip too.
         if d.get("key") != c["key"] or (d["mid"] != m["id"] if d.get("mid") else d["body"].strip() != m["text"].strip()):
             continue
+        if d.get("hand") and not d.get("mid"):
+            # Sent by the user themselves around then: this is it, and typed by them all the same.
+            if abs(m["ts"] - (ts_seconds(d.get("ended")) or 0)) <= MSG_DROP_SENT:
+                d["mid"] = m["id"]
+                m.update({"task": d["task"]} if d.get("task") else {})
+                return False
+            continue
+        if d.get("hand"):
+            return False
         if d["state"] in ("sending", "sent"):
             d["mid"] = m["id"]
             m.update({"task": d["task"]} if d.get("task") else {})
             return True
         if d["state"] == "draft" and (d.get("err") or {}).get("kind") == "unsure" and m["ts"] >= (ts_seconds(d.get("sending")) or 0) - 60:
             d.update(state="sent", ended=now_iso(), err=None, mid=m["id"])
+            msg_sending(st, d)
             c["done"] = max(c.get("done") or 0, d.get("shown") or 0)
             m.update({"task": d["task"]} if d.get("task") else {})
             return True
@@ -562,7 +595,7 @@ def msg_wrote(st, typed):
         # One still open first, the newest of them; one dropped only when it was put away around then.
         d = next((d for s in ("draft", "dropped") for d in ds if d["state"] == s and d["body"].strip() == m["text"].strip()), None)
         if d:
-            d.update(state="sent", ended=dt.datetime.fromtimestamp(m["ts"]).astimezone().isoformat(timespec="seconds"), err=None, mid=m["id"])
+            d.update(state="sent", ended=dt.datetime.fromtimestamp(m["ts"]).astimezone().isoformat(timespec="seconds"), err=None, mid=m["id"], again=None, held=None)
             for kept in (st["convs"].get(key) or {"msgs": []})["msgs"] if d.get("task") else []:
                 if kept["id"] == m["id"]:
                     kept["task"] = d["task"]
@@ -860,27 +893,67 @@ def draft_pairs(old, fresh, alike):
     return {i: old[n] for i, n in out.items() if claimed.count(n) == 1}
 
 
-def take_drafts(text, task, sid):
+# A word that turns a message round, or a number: with one more or one less it says another thing. In Chinese
+# a character of a pair (draft_words).
+DRAFT_TURNS = re.compile(r"\d.*|no|not|t|cannot|never|none|nothing|without|except|unless|only|but|instead|wait|stop|hold|revert|undo|cancel|sorry|wrong"
+                         r"|actually|correction|ignore|before|until|also|and|.*[\u4e0d\u6ca1\u522b\u52ff\u672a\u975e\u65e0\u9519\u6539\u4f46\u505c\u7b49\u5148\u53ea\u8fd8\u64a4\u53d6].*")
+
+
+def draft_repeats(old, new):
+    """Whether who got `old` learns hardly anything from `new`. Stricter than draft_alike, and in doubt no: such a
+    version isn't put before the user. A few words more or less, none in the place of others."""
+    (was, a), (now, b) = draft_refs(old), draft_refs(new)
+    if not all(any(n == m and (r == q or not r or not q) for r, n in was) for q, m in now) or draft_alike(old, new) < MSG_AGAIN:
+        return False
+    # (All words here: draft_words leaves out "can", "will" and the like.)
+    a, b = ([w for part in re.split(r"\s+", t) for w in re.findall(r"[^\W\u3400-\u9fff]+|[\u3400-\u9fff]", part.casefold())] for t in (a, b))
+    turns = lambda ws: collections.Counter(w for w in ws if DRAFT_TURNS.fullmatch(w))
+    if turns(a) != turns(b):
+        return False
+    a, b = draft_words(" ".join(a)), draft_words(" ".join(b))
+    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
+    added = sum(m - k for _, _, _, k, m in ops)
+    return all(op != "replace" for op, *_ in ops) and added <= MSG_AGAIN_WORDS and added * 5 <= len(b)
+
+
+def draft_again(f, was, since, known):
+    """The message `f` is a version of, that the user sent while the session was still writing (its turn began at
+    `since`; `known` is what it was told of its drafts)."""
+    def went(d):
+        return f"{d['id']}:sent" not in known and (d["state"] in ("queued", "sending") or d["state"] == "sent" and since and (ts_seconds(d.get("ended")) or 0) >= int(since))
+    sent = [d for d in was if went(d) and all(mail_norm(f[3].get(k)) == mail_norm(d.get(k)) for k in ("cc", "bcc") if k in f[3])
+            and any(draft_repeats(t, f[2]) for t in {d["body"], d.get("first") or d["body"]})]
+    return sent[-1]["id"] if sent else None
+
+
+def take_drafts(text, task, sid, aside=None):
     """The drafts in a session's reply (Zulip, Jira, Confluence, email) go under its task, to be sent from there. The same text again is not a
     second draft; a new version takes the place of the one before, unless the user changed, sent or
-    dropped that, it reads as another message, or it isn't clear which one it is a version of.
-    Returns how many went in."""
+    dropped that, it reads as another message, or it isn't clear which one it is a version of. One of a
+    message that went out meanwhile is kept, but put aside (`again`): draft_again.
+    Returns how many went in to be sent; `aside` gets the ids of the others."""
+    from .sessions import load_state
     found, on = [], msg_on()
+    s = load_state().get(sid) or {}
+    since = min([x for x in (s.get("turn_start"), s.get("work_start")) if x], default=0)
     for b in hq_blocks(text, ("draft",)):
         meta, body = draft_parse(b["body"])
         via = meta.get("via", "").casefold()
         ch = MSG_VIA.get(via)
-        if ch == "github":
-            if body and review_target(meta.get("to")) and reviews_here() and task != secretary_task_id():     # (its window shows none)
+        if ch == "github" and review_target(meta.get("to")):
+            if body and reviews_here() and task != secretary_task_id():     # (its window shows none)
                 sha = SHA_RE.search(meta.get("commit", "").lower())
                 found.append((ch, meta["to"], body, {"suggested": verdict_of(meta.get("verdict")) or "COMMENT", "commit": sha and sha.group(0)}))
+        elif body and meta.get("to") and via and on and (via not in MSG_VIA or ch == "github"):
+            found.append(("other", meta["to"], body, {"via": clip(meta["via"], 30)}))
         elif body and meta.get("to") and via in MSG_VIA and on and (ch not in COMMENT_NAMES or site_setting("jira")):
             mail = {k: meta.get(k) for k in ("subject", "cc", "bcc")} if ch == "email" else {}
             found.append((ch, meta["to"], body, mail))
     if not found:
         return 0
     def asked(ch, to, mail):    # a short link to a page means another one in other letters; an email is one by its subject too
-        return review_target(to)["key"].lower() if ch == "github" else to if ch == "confluence" else (mail_norm(to), mail_norm(mail.get("subject"))) if ch == "email" else msg_norm(to)
+        return review_target(to)["key"].lower() if ch == "github" else to if ch == "confluence" else (mail_norm(to), mail_norm(mail.get("subject"))) if ch == "email" \
+            else (mail_norm(mail.get("via")), msg_norm(to)) if ch == "other" else msg_norm(to)
     def same(f, d):             # the text of an email already there, but to other people, is a new version
         return f[2] in (d["body"], d.get("first")) and all(mail_norm(f[3].get(k)) == mail_norm(d.get(k)) for k in ("cc", "bcc", "suggested") if k in f[3]) \
             and (not f[3].get("commit") or not d.get("commit") or f[3]["commit"].startswith(d["commit"]) or d["commit"].startswith(f[3]["commit"]))
@@ -891,7 +964,7 @@ def take_drafts(text, task, sid):
             for f in found:
                 if (f[0], asked(f[0], f[1], f[3])) == (ch, who) and f not in said:
                     said.append(f)
-            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and asked(ch, d.get("asked"), {"subject": d.get("first_subject")}) == who]
+            mine = [d for d in st["drafts"] if d.get("task") == task and d.get("ch") == ch and asked(ch, d.get("asked"), {"subject": d.get("first_subject"), "via": d.get("via")}) == who]
             fresh = [f for f in said if not any(same(f, d) for d in mine)]
             old = [d for d in mine if d["state"] == "draft" and not d.get("edited") and (d.get("err") or {}).get("kind") != "unsure"
                    and not any(same(f, d) for f in said)]
@@ -915,6 +988,7 @@ def take_drafts(text, task, sid):
                 if d:
                     d.update(body=body, first=body, at=now_iso(), **mail)
                     d.pop("wrote", None)
+                    d.pop("held", None)
                     if (d.get("err") or {}).get("kind") != "who":
                         d["err"] = None
                     r = told(d)
@@ -922,8 +996,14 @@ def take_drafts(text, task, sid):
                         d.update(seen=r["seen"], **{"from": r["at"]})
                         d.pop("gone", None)
                 else:
-                    draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid, **({"ch": ch} if ch else {}),
+                    went = None if ch == "github" else draft_again(fresh[i], mine, since, s.get("drafts_seen") or ())
+                    d = draft_add(st, body, "session", name=to, asked=to, first=body, task=task, session=sid, **({"ch": ch} if ch else {}),
                               **mail, **({"first_subject": mail["subject"]} if ch == "email" else {}))
+                    if went:
+                        d.update(state="dropped", ended=now_iso(), again=went)
+                        if aside is not None:
+                            aside.append(d["id"])
+                        continue
                 n += 1
     if any(f[0] == "github" for f in found) and any(d.get("ch") == "github" and d.get("task") == task and d["state"] == "draft" for d in msg_state()["drafts"]):
         review_drafted(find_card(task))
@@ -977,6 +1057,8 @@ def msg_queue(did, text=None, to=None, shown=None, verdict=None):
     ch = msg_draft(st, did).get("ch")
     if ch == "email":
         die("an email isn't sent from here: the board opens it in Gmail")
+    if ch == "other":
+        die("HQ can't send there: copy it, and say `mailed` once you have sent it")
     if ch == "github" and not verdict_of(verdict):
         die("a review goes out as one of --verdict request-changes, comment, approve")
     try:
@@ -1012,6 +1094,7 @@ def msg_queue(did, text=None, to=None, shown=None, verdict=None):
             c = st["convs"].get(d.get("key") or "")
             # edited: from here on it is the user's, and no session's newer version replaces it.
             d.update(state="queued", send_at=time.time() + MSG_DELAY, err=None, edited=True, shown=last_in(c) if c else 0)
+            msg_sending(st, d)
             if people:
                 d["people"] = people
             if ch == "github":
@@ -1023,7 +1106,7 @@ def msg_unqueue(did):
     with msg_edit() as st:
         d = msg_draft(st, did)
         if d["state"] == "queued":
-            d.update(state="draft", send_at=None)
+            msg_unsent(st, d)
         return d            # else too late: it says so itself
 
 
@@ -1048,7 +1131,7 @@ def msg_send(did):
             if ch:
                 d.update(name=d["to"]["url"] if ch == "confluence" else d["name"], to=None)      # looked up again as the new one
         if err:
-            d.update(state="draft", send_at=None, err=err)
+            msg_unsent(st, d, err=err)
             return d
         d.update(state="sending", send_at=None, sending=now_iso())
         d = dict(d)
@@ -1069,7 +1152,7 @@ def msg_send(did):
         if d["state"] == "sent":
             return d                # it took so long that a fetch found it on Zulip first, and logged it
         if err:
-            d.update(state="draft", err=err)
+            msg_unsent(st, d, err=err)
             return d
         d.update(state="sent", ended=now_iso(), err=None)
         if mid:
@@ -1470,7 +1553,14 @@ def msg_end(did, drop):
         if drop and d["state"] == "draft":
             d.update(state="dropped", ended=now_iso())
         elif not drop and d["state"] == "dropped":
-            d.update(state="draft", ended=None)
+            d.update(state="draft", ended=None, again=None, held=None)
+        elif not drop and d["state"] == "sent" and d.get("said") and not d.get("mid"):
+            # They hadn't sent it after all.
+            c, (was, done) = st["convs"].get(d.get("key") or ""), d.pop("answered", None) or (0, None)
+            if c and c.get("done") == done:
+                c["done"] = was
+            draft_unlogged(d)
+            msg_unsent(st, d, ended=None, hand=None, said=None, back=now_iso())
         else:
             die(f"{d['id']} is {d['state']}")
     if drop:
@@ -1483,19 +1573,28 @@ def msg_end(did, drop):
 
 
 def msg_mail(did, what, text=None, to=None, subject=None):
-    """An email the board `opened` in Gmail, as it was then; or one the user says was `mailed`."""
+    """An email the board `opened` in Gmail, as it was then; or a draft the user says they sent themselves
+    (`mailed`): an email there, a message copied to where it goes."""
     if what == "opened" and msg_draft(msg_state(), did).get("ch") == "email":
         msg_change(did, text, to, subject)
     with msg_edit() as st:
         d = msg_draft(st, did)
-        if d.get("ch") != "email":
+        if d.get("ch") != "email" and what == "opened":
             die(f"{d['id']} is no email")
+        if d.get("ch") == "github":
+            die(f"{d['id']} is a review: HQ sees it on GitHub once it is posted there")
         if d["state"] != "draft":
             die(f"{d['id']} is {d['state']}")
         if what == "opened":
             d.update(opened=now_iso(), edited=True)     # the user's from here on, as in msg_queue
         else:
-            d.update(state="sent", ended=now_iso())
+            d.update(state="sent", ended=now_iso(), err=None, said=True, hand=not d.get("opened"))
+            msg_sending(st, d)
+            c = st["convs"].get(d.get("key") or "")
+            if c:           # answered, but not what came in after it was written
+                was = c.get("done") or 0
+                c["done"] = max(was, d.get("seen") or 0)
+                d["answered"] = [was, c["done"]]
         d = dict(d)
     draft_logged(d)
     return d
@@ -1573,6 +1672,6 @@ def msg_print(v):
     for c in v["convs"]:
         print(f"  {c['key']}  {c['name']}" + (f"  ({c['new']} new)" if c["new"] else "") + msg_where(c) + f": {clip(c['msgs'][-1].get('text') or '', 80)}")
     for d in v["drafts"]:
-        print(f"  {d['id']}  → {MSG_NAMES.get(d['ch'], 'email') + ' ' if d.get('ch') else ''}{d['name']} [{d['state']}]: {clip(d['body'], 80)}")
+        print(f"  {d['id']}  → {(d.get('via') or MSG_NAMES[d['ch']]) + ' ' if d.get('ch') else ''}{d['name']} [{d['state']}]: {clip(d['body'], 80)}")
     for d in v["sent"]:
-        print(f"  {d['id']}  → {MSG_NAMES[d['ch']] + ' ' if d.get('ch') else ''}{d['name']} [sent {(d.get('ended') or '')[:16].replace('T', ' ')}{', ' + d['task'] if d.get('task') else ''}]: {clip(d['body'], 80)}")
+        print(f"  {d['id']}  → {(d.get('via') or MSG_NAMES[d['ch']]) + ' ' if d.get('ch') else ''}{d['name']} [sent {(d.get('ended') or '')[:16].replace('T', ' ')}{', ' + d['task'] if d.get('task') else ''}]: {clip(d['body'], 80)}")

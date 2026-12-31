@@ -17,7 +17,10 @@ def _task_drafts(tid):
     """The drafts of a task: without loading messages.py, which a prompt's hook has no use for."""
     d = load_json(os.path.join(hq_root(), "secretary", "messages", "state.json"), {})
     ds = d.get("drafts") if isinstance(d, dict) else None
-    return [x for x in ds if isinstance(x, dict) and x.get("task") == tid and x.get("id")] if isinstance(ds, list) else []
+    if not isinstance(ds, list):
+        return []
+    now = {x.get("id"): x.get("state") for x in ds if isinstance(x, dict)}
+    return [dict(x, again_is=now.get(x.get("again"))) for x in ds if isinstance(x, dict) and x.get("task") == tid and x.get("id")]
 
 
 def _fate(d):
@@ -26,6 +29,8 @@ def _fate(d):
         return f"{d['id']}:{d['state']}"
     if d.get("state") == "draft" and d.get("wrote"):
         return f"{d['id']}:wrote:{d['wrote'][0]}"
+    if d.get("state") == "draft" and d.get("back"):
+        return f"{d['id']}:back:{d['back']}"
     return None
 
 
@@ -34,8 +39,11 @@ def _when(iso):
 
 
 def _line(d, chars, link=True):
-    what = f"{_VIA.get(d.get('ch'), 'Zulip message')} {'on' if d.get('ch') and d['ch'] != 'email' else 'to'} {d.get('name') or d.get('asked') or '?'}"
+    what = f"{str(d.get('via')) + ' message' if d.get('ch') == 'other' else _VIA.get(d.get('ch'), 'Zulip message')} {'on' if d.get('ch') and d['ch'] not in ('email', 'other') else 'to'} {d.get('name') or d.get('asked') or '?'}"
     head = f"- {d['id']}, {what}: "
+    if d["state"] == "dropped" and d.get("again"):
+        return head + (f"not sent, and not waiting: when you wrote it the user {'was just sending' if d.get('again_is') in ('queued', 'sending') else 'had already sent'} {d['again']}, the version before it. "
+                       "If it says something new that matters, draft only that, as a short message to follow")
     if d["state"] == "dropped":
         return head + f"the user dropped it {_when(d.get('ended'))}, it was not sent"
     if d["state"] != "sent":
@@ -49,7 +57,7 @@ def _line(d, chars, link=True):
             return head + "MAY have gone out (the answer was lost): look there first, before you ask for it to be sent"
         return head + "still waits for the user to send it"
     changed = d.get("first") is not None and " ".join(str(d["first"]).split()) != " ".join(str(d.get("body") or "").split())
-    return (head + f"sent {_when(d.get('ended'))}" + (f" {d['link']}" if link and d.get("link") else "")
+    return (head + ("the user says they sent it themselves, not from the board, " if d.get("hand") else "sent ") + _when(d.get("ended")) + (f" {d['link']}" if link and d.get("link") else "")
             + (". The user had changed your text (`hq messages list`)" if changed and not chars else f". The user had changed your text; it went out as: \"{clip(' '.join(str(d.get('body') or '').split()), chars)}\"" if changed else ""))
 
 
@@ -99,6 +107,15 @@ def draft_logged(d):
         print(f"hq: {d['id']} was sent, but its card's log couldn't say so: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+def _sent_text(d, lang):
+    who, via = d.get("name") or d.get("asked") or "?", d.get("via")
+    if lang == "zh":
+        text = {"jira": f"已评论到 Jira（{who}）", "confluence": f"已评论到 Confluence（{who}）", "email": f"邮件已发给 {who}", "other": f"{via} 消息已发给 {who}"}.get(d.get("ch"), f"Zulip 消息已发给 {who}")
+        return text + ("（你自己发的）" if d.get("hand") else "")
+    text = {"jira": f"commented on Jira ({who})", "confluence": f"commented on Confluence ({who})", "email": f"email sent to {who}", "other": f"{via} message sent to {who}"}.get(d.get("ch"), f"Zulip message sent to {who}")
+    return text + (" (by you, not from the board)" if d.get("hand") else "")
+
+
 def _log_sent(d):
     from .cards import append_log
     from .core import card_lock
@@ -107,13 +124,24 @@ def _log_sent(d):
     card = card_by_id(d["task"])
     if not card:
         return
-    who, link = d.get("name") or d.get("asked") or "?", f" {d['link']}" if d.get("link") else ""
-    if intake_lang(card) == "zh":
-        text = {"jira": f"已评论到 Jira（{who}）", "confluence": f"已评论到 Confluence（{who}）", "email": f"邮件已发给 {who}"}.get(d.get("ch"), f"Zulip 消息已发给 {who}")
-    else:
-        text = {"jira": f"commented on Jira ({who})", "confluence": f"commented on Confluence ({who})", "email": f"email sent to {who}"}.get(d.get("ch"), f"Zulip message sent to {who}")
     with card_lock(card):
         # The file keeps its time: the hooks take a newer one for the session having kept its card up.
         was = os.stat(card)
-        append_log(card, f"{text} [{d['id']}]{link}", touch=False)
+        append_log(card, f"{_sent_text(d, intake_lang(card))} [{d['id']}]" + (f" {d['link']}" if d.get("link") else ""), touch=False)
         os.utime(card, ns=(was.st_atime_ns, was.st_mtime_ns))
+
+
+def draft_unlogged(d):
+    """The user hadn't sent it after all (messages.py, msg_end): the line that says so leaves the log."""
+    from .core import atomic_write, card_lock
+    from .intake import card_by_id
+    card = card_by_id(d["task"]) if d.get("task") else None
+    if not card:
+        return
+    ends = tuple(f"{_sent_text(d, lang)} [{d['id']}]" for lang in ("zh", "en"))
+    with card_lock(card):
+        was, text = os.stat(card), open(card, encoding="utf-8").read()
+        left = "\n".join(l for l in text.split("\n") if not (l.startswith("- ") and l.endswith(ends)))
+        if left != text:
+            atomic_write(card, left)
+            os.utime(card, ns=(was.st_atime_ns, was.st_mtime_ns))
