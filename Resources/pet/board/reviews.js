@@ -188,7 +188,7 @@ async function reviewAction(d) {
   if (act === "show") { rq.show = d.k; return render(); }
   if (act === "adding") { rq.adding = !rq.adding; render(); const el = $('[data-key="rvadd"]'); if (el) el.focus(); return; }
   if (act === "add") return addReview(draft("rvadd"));
-  if (act === "today" && d.task) return focusWant(d.task);
+  if (act === "today" && d.task) return focusAdd(d.task);
   const mark = act === "scan" ? "scan" : act === "forget" ? d.set : d.key || d.p;
   if (rq.busy.has(mark)) return;
   rq.busy.add(mark);
@@ -212,7 +212,7 @@ async function reviewAction(d) {
     } else if (act === "today") {              // no card yet: one is made, with no session
       const r = await apiObj("review-do", { action: "card", key: d.key, lang: LANG });
       await refresh();
-      focusWant(r.task);
+      focusAdd(r.task);
     } else if (act === "nudge") {
       const r = await apiObj("review-do", { action: "nudge", key: d.key });
       if (r.text) await copyText(r.text, T("Reminder copied: paste it where you talk to them", "催一句的话已复制，粘贴给对方就行")); else toast(T("Drafted on the Messages page: nothing is sent until you do", "起草好了，在「消息」里；你点了才会发"));

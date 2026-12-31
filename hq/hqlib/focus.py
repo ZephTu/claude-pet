@@ -16,8 +16,8 @@ from .projects import ensure_project, project_for_dirs
 
 
 # ---------------------------------------------------------------- focus
-# <root>/focus.json: {"focus": ["T-062", "T-003", ...]} — the tasks being pushed on, in order — and what
-# aside.py keeps beside it: "parked" (the tasks put aside, and how each comes back), "back", "held", "max".
+# <root>/focus.json: {"focus": ["T-062", "T-003", ...]} — the tasks kept in view, in order — and what
+# aside.py keeps beside it: "parked" (the tasks put aside, and how each comes back) and "back".
 def focus_path():
     return os.path.join(hq_root(), "focus.json")
 
@@ -65,7 +65,7 @@ def focus_edit():
             f["focus"] = load_focus()
             yield f
             f["focus"] = list(dict.fromkeys(f["focus"]))
-            for part in ("parked", "back", "held"):
+            for part in ("parked", "back"):
                 if isinstance(f.get(part), dict):
                     f[part] = {k: v for k, v in f[part].items() if (k in f["focus"]) != (part == "parked")}
             if f != was:
@@ -78,15 +78,14 @@ def focus_edit():
 
 
 def focus_part(f, name):
-    """`parked`, `back` or `held` of focus.json: {task: …}."""
+    """`parked` or `back` of focus.json: {task: …}."""
     if not isinstance(f.get(name), dict):
         f[name] = {}
     return f[name]
 
 
 def focus_state():
-    """For the board: the open tasks in Focus, those put aside, those that came back by themselves, and
-    how many Focus is meant to hold."""
+    """For the board: the open tasks in Focus, those put aside, and those that came back by themselves."""
     f, ids = load_json(focus_path(), {}), load_focus()
     f = f if isinstance(f, dict) else {}
     status = {}
@@ -98,16 +97,8 @@ def focus_state():
     ids = [i for i in ids if status.get(i) in OPEN_STATUSES]
     # "today" / "last_day" / "carry" are kept for older readers; there is no daily list any more.
     parked = {i: p for i, p in focus_part(f, "parked").items() if status.get(i) in OPEN_STATUSES and i not in ids and isinstance(p, dict)}
-    return {"ids": ids, "today": today(), "last_day": None, "carry": [], "max": focus_max(f), "parked": parked,
+    return {"ids": ids, "today": today(), "last_day": None, "carry": [], "parked": parked,
             "back": {i: b for i, b in focus_part(f, "back").items() if i in ids}}
-
-
-FOCUS_MAX = 5
-
-
-def focus_max(f):
-    n = f.get("max")
-    return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 20 else FOCUS_MAX
 
 
 def focus_add(ids):

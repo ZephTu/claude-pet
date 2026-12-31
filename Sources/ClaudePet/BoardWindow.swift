@@ -503,7 +503,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             return await hq(["set", str("task")] + fields)
         case "log": return await hq(["log", str("task"), "--", str("message")])
         case "focus":
-            let opts = ["how", "until", "why"].filter { !str($0).isEmpty }.map { "--\($0)=\(str($0))" }
+            let opts = ["how", "until"].filter { !str($0).isEmpty }.map { "--\($0)=\(str($0))" }
             return await hq(["focus", "--json"] + opts + ["--", str("action")] + ((body["tasks"] as? [String]) ?? []))
         case "project":
             // `project [options] ACTION -- NAMES…`: after "--" a name or a section's text starting with

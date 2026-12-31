@@ -798,7 +798,7 @@ async function perform(body, win) {
     }
     case "log": return hq(["log", str(body, "task"), "--", str(body, "message")]);
     case "focus":
-      return hq(["focus", "--json"].concat(["how", "until", "why"].filter((k) => str(body, k)).map((k) => `--${k}=${str(body, k)}`), ["--", str(body, "action")], Array.isArray(body.tasks) ? body.tasks.map(String) : []));
+      return hq(["focus", "--json"].concat(["how", "until"].filter((k) => str(body, k)).map((k) => `--${k}=${str(body, k)}`), ["--", str(body, "action")], Array.isArray(body.tasks) ? body.tasks.map(String) : []));
     case "project": {
       const action = str(body, "action");
       const opts = [];

@@ -69,37 +69,26 @@ def _():
     assert settle(ca, cb, cc)["ids"] == [a, b], saved()
 
 
-@case("a task that waits for others is put aside; one with something for the user to do stays")
+@case("nothing is put aside by itself: a task that waits for others stays")
 def _():
     a, ca = task(status="blocked")
-    b, cb = task(status="blocked", todo=["@me send the numbers"])
-    c, cc = task(status="waiting-on-me", todo=["@me once the PR merges, announce it"])
-    d, cd = task(status="active")
-    s = settle(ca, cb, cc, cd)
-    assert set(s["parked"]) == {a, c} and s["parked"][a]["auto"] and s["parked"][a]["how"] == "news", s
-    assert b in s["ids"] and d in s["ids"]
+    b, cb = task(status="waiting-on-me", todo=["@me once the PR merges, announce it"])
+    s = settle(ca, cb)
+    assert [i for i in s["ids"] if i in (a, b)] == [a, b] and not {a, b} & set(s["parked"]), s
 
 
-@case("a session at work on it keeps a waiting task in Focus")
+@case("put aside by HQ itself, or to make room, back when Focus had a limit: back in Focus, once each")
 def _():
-    a, ca = task(status="blocked")
-    was = aside._at_work
-    aside._at_work = lambda tid, state: tid == a
-    try:
-        assert a in settle(ca)["ids"]
-    finally:
-        aside._at_work = was
-    assert a in settle(ca)["parked"]
-
-
-@case("taken back by hand it stays, until its card says something else")
-def _():
-    a, ca = task(status="blocked")
-    settle(ca)
-    aside.focus_do("add", [a])
-    assert a in settle(ca)["ids"] and a not in saved()["parked"]
-    set_fields(ca, {"next": "they want until Friday"})
-    assert a in settle(ca)["parked"]
+    (a, ca), (b, cb), (c, cc) = task(status="blocked"), task(), task()
+    with focus.focus_edit() as f:
+        f["focus"] = [i for i in f["focus"] if i not in (a, b, c)]
+        f["parked"].update({a: {"how": "news", "auto": True, "at": stamp(-9)}, b: {"how": "hand", "why": "swap", "at": stamp(-9)}, c: {"how": "hand", "at": stamp(-9)}})
+        f.update(max=5, held={a: "x"})
+    s = settle(ca, cb, cc)
+    assert s["ids"][-2:] == [a, b] and c in s["parked"] and not {a, b} & (set(s["parked"]) | set(s["back"])), s
+    assert "max" not in saved() and "held" not in saved() and "max" not in s
+    aside.focus_do("park", [a])
+    assert a in settle(ca, cb, cc)["parked"], "the user's own now: stays aside"
 
 
 @case("one put aside for a day comes back on that day, in front, with the reason")
@@ -155,10 +144,10 @@ def _():
     aside.focus_do("undo", [c])
     assert c not in ids() and c not in saved()["parked"], saved()
     with aside.focus_edit() as f:
-        f["parked"][c] = {"how": "news", "auto": True, "at": "2026-01-01T08:00:00", "asked": "2026-01-02"}
+        f["parked"][c] = {"how": "news", "at": "2026-01-01T08:00:00", "asked": "2026-01-02"}
     aside.focus_do("park", [c], how="date", until=day(3))
     aside.focus_do("undo", [c])
-    assert saved()["parked"][c] == {"how": "news", "auto": True, "at": "2026-01-01T08:00:00", "asked": "2026-01-02"}, saved()
+    assert saved()["parked"][c] == {"how": "news", "at": "2026-01-01T08:00:00", "asked": "2026-01-02"}, saved()
     aside.focus_do("undo", [c])
     assert c in saved()["parked"], "nothing to undo: left alone"
 
@@ -170,20 +159,6 @@ def _():
     m = dict(parse_card(ca), asks=[{"state": "open", "text": "?", "ts": stamp(5)}])
     aside.focus_settle([m], {})
     assert a in focus.focus_state()["ids"]
-
-
-@case("put aside by itself, it comes back once it no longer waits, or has a todo for the user")
-def _():
-    a, ca = task(status="blocked")
-    b, cb = task(status="blocked")
-    c, cc = task(status="blocked")
-    settle(ca, cb, cc)
-    set_fields(ca, {"status": "active"})
-    m = parse_card(cb)
-    m["todos"] = [{"text": "pick the name", "state": "open", "owner": "me"}]
-    aside.focus_settle([parse_card(ca), m, parse_card(cc)], {})
-    s = focus.focus_state()
-    assert {a, b} <= set(s["ids"]) and c in s["parked"] and "no longer waits" in s["back"][a]["why"]["en"], s
 
 
 @case("put aside by the user, a todo of theirs written after that brings it back, an older one doesn't")
@@ -215,27 +190,23 @@ def _():
         open(p, "w", encoding="utf-8").write(was)
 
 
-@case("parking refuses a day that isn't one to come; the most at once is 1 to 20")
+@case("parking refuses a day that isn't one to come")
 def _():
     a, _c = task()
     before = saved()
     assert "not a day to come" in refused(aside.focus_do, "park", [a], how="date", until=day(0))
     assert "until which day" in refused(aside.focus_do, "park", [a], how="date", until="soon")
-    refused(aside.focus_limit, "0")
-    refused(aside.focus_limit, "many")
     assert saved() == before
-    aside.focus_limit("4")
-    assert focus.focus_state()["max"] == 4
 
 
 @case("still aside: the day it was asked is kept; a follow-up card takes the old one's place")
 def _():
     a, _c = task()
     b, _d = task()
-    aside.focus_do("park", [a], how="hand", why="swap")
+    aside.focus_do("park", [a], how="hand")
     aside.focus_do("keep", [a])
     p = saved()["parked"][a]
-    assert p["asked"] == day(0) and p["why"] == "swap", p
+    assert p["asked"] == day(0), p
     with focus.focus_edit() as f:
         f["focus"].remove(b)
     assert focus.focus_swap(a, b) and saved()["parked"][b] == p and a not in saved()["parked"]

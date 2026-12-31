@@ -76,19 +76,17 @@ def cmd_category(args):
 
 
 def cmd_focus(args):
-    if args.action in ("add", "remove", "park", "undo", "keep", "seen", "max"):
-        from .aside import focus_do, focus_limit
+    if args.action in ("add", "remove", "park", "undo", "keep", "seen"):
+        from .aside import focus_do
         if not args.tasks:
-            die(f"usage: hq focus {args.action} " + ("N" if args.action == "max" else "T-012 ..."))
-        if args.action == "max":
-            focus_limit(args.tasks[0])
-        elif args.action == "remove":
+            die(f"usage: hq focus {args.action} T-012 ...")
+        if args.action == "remove":
             ids = [parse_card(find_card(x))["id"] for x in args.tasks]
             with focus_edit() as f:
                 f["focus"] = [i for i in f["focus"] if i not in ids]
                 f["parked"] = {i: p for i, p in focus_part(f, "parked").items() if i not in ids}
         else:
-            focus_do(args.action, args.tasks, args.how, args.until, args.why)
+            focus_do(args.action, args.tasks, args.how, args.until)
     elif args.action == "order":
         # Focus in the given order (the board's drag); anything not named keeps its place after.
         ids = list(dict.fromkeys(parse_card(find_card(x))["id"] for x in args.tasks))   # no repeats

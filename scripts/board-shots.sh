@@ -21,7 +21,7 @@ $2
 }
 
 # Stills, scaled to 1600px wide.
-shot "$TMP/board-today.png" 'render();'
+shot "$TMP/board-today.png" 'ui.showDone = false; render();' 1250x900      # wide enough for the four columns side by side
 shot "$TMP/board-task.png" 'render(); openDrawer("T-014");'
 shot "$TMP/board-project.png" 'ui.mode = "projects"; goToProject("shop-api"); render();'
 shot "$TMP/board-peek.png" 'ui.sessions[0].task = null; render(); openPeek(DEMO_IDS.checkout);'   # with no task: a window of its own
