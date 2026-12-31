@@ -127,10 +127,10 @@ def there():
 @case("a PR is on a card however the card writes it, and a duty's job has to be on to leave one to it")
 def _():
     REVIEWS.append(pr(2))
-    for body, on in (("**https://github.com/o/r/pull/2**", True), ("see `o/r#2`.", True), ("r#2", True), ("o/r#21", False), ("https://github.com/o/r/pull/21", False), ("x/r#2", False)):
-        with open(card("T-1", "Alpha"), "a", encoding="utf-8") as f:
-            f.write(body + "\n")
-        assert (not look.look_facts(all_cards(), "en", [], NOW)[0]) is on, body
+    offered = lambda: [f for f in look.look_facts(all_cards(), "en", [], NOW)[0] if f["key"].startswith("review:")]
+    for says, on in (("**https://github.com/o/r/pull/2**", True), ("see `o/r#2`.", True), ("r#2", True), ("o/r#21", False), ("https://github.com/o/r/pull/21", False), ("x/r#2", False)):
+        card("T-1", "Alpha", nxt=says)
+        assert (not offered()) is on, says
     was, intake.intake_duties = intake.intake_duties, lambda kind: [("d", {"repos": ["o/r"]})]
     try:
         assert look.look_facts(all_cards(), "en", [], NOW)[0]
@@ -142,6 +142,96 @@ def _():
         shutil.rmtree(job)
     finally:
         intake.intake_duties = was
+    # In its links, title, goal or a todo to do, a card is about it; one that waits for it, or mentions it on the way, isn't.
+    for more, on in ((dict(refs=["PR 2 https://github.com/o/r/pull/2"]), True), (dict(title="Review r#2"), True), (dict(todos=["@me look at o/r#2"]), True),
+                     (dict(todos=["@me once o/r#2 merges, tell Bob"]), False), (dict(todos=["@me once o/r#2 merges, tell Bob due:2099-01-01"]), False)):
+        card("T-1", **dict({"title": "Alpha"}, **more))
+        assert (not offered()) is on, more
+    for head, on in (("## Goal", True), ("## 目标", True), ("## Status", False), ("## 当前状态", False), ("## Log", False)):
+        with open(card("T-1", "Alpha"), "a", encoding="utf-8") as f:
+            f.write(f"\n{head}\nsaid something of o/r#2 too\n")
+        assert (not offered()) is on, head
+
+
+@case("a PR's closed task is named, and can be opened again in place of a new one")
+def _():
+    path = card("T-1", "Alpha", refs=["o/r#2"], status="done")
+    text = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("status: done", "status: done\nclosed_at: 2026-01-05 10:00:00"))
+    card("T-2", "Beta", status="abandoned", refs=["o/r#5"]), card("T-3", "Gamma")
+    REVIEWS.append(pr(2)), MINE.append(pr(5, updated=20))
+    said = {f["key"].split(":")[0]: f["text"] for f in look.look_facts(all_cards(), "en", [], NOW)[0]}
+    assert 'no open task is about it; closed task T-1 "Alpha" names it (closed 2026-01-05)' in said["review"], said
+    assert said["mine"].endswith('closed task T-2 "Beta" names it'), said
+    assert "已经关闭的T-1「Alpha」提到过它（2026-01-05 关闭）" in look.look_facts(all_cards(), "zh", [], NOW)[0][0]["text"]
+    ANSWER["proposals"] = [propose("Open T-1 again", ["o/r#2 "], why="It was closed 2026-01-05.", kind="open", task="T-1"),
+                           propose("Open T-3", ["o/r#5 "], kind="open", task="T-3"), propose("Hand it on", ["o/r#5 "], kind="wake", task="T-2", text="Go on")]
+    run()
+    assert [(x["do"]["kind"], x["do"]["task"]) for x in shown()["items"]] == [("open", "T-1")] and "what all its facts are about" in run_dropped(), shown()
+    assert quiet(look.cmd_look, "take", "L1") and shown()["items"][0]["status"] == "done"
+    # Opened again, it is the PR's task: nothing more to say.
+    card("T-1", "Alpha", refs=["o/r#2"])
+    assert not [f for f in look.look_facts(all_cards(), "en", [], NOW)[0] if f["key"].startswith("review:")]
+
+
+@case("which closed tasks are named: the latest two that were about it, by a ticked todo too")
+def _():
+    def shut(tid, day, body="", **more):
+        path = card(tid, "Card " + tid[2:], status="done", **more)
+        text = open(path, encoding="utf-8").read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("status: done", f"status: done\nclosed_at: 2026-01-{day} 10:00:00").replace("- [ ]", "- [x]") + body)
+    REVIEWS.append(pr(2))
+    named = lambda: look.look_facts(all_cards(), "en", [], NOW)[0][0].get("was")
+    shut("T-1", "09", "- 2026-01-02 10:00: saw o/r#2 on the way\n")
+    assert named() is None                                      # its log only mentions it
+    shut("T-2", "04", refs=["o/r#2"]), shut("T-3", "06", todos=["@me look at o/r#2"]), shut("T-4", "05", refs=["o/r#2"])
+    assert named() == ["T-3", "T-4"], named()
+
+
+@case("a proposal goes once a task has the PR again, or the one it opens is gone")
+def _():
+    def offer(kind="open", **do):
+        fresh_state()
+        card("T-2", "Beta", status="done", refs=["o/r#5"])
+        ANSWER["proposals"] = [propose("About o/r#5", ["o/r#5 "], kind=kind, **do)]
+        run()
+        assert len(shown()["items"]) == 1, look.load_look()["last"]
+    MINE.append(pr(5, updated=20))
+    offer(task="T-2")
+    card("T-2", "Beta", refs=["o/r#5"])                         # opened by hand
+    assert shown()["items"] == []
+    offer(kind="card", text="Finish #5")
+    card("T-3", "Gamma", refs=["o/r#5"])                        # a card made by hand
+    assert shown()["items"] == []
+    card("T-3", "Gamma")
+    offer(task="T-2")
+    shutil.rmtree(os.path.dirname(card("T-2", "Beta", status="done")))
+    assert shown()["items"] == []
+    run(0.2)
+    assert look.load_look()["items"][0]["status"] == "gone"
+
+
+@case("a quiet task's ticked todos are told: its next step may be older than they are")
+def _():
+    path = card("T-1", "Alpha", ["@me post the comments"], updated=(NOW - dt.timedelta(days=40)).date(), nxt="post the comments")
+    says = lambda lang="en": next(f["text"] for f in look.look_facts(all_cards(), lang, [], NOW)[0] if f["key"].startswith("quiet:"))
+    assert "ticked" not in says() and "no todo is open" not in says(), says()
+    text = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("- [ ]", "- [x]"))
+    assert says().endswith("next: post the comments; no todo is open on it; todos last ticked as done: post the comments"), says()
+    assert says("zh").endswith("；没有还开着的待办；最近勾掉的待办：post the comments"), says("zh")
+    card("T-1", "Alpha", updated=(NOW - dt.timedelta(days=40)).date())
+    assert says().endswith("; no todo is open on it"), says()
+    # The last two by when they were ticked, not by where they stand; a dropped one is said to be.
+    path = card("T-1", "Alpha", ["@me post the comments", "@me step A", "@me step B", "@me ask Bob"], updated=(NOW - dt.timedelta(days=40)).date())
+    text = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("- [ ]", "- [x]").replace("- [x] @me ask", "- [-] @me ask") + "".join(
+            f"- 2025-11-{d} 10:00: todo #{n} → done (board): @me {t}\n" for d, n, t in (("01", 2, "step A"), ("02", 3, "step B"), ("03", 1, "post the comments"))))
+    assert says().endswith("; no todo is open on it; todos last ticked as done: step B / post the comments; todos last dropped: ask Bob"), says()
 
 
 @case("numbers, dates and links are checked in words too")

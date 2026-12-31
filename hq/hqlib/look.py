@@ -13,6 +13,7 @@ import sys
 from .core import (
     LOCK_DIR, OPEN_STATUSES, atomic_write, card_lock, clip, die, find_claude, hq_root, load_json, local_dt, now_iso,
 )
+from .asks import CLOSED_STATUSES
 from .cards import (
     append_log, card_todos, date_todo, find_card, parse_card, put_off, root_config_path, secretary_task_id, set_fields,
     todo_fields, waits_for,
@@ -60,8 +61,11 @@ not send, post, approve, merge or delete anything without asking the user.
   date: give all the todos cited (todo facts only) the day `day`, YYYY-MM-DD, a workday from tomorrow on.
   card: make one new task from the PRs cited: `text` is its title, `project` one of the projects listed, or empty.
   todo: add `text` to `task` as a todo of the user's.
-  open: only open `task`, when they have to look for themselves.
+  open: only open `task`, when they have to look for themselves; for a PR that is the work of a closed \
+task, that task, so that they can reopen it rather than start another.
   With wake, todo and open, every fact cited is about `task`.
+- A card's next step can be out of date: what a todo ticked as done says has been done, and what a \
+dropped one says isn't wanted, so never ask for either again.
 - Don't bring up again, in any wording, what they turned down; keep away from the sorts of thing \
 they never want; follow their corrections.
 - passed: for facts you considered and left out, the reason in a few words, at most 5.
@@ -125,12 +129,30 @@ def _undated(cards):
             for t in m["todos"] if t["state"] == "open" and t["owner"] == "me" and not (t.get("due") or put_off(t) or waits_for(t))}
 
 
-def _linking(url, cards):
-    """The open tasks whose card names this PR anywhere on it: its link, o/r#2 or r#2."""
+def _about(m):
+    """What a card says it is about: its title, links, next step, goal and the todos that can be done (on a
+    closed one, that were). Not its status or its log, where a PR is only mentioned, nor a todo that
+    waits for one, dated or not."""
+    from .continuation import section_span
+    lines = m["body"].split("\n")
+    goal = section_span(lines, "goal")
+    states = ("open", "done") if m.get("status") in CLOSED_STATUSES else ("open",)
+    return "\n".join([str(x) for x in m.get("refs") or []] + [str(m.get("title") or ""), str(m.get("next") or "")]
+                     + (lines[goal[0]:goal[1]] if goal else []) + [t["text"] for t in m["todos"] if t["state"] in states and not waits_for({"text": t["text"]})])
+
+
+def _linking(url, cards, statuses=OPEN_STATUSES, about=None):
+    """The tasks (open ones, unless told otherwise) that are about this PR: its link, o/r#2 or r#2.
+    `about` keeps what each card is about, for a caller with many PRs."""
+    about = {} if about is None else about
+    about.update((tid, _about(m)) for tid, m in cards.items() if m.get("status") in statuses and tid not in about)
     owner, repo, _, n = (re.escape(x) for x in url.rsplit("/", 4)[1:])
     named = re.compile(rf"(?:github\.com/{owner}/{repo}/pull/|(?<![\w./-])(?:{owner}/)?{repo}#){n}(?!\d)", re.I)
-    return [tid for tid, m in cards.items() if m.get("status") in OPEN_STATUSES
-            and named.search("\n".join([str(x) for x in m.get("refs") or []] + [str(m.get("next") or ""), m["body"]]))]
+    return [tid for tid, m in cards.items() if m.get("status") in statuses and named.search(about[tid])]
+
+
+def _closed_at(m):
+    return str(m.get("closed_at") or m.get("closed") or "")
 
 
 def _intake_runs():
@@ -151,16 +173,35 @@ def look_facts(cards, lang, errors, now):
     from .board import stamp_todos
     from .garden import gather_garden
     from .intake import IntakeError, gh_json, intake_duties, linked_urls, repo_matches
+    from .reports import closed_time, todo_closed_times
     from concurrent.futures import ThreadPoolExecutor
     zh = lang == "zh"
     stamp_todos(list(cards.values()))
     title = lambda t: clip((cards.get(t) or {}).get("title"), 60)
     name = lambda t: f"{t}「{title(t)}」" if zh else f'{t} "{title(t)}"'
     days = lambda at: (now - at).days
-    out, seen, unread = [], set(), set()
+    out, seen, unread, about = [], set(), set(), {}
 
-    def fact(key, text, src, task="", url="", sig=""):
-        out.append({"key": key, "text": text, "src": src, "task": task, "url": url, "sig": sig})
+    def fact(key, text, src, task="", url="", sig="", was=()):
+        out.append({"key": key, "text": text, "src": src, "task": task, "url": url, "sig": sig, **({"was": list(was)} if was else {})})
+
+    def nobody(url):
+        """That no open task is about a PR, with the closed ones that were, latest first."""
+        was = sorted(_linking(url, cards, CLOSED_STATUSES, about), key=lambda t: _closed_at(cards[t]), reverse=True)[:2]
+        when = lambda t: _closed_at(cards[t])[:10]
+        said = "".join((f"；已经关闭的{name(t)}提到过它" + (f"（{when(t)} 关闭）" if when(t) else "")) if zh else
+                       f"; closed task {name(t)} names it" + (f" (closed {when(t)})" if when(t) else "") for t in was)
+        return ("没有开着的任务在管它" if zh else "no open task is about it") + said, was
+
+    def ticked(tid):
+        """What the todos of a quiet task say, as its next step may be older than they are."""
+        ts, times = cards[tid]["todos"], todo_closed_times(cards[tid])
+        closed = sorted([(closed_time(times, t["text"]) or "", t["i"], t) for t in reversed(ts) if t["state"] != "open"], key=lambda c: c[:2])
+        last = lambda state: " / ".join(clip(t["text"], 120) for _, _, t in [c for c in closed if c[2]["state"] == state][-2:])
+        says = [] if any(t["state"] == "open" for t in ts) else ["没有还开着的待办" if zh else "no todo is open on it"]
+        for state, word in (("done", "最近勾掉的待办：" if zh else "todos last ticked as done: "), ("dropped", "最近放弃的待办：" if zh else "todos last dropped: ")):
+            says += [word + last(state)] if last(state) else []
+        return "".join(("；" if zh else "; ") + x for x in says)
 
     def search(who, sort):
         try:
@@ -186,19 +227,21 @@ def look_facts(cards, lang, errors, now):
     for p in asked:
         url, repo, up, made = canonical_url(p["url"]), p["repository"]["nameWithOwner"], local_dt(p["updatedAt"]), local_dt(p["createdAt"])
         seen.add(url)
-        if any(repo_matches(repo, r) for r in repos) or _linking(url, cards):
+        if any(repo_matches(repo, r) for r in repos) or _linking(url, cards, about=about):
             continue        # a duty makes its card, or it has one
         who = (p.get("author") or {}).get("login") or "?"
-        fact(f"review:{url}", f"{_pr_name(url)}「{clip(p['title'], 90)}」在等你 review，作者 {who}，{made.date()} 开的，最近更新 {up.date()}；没有开着的卡片提到它" if zh else
-             f'{_pr_name(url)} "{clip(p["title"], 90)}" by {who} waits for your review: opened {made.date()}, last updated {up.date()}; no open card mentions it', "GitHub", url=url)
+        free, was = nobody(url)
+        fact(f"review:{url}", f"{_pr_name(url)}「{clip(p['title'], 90)}」在等你 review，作者 {who}，{made.date()} 开的，最近更新 {up.date()}；{free}" if zh else
+             f'{_pr_name(url)} "{clip(p["title"], 90)}" by {who} waits for your review: opened {made.date()}, last updated {up.date()}; {free}', "GitHub", url=url, was=was)
     for p in mine:
         url, up = canonical_url(p["url"]), local_dt(p["updatedAt"])
         seen.add(url)
         if days(up) >= LOOK_QUIET_PR:
-            on = _linking(url, cards)
-            fact(f"mine:{url}", (f"你开的 PR {_pr_name(url)}「{clip(p['title'], 90)}」还开着，{up.date()} 之后没有动静（{days(up)} 天）；" + (f"卡片 {'、'.join(on)} 提到它" if on else "没有开着的卡片提到它")) if zh else
-                 f'Your PR {_pr_name(url)} "{clip(p["title"], 90)}" is still open with no update since {up.date()} ({days(up)} days); ' + (f"on {', '.join(on)}" if on else "no open card mentions it"),
-                 "GitHub", task=on[0] if on else "", url=url, sig=p["updatedAt"])
+            on = _linking(url, cards, about=about)
+            free, was = ("", ()) if on else nobody(url)
+            fact(f"mine:{url}", (f"你开的 PR {_pr_name(url)}「{clip(p['title'], 90)}」还开着，{up.date()} 之后没有动静（{days(up)} 天）；" + (f"{'、'.join(on)} 在管它" if on else free)) if zh else
+                 f'Your PR {_pr_name(url)} "{clip(p["title"], 90)}" is still open with no update since {up.date()} ({days(up)} days); ' + (f"on {', '.join(on)}" if on else free),
+                 "GitHub", task=on[0] if on else "", url=url, sig=p["updatedAt"], was=was)
     for u, d in ends.items():
         if d.get("state") in ("MERGED", "CLOSED"):
             at = local_dt(d.get("mergedAt") or d.get("closedAt"))
@@ -216,8 +259,8 @@ def look_facts(cards, lang, errors, now):
     for f in g["findings"]:
         m = cards.get(f["task"])
         if m and f["kind"] == "zombie" and not f["live"] and not f["settled"]:
-            fact(f"quiet:{f['task']}", (f"{name(f['task'])}从 {f['updated']} 起没有更新过（{f['days']} 天），状态是 {f['status']}" + (f"，下一步写着：{clip(f['next'], 160)}" if f["next"] else "，没有写下一步")) if zh else
-                 f"{name(f['task'])} hasn't been updated since {f['updated']} ({f['days']} days); status {f['status']}" + (f"; next: {clip(f['next'], 160)}" if f["next"] else "; no next step"),
+            fact(f"quiet:{f['task']}", (f"{name(f['task'])}从 {f['updated']} 起没有更新过（{f['days']} 天），状态是 {f['status']}" + (f"，下一步写着：{clip(f['next'], 160)}" if f["next"] else "，没有写下一步") + ticked(f["task"])) if zh else
+                 f"{name(f['task'])} hasn't been updated since {f['updated']} ({f['days']} days); status {f['status']}" + (f"; next: {clip(f['next'], 160)}" if f["next"] else "; no next step") + ticked(f["task"]),
                  f["task"], task=f["task"], sig=str(f["updated"]))
     for p in g["duplicates"]:
         a, b = p["tasks"]
@@ -233,6 +276,8 @@ def look_holds(f, cards):
     is_open = lambda t: (cards.get(t) or {}).get("status") in OPEN_STATUSES
     if kind == "review":
         return not _linking(f["url"], cards)
+    if kind == "mine":
+        return is_open(f["task"]) if f["task"] else not _linking(f["url"], cards)
     if kind == "todo":
         return f["key"] in _undated({f["task"]: cards[f["task"]]} if f["task"] in cards else {})
     if kind == "quiet":
@@ -242,6 +287,11 @@ def look_holds(f, cards):
     if kind == "dup":
         return all(is_open(t) for t in rest.split(":"))
     return True
+
+
+def look_stands(x, cards):
+    """Whether a proposal can still be taken: its facts hold, and the task it opens is there."""
+    return all(look_holds(f, cards) for f in x["facts"]) and (x["do"]["kind"] != "open" or x["do"]["task"] in cards)
 
 
 # ---------------------------------------------------------------- what may be said
@@ -319,7 +369,9 @@ def look_check(p, facts, cards, now, projects):
     do = {"kind": kind}
     if kind in ("wake", "todo", "open"):
         do["task"] = str(d.get("task") or "").strip().upper()
-        if any(do["task"] not in [f["task"]] + re.findall(r"T-\d+", f["key"]) for f in fs) or (cards.get(do["task"]) or {}).get("status") not in OPEN_STATUSES:
+        was = lambda f: f.get("was") or [] if kind == "open" else []        # (a closed one is only looked at)
+        if do["task"] not in cards or any(do["task"] not in [f["task"], *was(f)] + re.findall(r"T-\d+", f["key"]) for f in fs) \
+                or cards[do["task"]].get("status") not in OPEN_STATUSES and not all(do["task"] in was(f) for f in fs):
             raise ValueError(f"{do['task'] or 'no task'} isn't what all its facts are about")
     if kind in ("wake", "todo", "card"):
         if not text:
@@ -395,7 +447,7 @@ def _tidy_items(st, cards, facts, unread, now):
         if x.get("status") != "new":
             continue
         there = lambda f: f["key"] in facts and facts[f["key"]]["sig"] == f.get("sig") or _unread(f, unread)
-        if not all(there(f) and look_holds(f, cards) for f in x["facts"]):
+        if not all(there(f) for f in x["facts"]) or not look_stands(x, cards):
             x.update(status="gone", settled=now.isoformat(timespec="seconds"))
     old = now - dt.timedelta(days=LOOK_KEEP_DAYS)
     st["items"] = [x for x in st["items"] if x.get("reason") == "never" or (local_dt(x.get("at")) or old) > old]
@@ -567,7 +619,7 @@ def look_take(i):
         if x["status"] != "new" and not (x["do"]["kind"] == "wake" and x["status"] in ("gone", "expired")):
             die(f"{i} is already {x['status']}")
         d, cards = x["do"], all_cards()
-        if d["kind"] != "wake" and not all(look_holds(f, cards) for f in x["facts"]):
+        if d["kind"] != "wake" and not look_stands(x, cards):
             x.update(status="gone", settled=now_iso())
             atomic_write(look_path(), json.dumps(st, ensure_ascii=False, indent=1) + "\n")
             die("the cards have changed since: this no longer applies")
@@ -622,7 +674,7 @@ def look_view(metas, now=None):
         return {}
     now = now or dt.datetime.now().astimezone()
     cards, hour = {m["id"]: m for m in metas if m.get("id")}, now - dt.timedelta(hours=1)
-    show = [x for x in st["items"] if x["status"] == "new" and not _too_old(x, now) and all(look_holds(f, cards) for f in x["facts"])
+    show = [x for x in st["items"] if x["status"] == "new" and not _too_old(x, now) and look_stands(x, cards)
             or x["status"] in ("done", "refused") and (local_dt(x.get("settled")) or hour) > hour]
     items = [dict({k: x.get(k) for k in ("id", "at", "title", "why", "do", "status", "reason")}, made=(x.get("undo") or {}).get("task") if x["do"]["kind"] == "card" else None,
                   facts=[{k: f.get(k) for k in ("text", "src", "task", "url")} for f in x["facts"]]) for x in show]

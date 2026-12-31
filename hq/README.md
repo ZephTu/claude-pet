@@ -956,13 +956,15 @@ Write under `<root>/secretary/`.
 ### Looking the board over: `hq look`
 
 `hq look run [--lang zh|en] [--force]` looks for what was missed and proposes at most three things.
-Rules find the facts, without a model: a PR waiting for your review with no open card (left to `hq intake` when a duty covers its repository and the pet's intake job is on), a PR of
+Rules find the facts, without a model: a PR waiting for your review that no open card is about (left to `hq intake` when a duty covers its repository and the pet's intake job is on), a PR of
 yours quiet for 7 days, a card whose `next` names a PR that has ended (unless a session is open on
 the task), your undated todos, and what `hq garden` finds. With no fact to offer, three proposals
 already open, or the same facts as less than 20 hours ago, no model is asked. Otherwise the model (`sonnet`;
 `"look": {"model": …}` in `hq.json` or `HQ_LOOK_MODEL`) picks and words them, and each is checked: it must cite
 its facts, any number (in words too), date, id or link in it must be in them, what it hands to a task may rest only on facts about that task, and the facts must still hold when it is done.
-Looking changes no card.
+Looking changes no card. A card is about a PR that its links, title, `next`, goal or a todo to be done names, not one
+its status or log mentions; on a closed card, a ticked todo counts too. A closed card about it is named with it, and `open` may be that card, to be reopened.
+A quiet task's fact also says which todos were ticked or dropped last, because `next` may be older than they are.
 
 `hq look [list]` shows them; `take ID` does what one says (a `wake` is handed over by the board,
 and only recorded here), `refuse ID --reason handled|minor|never`, `undo ID`, `say TEXT` / `unsay ID` for corrections
