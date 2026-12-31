@@ -606,7 +606,7 @@ PY
 "$HQ" board --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["focus"]["ids"]==["T-001","T-002"]' && ok "board --json includes Focus"
 # The command line of it: aside until a day, the marks of the board, something to review.
 "$HQ" focus park T-002 --how date --until 2999-01-04 >/dev/null; "$HQ" focus | tr -d '\r' | grep -q "T-002.*2999-01-04" \
-  && "$HQ" board --json | python3 -c 'import json,sys; f=json.load(sys.stdin)["focus"]; assert f["ids"]==["T-001"] and f["parked"]["T-002"]["until"]=="2999-01-04" and f["max"]==5, f' && ok "hq focus park: out of Focus until a day" || fail "focus park: $("$HQ" focus)"
+  && "$HQ" board --json | python3 -c 'import json,sys; f=json.load(sys.stdin)["focus"]; assert f["ids"]==["T-001"] and f["parked"]["T-002"]["until"]=="2999-01-04" and "max" not in f, f' && ok "hq focus park: out of Focus until a day" || fail "focus park: $("$HQ" focus)"
 rc=0; "$HQ" focus park T-001 --how date --until 2000-01-01 2>/dev/null || rc=$?; [ "$rc" = 1 ] && ok "a day gone by is refused" || fail "focus park in the past"
 "$HQ" focus add T-002 >/dev/null; cp "$T/root/focus.json" "$T/focus.keep"; RVT="$("$HQ" intake add "Read the handbook" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["task"])' | tr -d '\r')"
 "$HQ" board --json | python3 -c 'import json,sys; d=json.load(sys.stdin); t={x["id"]:x for x in d["tasks"]}; assert t[sys.argv[1]]["review"]=="other" and t["T-001"]["review"]=="" and sys.argv[1] not in d["focus"]["ids"], d["focus"]' "$RVT" \

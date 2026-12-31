@@ -44,9 +44,9 @@ With a dozen sessions open across several repos, the hard part stops being the w
 
 **Double-click the cat** to open it (or right-click → **Task Board…**). Already have weeks of Claude Code sessions? [Onboarding](#onboarding-start-from-the-sessions-you-already-have) turns them into a board for you.
 
-<img src="docs/images/board-today.png" width="900" alt="The Focus page: the few tasks being pushed on, each card with where it stands, its open questions, your todos, its next step and its session; the rest is put aside in one line below">
+<img src="docs/images/board-today.png" width="900" alt="The Focus page: the tasks you keep in view in four columns — Needs you, Running, Ready, Blocked — each card with its open questions, your todos, its next step and its session">
 
-The board opens on **Focus**: the few tasks you can push on now, each card with where it stands, its open questions, your todos, its next step and its sessions. What has to wait is **put aside**, out of sight, and comes back by itself when there is news or on the day you set. The other tabs:
+The board opens on **Focus**: the tasks you keep in view (it doesn't reset each day), in four columns — *Needs you*, *Running*, *Ready*, *Blocked* — each card with its open questions, your todos, its next step and its sessions. What you put aside folds into one line below and comes back by itself when there is news or on the day you set. The other tabs:
 
 - **To review** — the PRs, documents and other things people ask you to look at, by whose move it is, kept apart from your own work.
 - **Projects & duties** — every line of work, each with a page (below).

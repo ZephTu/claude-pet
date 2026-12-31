@@ -15,10 +15,12 @@ const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `$
 function board(tasks, focus, more = {}) {
   const sent = [], toasts = [], box = { querySelector: () => ({ focus() {} }) };
   const g = {
-    T: (en) => en, esc: (s) => String(s).replace(/</g, "&lt;").replace(/"/g, "&quot;"), ui: { board: { focus: { parked: {}, back: {}, max: 3, ...focus } }, drafts: {}, ...more.ui },
+    T: (en) => en, esc: (s) => String(s).replace(/</g, "&lt;").replace(/"/g, "&quot;"), ui: { board: { focus: { parked: {}, back: {}, ...focus } }, drafts: {}, ...more.ui },
     tasks: () => tasks, taskById: (id) => tasks.find((t) => t.id === id), isOpen: (t) => !t.done, secId: () => "T-99", dayIn: day, dayWord: (d) => d, draft: (k) => g.ui.drafts[k] || "",
-    watched: (t) => t.watched || [], myOpen: () => [], putOff: () => false, openAsks: (t) => t.asks || [], lane: (t) => t.lane || "ready", isRunning: () => false, questionUp: () => Boolean(more.asking),
-    listed: () => tasks, taskMatches: () => true, filterText: () => "", showDoneToggle: () => "", filterNote: () => "", kcard: (t) => `<card ${t.id}>`, recentDone: () => false, LANE_NAME: { done: "Done" },
+    watched: (t) => t.watched || [], myOpen: () => [], putOff: () => false, openAsks: (t) => t.asks || [], lane: (t) => t.lane || "ready", isRunning: () => false, 
+    listed: () => tasks, taskMatches: () => true, filterText: () => "", showDoneToggle: () => "", filterNote: () => "", recentDone: (t) => Boolean(t.done), doneAt: (t) => t.done || "",
+    LANES: ["you", "run", "ready", "blocked"], HOT: 9e15, hotAct: (x) => x || 0, taskActivity: (t) => t.act, steady: (key, xs, cmp) => [...xs].sort((a, b) => cmp(a, b, () => 0)), owedIn: () => 0,
+    focusDim: () => null, focusProjBar: () => "", laneCol: (l, xs, o) => `<lane ${l}${o.fold && !xs.length ? " slim" : ""}: ${xs.map((t) => t.id).join(" ")}>`,
     $: () => box, render() {}, refresh: async () => {}, toast: (m, bad) => toasts.push([m, Boolean(bad)]), addReview: (id) => sent.push(["review", id]),
     api: async (op, b) => { sent.push([op, JSON.parse(JSON.stringify(b))]); }, act: async (op, b) => { sent.push([op, JSON.parse(JSON.stringify(b))]); },
   };
@@ -29,30 +31,23 @@ function board(tasks, focus, more = {}) {
 }
 const three = [{ id: "T-1", title: "One" }, { id: "T-2", title: "Two" }, { id: "T-3", title: "Three" }, { id: "T-4", title: "Four <b>" }];
 
-test("a full Focus asks which task makes room; that one is put aside, the new one goes in", async () => {
-  const b = board(three, { ids: ["T-1", "T-2", "T-3"] });
+test("as many as you like, in four lanes; an empty one is a strip", async () => {
+  const more = Array.from({ length: 9 }, (_, i) => ({ id: `T-1${i}`, title: "x", lane: "blocked" })), all = [...three.map((t, i) => ({ ...t, lane: ["ready", "you", "ready", "ready"][i] })), ...more];
+  const b = board(all, { ids: all.slice(0, 3).concat(more).map((t) => t.id) });
+  assert.match(b.html(), /12 tasks.*c4 fit.*46px.*<lane you: T-2><lane run slim: ><lane ready: T-1 T-3><lane blocked: T-10 T-11 .*T-18>/s);
+  assert.doesNotMatch(b.html(), /at most|Put aside/);
   await b.act({ action: "td-back", task: "T-4" });
-  assert.deepStrictEqual(b.sent, []);
-  assert.match(b.box.innerHTML, /3 are being pushed on already.*make room for “Four &lt;b>”.*td-swap" data-task="T-1"/s);
-  await b.act({ action: "td-swap", task: "T-2" });
-  assert.deepStrictEqual(b.sent, [["focus", { action: "park", tasks: ["T-2"], how: "hand", why: "swap" }], ["focus", { action: "add", tasks: ["T-4"] }]]);
-  assert.strictEqual(b.box.hidden, true);
+  assert.deepStrictEqual(b.sent, [["focus", { action: "add", tasks: ["T-4"] }]]);
+  await b.act({ action: "td-back", task: "T-1" });
+  assert.strictEqual(b.sent.length, 1);
 });
 
-test("both, or neither; with room nothing is asked; a question on screen isn't replaced", async () => {
-  const b = board(three, { ids: ["T-1", "T-2", "T-3"] });
-  await b.act({ action: "td-back", task: "T-4" });
-  await b.act({ action: "td-close" });
-  assert.deepStrictEqual(b.sent, []);
-  await b.act({ action: "td-back", task: "T-4" });
-  await b.act({ action: "td-anyway" });
-  assert.deepStrictEqual(b.sent, [["focus", { action: "add", tasks: ["T-4"] }]]);
-  const room = board(three, { ids: ["T-1"] });
-  await room.act({ action: "td-back", task: "T-4" });
-  assert.deepStrictEqual(room.sent, [["focus", { action: "add", tasks: ["T-4"] }]]);
-  const busy = board(three, { ids: ["T-1", "T-2", "T-3"] }, { asking: true });
-  await busy.act({ action: "td-back", task: "T-4" });
-  assert.ok(!busy.box.innerHTML && busy.toasts[0][1]);
+test("one that came back is first in its lane, then the active ones, if so set; recently done is a fifth", () => {
+  const ts = [{ id: "T-1", act: 1 }, { id: "T-2", act: 5 }, { id: "T-3" }, { id: "T-7", done: "2026-01-01" }, { id: "T-8", done: "2026-01-02" }], back = { "T-3": { why: { en: "x", zh: "x" } } };
+  const b = board(ts, { ids: ["T-1", "T-2", "T-3"], back }, { ui: { activeFirst: true, showDone: true } });
+  assert.match(b.html(), /c5 fit.*<lane ready: T-3 T-2 T-1>.*<lane done: T-8 T-7>/s);
+  b.g.ui.activeFirst = false;
+  assert.match(b.html(), /<lane ready: T-1 T-2 T-3>/, "your own order, untouched");
 });
 
 test("putting aside sends how, and a day only when it is one to come", async () => {
@@ -86,33 +81,28 @@ test("the menu: its own on a card and in the window; one put aside can be let go
   assert.deepStrictEqual(b.sent, [["focus", { action: "remove", tasks: ["T-3"] }]]);
 });
 
-test("a full Focus: the new one can be put aside instead, unless it is already", async () => {
-  const b = board(three, { ids: ["T-1", "T-2", "T-3"] });
-  await b.act({ action: "td-back", task: "T-4" });
-  assert.match(b.box.innerHTML, /data-action="td-aside"/);
-  await b.act({ action: "td-aside" });
-  assert.deepStrictEqual(b.sent, [["focus", { action: "park", tasks: ["T-4"], how: "news" }]]);
-  assert.strictEqual(b.box.hidden, true);
-  const swap = board(three, { ids: ["T-1", "T-2", "T-3"] });
-  await swap.act({ action: "td-back", task: "T-4" });
-  swap.g.ui.fullAsk.busy = true;
-  await swap.act({ action: "td-aside" });
-  await swap.act({ action: "td-anyway" });
-  assert.deepStrictEqual(swap.sent, []);
-  const back = board(three, { ids: ["T-1", "T-2", "T-3"], parked: { "T-4": { how: "news", at: day(0) } } });
-  await back.act({ action: "td-back", task: "T-4" });
-  assert.doesNotMatch(back.box.innerHTML, /td-aside/);
-});
-
 test("the weekly look: those nothing will bring back, once a week", async () => {
   const pr = { kind: "pr" };
   const b = board([...three.slice(0, 3), { ...three[3], watched: [pr] }], { ids: [], parked: {
     "T-1": { how: "hand", at: day(-9) }, "T-2": { how: "hand", at: day(-20), asked: day(0) }, "T-3": { how: "news", at: day(-9) }, "T-4": { how: "news", at: day(-9) } } });
+  assert.doesNotMatch(b.html(), /td-keep/);
+  b.g.ui.asideOpen = true;
   const h = b.html();
   assert.match(h, /Still aside\? 2 with/);
-  assert.match(h, /Put aside 2</);
+  assert.match(h, /Put aside 4<.*2 to go through this week/s);
   await b.act({ action: "td-keep" });
   assert.deepStrictEqual(b.sent, [["focus", { action: "keep", tasks: ["T-1", "T-3"] }]]);
+});
+
+test("a search finds one put aside, the ones due for the weekly look too", () => {
+  const b = board(three, { ids: ["T-1"], parked: { "T-2": { how: "hand", at: day(-9) }, "T-3": { how: "hand", at: day(-9) } } });
+  b.g.filterText = () => "two";
+  b.g.taskMatches = (t) => t.title === "Two";
+  const fold = b.html().split("td-box")[1];
+  assert.match(fold, /aria-expanded="true".*Still aside\? 2 with.*Two/s);
+  assert.doesNotMatch(fold, /Three/);
+  b.g.taskMatches = () => false;
+  assert.match(b.html(), /aria-expanded="false"/);
 });
 
 test("what counts as waiting for the user leaves out what is aside or to be reviewed", () => {
@@ -131,14 +121,6 @@ test("a question asked after its task was put aside counts, and the row says so;
   assert.deepStrictEqual(Array.from(b.run("inPlay()"), (t) => t.id), []);
   b.g.ui.asideOpen = true;
   assert.strictEqual(b.html().split("asks you something").length, 3);
-});
-
-test("the most at once goes 3, 4, 5 and round", async () => {
-  for (const [max, next] of [[3, "4"], [4, "5"], [5, "3"]]) {
-    const b = board(three, { ids: [], max });
-    await b.act({ action: "td-max" });
-    assert.deepStrictEqual(b.sent, [["focus", { action: "max", tasks: [next] }]]);
-  }
 });
 
 test("opening one that came back says it was seen, once", async () => {

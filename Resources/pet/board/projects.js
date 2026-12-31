@@ -698,17 +698,15 @@ async function submitCreate() {
         return;
       }
       if (!title && !tpl) { toast(T("Give the task a title", "给任务起个标题"), true); return; }
-      const full = dv("nt:focus", true) !== false && focusTasks().length >= focusMax();      // which one makes room is asked
-      const out = await api("new", { title, goal: dv("nt:goal").trim(), workdir: dv("nt:dir").trim(), project: dv("nt:proj"), template: tpl, phase: dv("nt:phase"), focus: dv("nt:focus", true) !== false && !full });
+      const out = await api("new", { title, goal: dv("nt:goal").trim(), workdir: dv("nt:dir").trim(), project: dv("nt:proj"), template: tpl, phase: dv("nt:phase"), focus: dv("nt:focus", true) !== false });
       const id = String(out).split("\n")[0].trim();
       const sid = dv("nt:session");
       if (sid) await api("bind", { task: id, session: sid });
       clearDrafts("nt:");
       closePeek();
       toast(T(`Created ${id}`, `已创建 ${id}`));
-      if (!full) ui.drawer = id;
-      await refresh();
-      return full ? focusWant(id) : undefined;
+      ui.drawer = id;
+      return refresh();
     }
     const p = m.kind === "goal" ? "ng:" : "nd:";
     const title = dv(p + "title").trim();

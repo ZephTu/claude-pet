@@ -816,14 +816,14 @@ A task's `workdirs` fill themselves: binding a session to a task adds that sessi
 
 ## Focus, Projects & duties, Needs you
 
-The board opens on **Focus**: the few tasks you can push on now, each with its asks, open todos and
-sessions, and a ⚠ line for each `hq status` flag. New tasks join automatically. What can't move is
-put aside and comes back by itself. All of it is in `<root>/focus.json`, written under a lock:
+The board opens on **Focus**: the tasks you keep in view, in four columns (Needs you, Running, Ready,
+Blocked), each with its asks, open todos and sessions, and a ⚠ line for each `hq status` flag. New
+tasks join automatically. What you put aside comes back by itself. All of it is in `<root>/focus.json`, written under a lock:
 
 ```json
-{"focus": ["T-012", "T-007"], "max": 5,
- "parked": {"T-031": {"how": "news", "auto": true, "at": "…"}, "T-032": {"how": "date", "until": "2026-01-09", "at": "…"}, "T-033": {"how": "hand", "at": "…", "asked": "2026-01-05"}},
- "back": {"T-012": {"why": {"en": "…", "zh": "…"}, "at": "…"}}, "held": {"T-012": "a mark of what its card said"}}
+{"focus": ["T-012", "T-007"],
+ "parked": {"T-031": {"how": "news", "at": "…"}, "T-032": {"how": "date", "until": "2026-01-09", "at": "…"}, "T-033": {"how": "hand", "at": "…", "asked": "2026-01-05"}},
+ "back": {"T-012": {"why": {"en": "…", "zh": "…"}, "at": "…"}}}
 ```
 
 - `hq focus [add|remove|order T-012 …]`: the list (`order T-3 T-1 …` sets its order). An older per-day
@@ -837,12 +837,10 @@ put aside and comes back by itself. All of it is in `<root>/focus.json`, written
   open before that don't until it is back.
 - A `focus.json` that can't be read shows as an empty Focus and is left alone; the next change to Focus keeps it as
   `focus.json.damaged` and starts a new one.
-- `hq focus max N`: how many Focus is meant to hold (5 to begin with). The board asks which makes room when it
-  is full; hq itself refuses nothing.
 - Each `hq board --json` and `hq watch run` settles it (`aside.py`): what has news or whose day has come goes to the
-  front, with the reason in `back` for 3 days (`hq focus seen T-012` once read); a task that waits for others, with nothing for
-  you or a session to do now, is put aside by itself (`auto`) until it has news or no longer waits. One you took back isn't again until its card
-  says something else (`held`).
+  front, with the reason in `back` for 3 days (`hq focus seen T-012` once read). Nothing is put aside by itself: a
+  task that waits for others stays in Blocked. (Where an earlier version did so, `"auto": true`, or put one aside to
+  make room, `"why": "swap"`, the first look takes it back in.)
 
 **To review** is what others ask you to look at: the review queue (below) and the cards with `review: pr`, `doc` or
 `other` in their frontmatter. A card `hq intake` made for a PR is one without that line; `review: no` makes it a task
@@ -1569,7 +1567,7 @@ and reaches a later one with an import inside the function that needs it.
 | `asks` | the asks ledger and the status it moves |
 | `protocol` | the text a bound session is given |
 | `focus` | the Focus list, new cards |
-| `aside` | tasks put aside: what brings them back, what is put aside by itself |
+| `aside` | tasks put aside: what brings them back |
 | `toreview` | adding something to review by hand |
 | `update` | applying an hq-update block, repeated @me todos |
 | `continuation` | `hq continue` |

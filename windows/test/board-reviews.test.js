@@ -19,7 +19,7 @@ function board(prs, { duty = {}, reply = {}, enabled = true, runner = true, wait
     ui: { board: { reviews: { at: "2026-01-01T00:00:00Z", prs, count: 2, duties: [{ name: "team", today: 1, repos: ["o/r"], run: true, ask_over: 1000, per_day: 6, ...duty }] } } },
     jui: { data: { runner } }, intakeJob: () => ({ enabled, runs: [] }), lastReal: () => null, isFail: () => false, ago: () => "1m ago", dayWord: (d) => d, localDate: (d) => d,
     tasks: () => tasks, taskById: (id) => tasks.find((t) => t.id === id) || { id }, focusIds: () => focus, parkedOf: (t) => parked.includes(t.id), toReview: (t) => Boolean(t.review) && !focus.includes(t.id) && !parked.includes(t.id),
-    filterText: () => "", taskMatches: () => true, lane: (t) => t.lane, openAsks: () => [], waitNews: () => [], untold: (w) => Boolean(w.event), waitsOn: () => true, waitWords: (w) => ["run", w.event.words], draft: () => "", saveDrafts() {}, focusWant: (id) => sent.push(["want", id]), $: () => null,
+    filterText: () => "", taskMatches: () => true, lane: (t) => t.lane, openAsks: () => [], waitNews: () => [], untold: (w) => Boolean(w.event), waitsOn: () => true, waitWords: (w) => ["run", w.event.words], draft: () => "", saveDrafts() {}, focusAdd: (id) => sent.push(["want", id]), $: () => null,
     watched: () => waits, wakeButton: (t, w) => `<wake ${t.id}>`, relId: (id) => id, webHref: (u) => u,
     projectByName: () => ({ name: "team", title: "Team", intake: {} }), hpHead: (t, n) => `<h>${t} ${n ?? ""}</h>`, hpNote: (t) => `<note>${t}</note>`, hpRow: (a, b, c) => `<row>${a}|${b}|${c}</row>`,
     hpSwitch: (l, on, act) => `<sw ${on} ${act}>`, render() {}, refresh() {}, toast: (m, bad) => toasts.push([m, Boolean(bad)]), copyText: async (t) => copied.push(t),

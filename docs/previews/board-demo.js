@@ -62,6 +62,16 @@
       workdirs: ["/Users/demo/code/web-app"], refs: [], sessions: [], next: "", waiting_on_me: "Decide: quarantine the test this week, or fix the race now?",
       todos: [], asks: [ask("T-011.2", "Quarantine the login test for a week while I fix the race?", "7a2b9e11", 45)], body: "", age_days: 3,
     },
+    {
+      id: "T-010", title: "Rotate the backup keys", status: "active", project: "infra",
+      workdirs: ["/Users/demo/code/infra"], refs: [], sessions: [], next: "Make the new keys on staging, then switch the nightly backup over",
+      todos: [todo(1, "open", "claude", "Try a restore with the new keys", 2600)], asks: [], body: "", age_days: 3,
+    },
+    {
+      id: "T-009", title: "Release notes: customer wording", status: "blocked", project: "web-app",
+      workdirs: ["/Users/demo/code/web-app"], refs: [], sessions: [], next: "The docs team is checking the draft; merge it once they are done",
+      todos: [], asks: [], body: "", age_days: 2,
+    },
   ];
   // What `hq board --json` says about a listed project with a PROJECT.md.
   const demoProject = (name, kind, o) => ({
@@ -95,8 +105,8 @@
         brief: "- Try runner image changes on staging first\n- The backup scripts live in infra/backup",
         stats: { open: 1, done: 6, abandoned: 0, done_7d: 1, on_me: 0 } }),
     ],
-    links: [], focus: { today: new Date().toISOString().slice(0, 10), ids: ["T-014", "T-016", "T-012"], last_day: null, carry: [], max: 5, back: {},
-      parked: { "T-015": { how: "news", auto: true, at: "2026-11-23" }, "T-011": { how: "date", until: "2026-11-30", at: "2026-11-23" } } }, tasks,
+    links: [], focus: { today: new Date().toISOString().slice(0, 10), ids: ["T-014", "T-016", "T-015", "T-012", "T-010", "T-009"], last_day: null, carry: [], back: {},
+      parked: { "T-011": { how: "date", until: "2026-11-30", at: "2026-11-23" } } }, tasks,
   };
   const orca = (h) => ({ kind: "orca", handle: h });
   const sessions = [
