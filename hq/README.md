@@ -1157,14 +1157,17 @@ up in both.
 | `queue D-3 [--text …] [--shown NAME]`, `unqueue D-3`, `send D-3`, `settle`, `lookup` | the click on **Send to**: the draft goes out 8 seconds later, unless taken back. Where a name turns out to be somebody's of another name ("Bob" is Bob Li), it stays a draft that shows who, for a second click. `--shown` is the name on the button: refused when the draft goes to someone else by now. `send` refuses before that time; more than 15 seconds after it (the pet quit, the Mac slept) the draft is a draft again, which `settle` does without sending anything. `lookup` finds the issues and pages of new comment drafts, as `fetch` does too |
 
 While it is on, a bound session is told to put a message for someone in a ` ```draft ` block; the Stop
-hook makes one whose `via:` is Zulip a draft of the session's task. It is told to write the PRs, builds,
+hook makes it a draft of the session's task. It is told to write the PRs, builds,
 issues and pages it names as Markdown links: Zulip renders them, and in a comment they become real links. Only the full name of someone you have a conversation
 with is taken as it is; any other is looked up among everyone on Zulip at the next fetch, and one that
 fits nobody, or several people, stays a draft that asks who it is for. Of two people with the same full
 name, it is the one you have a conversation with. A new version of a session's draft replaces the one
 before, unless you edited or sent that, it reads as another message (few words in common, other PRs
 and issues named, or the same sentence with only a word or a number swapped), or it isn't clear which
-one it is a version of. An email goes by its subject, and a draft written after the session was handed
+one it is a version of. A version of a message you sent during the turn that wrote it, which the session had not been told of, is put aside
+when it says hardly anything new: `dropped`, with the sent one in `again`. That is at most 8 words more and a fifth of the text, no word in
+the place of another, no other PR, issue or link, no number and no word like "not", "only" or "wait" more or less; in doubt it waits as usual. The block in the conversation
+and the line after the turn say so, `restore D-3` brings it back, the session is told, and it waits after all when the send is taken back or fails. An email goes by its subject, and a draft written after the session was handed
 newer messages takes the old one's place whatever its words, unless they name different things.
 
 **Which task.** `view.json` has, for each waiting conversation, what it is `about` (`pr`: one a task has,
@@ -1191,6 +1194,11 @@ person. Issues in a service desk project are refused, since customers see their 
 there. Gmail refuses a link of more than about 8,000 characters, so a longer text is copied, to be pasted.
 `opened D-3 [--text …] [--to …] [--subject …]` records that it was opened, as it was then, and
 `mailed D-3` that the user says it is sent.
+
+**Sent by yourself.** `mailed D-3` (**Already sent** on the card) works for any draft but a review: it counts as sent, with
+`said` (and `hand`, unless it was opened in Gmail from here), its conversation as answered up to what the draft was written on, the card's log says it was you, and the session is told. `restore D-3` takes it back, log line included, until a fetch finds it on Zulip.
+A draft with any other `via:` (`Slack`, or `GitHub` with something that is no pull request) is taken too, as `"ch": "other"` with the
+channel's name in `via`: `queue` refuses it, and the card offers **Copy the text** and **Already sent** only.
 
 **GitHub reviews.** A draft whose `via:` is `GitHub` (`to:` a PR link, `verdict:` `request changes`, `comment` or
 `approve`, `commit:` the one looked at) is a review of that PR (`ghreview.py`). It is taken with Messages off too,
