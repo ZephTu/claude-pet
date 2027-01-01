@@ -8,6 +8,7 @@
 </head>
 <body>
 <header id="top">
+  <div id="hh" hidden></div>
   <div class="brand"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2l4 4h6l4-4v9a7 7 0 0 1-14 0z"/></svg>HQ</div>
   <nav class="tabs mode" id="mode"></nav>
   <label class="capture" title="Jot down a line, a link or a pasted screenshot; Enter files it (new task, a todo, a log line, an update to a task, or your todo). Where it went shows in Needs you. ⌘Enter (Ctrl+Enter on a PC) also starts a session when it becomes a new task."><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l1-3.5L11 2.5a1.4 1.4 0 0 1 2 2L6 11.5z"/></svg><input id="capture" data-att="capture" type="text" placeholder="Quick note…  (Enter)" autocomplete="off"><span id="capture-atts"></span></label>
@@ -50,6 +51,7 @@
 </main>
 <footer id="statusbar"><div id="counts"></div><div class="spacer"></div><div id="quota"></div></footer>
 <div id="unread-pop" hidden></div>
+<div id="home-sheet" class="tw-sheet" hidden><button class="tp-x" data-action="home-sheet" data-v="" tabindex="-1" aria-label="Close"></button><div class="tp-p" role="dialog"><div id="hs-note"></div><div id="hs-body"></div></div></div>
 <aside id="drawer" hidden></aside>
 <aside id="reader" hidden></aside>
 <button id="reader-pill" data-action="rd-expand" hidden></button>
@@ -71,5 +73,6 @@
 <script src="look.js"></script>
 <script src="helpers.js"></script>
 <script src="reviews.js"></script>
+<script src="home.js"></script>
 </body>
 </html>

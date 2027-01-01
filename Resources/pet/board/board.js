@@ -1772,7 +1772,8 @@ function render() {
   // (Helpers': dated work whose day has come and that no running session has taken.)
   // Projects & duties counts the open tasks, as All did.
   const tabN = { today: focusTasks().length, review: reviewItems().yours, projects: listed().filter(isOpen).length, needs: need, messages: withMsgs ? messagesCount() : 0, jobs: dueNow().length };
-  $("#mode").innerHTML = [["today", T("Focus", "今天")], ["review", T("To review", "待审")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", T("Helpers", "帮手")]].map(([m, label]) =>
+  if (isPhone()) homeHtml($("#mode"), homeNav(["today", "review", "projects", "needs", ...(withMsgs ? ["messages"] : []), "jobs"], tabN));
+  else $("#mode").homeWas = "", $("#mode").innerHTML = [["today", T("Focus", "今天")], ["review", T("To review", "待审")], ["projects", T(`<span>Projects<span class="wide"> &amp; duties</span></span>`, `<span>项目<span class="wide">与职责</span></span>`)], ["needs", T("Needs you", "等你")], ...(withMsgs ? [["messages", T("Messages", "消息")]] : []), ["jobs", T("Helpers", "帮手")]].map(([m, label]) =>
     `<button class="tab ${ui.mode === m ? "on" : ""}" data-action="mode" data-m="${m}"${ui.mode === m ? ` aria-current="page"` : ""}${m === "needs" ? ` title="${T("Unanswered asks, your todos and unsorted notes", "未回应的问题、你的待办和未分拣的记录")}"` : m === "projects" ? ` title="${T("Every project and duty, with what is running and waiting on you in each; the number counts open tasks", "所有项目和职责，每个里面在跑、在等你的任务；数字是进行中的任务数")}"` : ""}>${label}${tabN[m] ? `<span class="n ${m === "needs" ? "hot" : ""}">${tabN[m]}</span>` : ""}</button>`).join("");
   $("#today").hidden = ui.mode !== "today";
   $("#review").hidden = ui.mode !== "review";
@@ -1785,13 +1786,16 @@ function render() {
   if (ui.mode === "jobs" && typeof renderJobsView === "function") { renderHelpers(); renderJobsView(); }   // see helpers.js, jobs.js
   // Only the page on show holds cards: a hidden page's leftovers would double ids like kc-<id>,
   // and a lookup would find the invisible copy.
+  const chipsAt = $("#today-focus > .pfbar")?.scrollLeft;   // a phone's project chips are one line that scrolls
   $("#today-focus").innerHTML = ui.mode === "today" ? renderToday() : "";
+  if (chipsAt && $("#today-focus > .pfbar")) $("#today-focus > .pfbar").scrollLeft = chipsAt;
   $("#proj-view").innerHTML = "";
   if (ui.mode === "projects" && typeof renderProjectsView === "function") renderProjectsView();   // see projects.js
   // Needs you as well: drawn only while it shows (its count on the tab comes from the data).
   if (ui.mode === "needs") renderNeeds();
   else for (const id of ["needs-calm", "asks-h", "mytodos-h", "chose-h", "notes-h", "asks", "mytodos", "chose", "notes"]) { const el = $("#" + id); if (el && el.firstChild) el.innerHTML = ""; }
   renderCaptureAtts();
+  homeSync();         // a phone's top line and sheets: home.js
   renderSettings();
   keepConvScroll(renderDrawer);
 
@@ -1851,6 +1855,16 @@ function needCount() {
 // The status bar at the bottom: where things stand, at a glance — sessions by state, tasks by
 // status, what is waiting on you (click → Needs you), and the quota on the right.
 function renderCounts() {
+  // First, in red: sessions that finished a turn you haven't looked at — click for the list.
+  const np = (n, label) => `<span class="np"><b>${n}</b> ${label}</span>`;   // wraps as one on a phone
+  const fresh = unreadSessions().length;
+  const chg = changedCards().length;
+  $("#counts").innerHTML = (fresh ? `<span class="sgroup jump unread-chip ${ui.unreadPop === true ? "on" : ""}" data-action="unread-pop" title="${T("Sessions that finished and you haven't looked at — click for the list", "干完一轮、你还没看的 session——点击看列表")}"><span class="udot"></span>${np(fresh, T(`new repl${fresh === 1 ? "y" : "ies"}`, "条新回复"))}</span>` : "") +
+    (chg ? `<span class="sgroup jump chg-chip ${ui.unreadPop === "cards" ? "on" : ""}" data-action="chg-pop" title="${T("Cards that changed since you last opened them — click for the list", "上次打开之后变过的卡——点击看列表")}"><span class="udot"></span>${np(chg, T(`updated card${chg === 1 ? "" : "s"}`, "张卡有更新"))}</span>` : "") + countsHtml();
+  $("#quota").innerHTML = usageChips();
+}
+// Sessions by state, what waits on you, worktrees to clean: the status bar's, and a phone's ⋯ sheet's.
+function countsHtml() {
   const by = (st) => ui.sessions.filter((x) => x.state === st).length;
   const asks = askTasks().reduce((n, t) => n + openAsks(t).length, 0);
   const later = askTasks().reduce((n, t) => n + laterAsks(t).length, 0);
@@ -1860,23 +1874,18 @@ function renderCounts() {
   // Task counts are on the tabs; the status bar says what the sessions are doing, what waits on
   // you (click → Needs you), and the quota on the right.
   const np = (n, label) => `<span class="np"><b>${n}</b> ${label}</span>`;   // wraps as one on a phone
-  // First, in red: sessions that finished a turn you haven't looked at — click for the list.
-  const fresh = unreadSessions().length;
-  const chg = changedCards().length;
-  $("#counts").innerHTML = (fresh ? `<span class="sgroup jump unread-chip ${ui.unreadPop === true ? "on" : ""}" data-action="unread-pop" title="${T("Sessions that finished and you haven't looked at — click for the list", "干完一轮、你还没看的 session——点击看列表")}"><span class="udot"></span>${np(fresh, T(`new repl${fresh === 1 ? "y" : "ies"}`, "条新回复"))}</span>` : "") +
-    (chg ? `<span class="sgroup jump chg-chip ${ui.unreadPop === "cards" ? "on" : ""}" data-action="chg-pop" title="${T("Cards that changed since you last opened them — click for the list", "上次打开之后变过的卡——点击看列表")}"><span class="udot"></span>${np(chg, T(`updated card${chg === 1 ? "" : "s"}`, "张卡有更新"))}</span>` : "") +
-    `<span class="sgroup jump" data-action="open-sessions" title="${T("Live Claude Code sessions — click for the list", "正在运行的 Claude Code session——点击看列表")}">${np(ui.sessions.length, T(`session${ui.sessions.length === 1 ? "" : "s"}`, "个 session"))}` +
+  return `<span class="sgroup jump" data-action="open-sessions" title="${T("Live Claude Code sessions — click for the list", "正在运行的 Claude Code session——点击看列表")}">${np(ui.sessions.length, T(`session${ui.sessions.length === 1 ? "" : "s"}`, "个 session"))}` +
       `${part(by("busy"), T("working", "在干活"))}${part(by("waiting"), T("waiting on you", "等你"), "warn")}</span>` +
     (asks || mine || later || loose ? `<span class="sgroup jump" data-action="mode" data-m="needs" title="${T("Open Needs you", "打开「等你」")}">` +
       [asks ? np(asks, T(`ask${asks === 1 ? "" : "s"}`, "个问题")) : "", mine ? np(mine, T(`todo${mine === 1 ? "" : "s"}`, "条待办")) : "",
        loose ? np(loose, T(`unsorted note${loose === 1 ? "" : "s"}`, "条未分拣")) : ""].filter(Boolean).join(" · ") +
       `${later ? `<span class="sp">${T(`${later} for later`, `${later} 条稍后再答`)}</span>` : ""}</span>` : "") + wtChip();
-  $("#quota").innerHTML = usageChips();
 }
-// The page leaves room under it for the status bar, which on a phone can take a few lines.
+// The page leaves room under it for what is along its bottom: the status bar, or a phone's bar of pages.
 try {
-  new ResizeObserver(([e]) => document.body.style.setProperty("--statusbar-h", `${Math.ceil(e.target.offsetHeight)}px`))
-    .observe(document.getElementById("statusbar"));
+  const bars = new ResizeObserver(() => document.body.style.setProperty("--statusbar-h", `${Math.ceil($(isPhone() ? "#mode" : "#statusbar").offsetHeight)}px`));
+  bars.observe($("#statusbar"));
+  bars.observe($("#mode"));
 } catch (e) { /* no ResizeObserver: the CSS fallback */ }
 // The subscription's 5-hour and weekly limits — percent used and when each resets — as the
 // statusline last saw them (see BoardBridge.usageSnapshot). Nothing when there is no fresh copy.
@@ -2886,10 +2895,21 @@ async function noteMove(id, dest, quiet) {
   await refresh();
   return got;
 }
+const noteText = (box) => box.value.replace(/\s*\n\s*/g, " ").trim();   // (a phone's box has lines; a note is one)
 // `start`: with ⌘Enter, a note filed as a new task has its session started at once.
 async function captureSubmit(start) {
+  // A picture still being saved goes with its note, by the button or by Enter.
+  if (ui.noteWait) return;
+  if (ui.attBusy.has("capture")) {
+    ui.noteWait = true;
+    homeSync();
+    if (!isPhone()) toast(T("Adding the picture…", "正在放图片…"));   // (a phone's button says so)
+    while (ui.attBusy.has("capture")) await ui.attBusy.get("capture");
+    ui.noteWait = false;
+    homeSync();
+  }
   const box = $("#capture");
-  const text = box.value.trim();
+  const text = noteText(box);
   const atts = ui.atts.capture || [];
   const images = atts.map((a) => a.path);
   if (!text && !images.length) return;
@@ -2897,11 +2917,13 @@ async function captureSubmit(start) {
   delete ui.atts.capture;
   saveDrafts();
   renderCaptureAtts();
+  if (ui.homeSheet) homeShut();
   let x;
   try { x = await apiObj("note-add", { text, images }); }
   catch (e) {
     // Put back what was typed and pasted, unless something new is already in the box.
-    if (!box.value && !(ui.atts.capture || []).length) { box.value = text; ui.atts.capture = atts; renderCaptureAtts(); }
+    const now = $("#capture");
+    if (!now.value && !(ui.atts.capture || []).length) { now.value = text; ui.atts.capture = atts; renderCaptureAtts(); }
     return toast(String(e.message || e), true);
   }
   toast(T("Noted — sorting…", "记下了，正在分拣…"));
@@ -6652,14 +6674,15 @@ function jumpSource(el) {
 // Where a click started: one pressed in the drawer and let go outside it (slipping off a button,
 // say) is still the drawer's, and a slash-command pick hides its list on mousedown. The ";" list
 // and the quick-phrase bar float on the page, outside the drawer, over the box they fill in.
-const DRAWER_KEEPERS = "#drawer, #modal, #confirm, #toast, #settings, #slash, #phrasebar, .launch, #reader, #reader-pill, #unread-pop, .unread-chip, .chg-chip";
+const DRAWER_KEEPERS = "#drawer, #modal, #confirm, #toast, #settings, #slash, #phrasebar, .launch, #reader, #reader-pill, #home-sheet, #unread-pop, .unread-chip, .chg-chip";
 let pressedIn = false;
 document.addEventListener("mousedown", (ev) => { pressedIn = Boolean(ev.target.closest && ev.target.closest(DRAWER_KEEPERS)); }, true);
 
 // The list of new replies closes on a press anywhere outside it (its chip toggles it). A press,
 // not a click: iOS sends no click for a tap on plain text or an empty part of the page.
 document.addEventListener("pointerdown", (ev) => {
-  if (ui.unreadPop && !ev.target.closest("#unread-pop, .unread-chip, .chg-chip")) { ui.unreadPop = false; render(); }
+  // (Not for a button of a phone's top line: redrawn under the finger, it would get no click. They close it.)
+  if (ui.unreadPop && !ev.target.closest("#unread-pop, .unread-chip, .chg-chip, #hh button")) { ui.unreadPop = false; render(); }
 });
 document.addEventListener("click", async (ev) => {
   // The "New session ▾" menu closes on any click outside it. (Not redrawn yet under a button of a
@@ -6688,6 +6711,7 @@ document.addEventListener("click", async (ev) => {
   if (!el || el.tagName === "SELECT") return;
   const d = el.dataset;
   if (ui.twSheet) sheetLeave(el);
+  if (ui.homeSheet) homeLeave(el);
   // The reading area's own buttons (reader.js).
   if (d.action.startsWith("rd-") && (await readerAction(d.action, d, ev))) return;
   // Removing or unbinding asks twice: the first click turns the button into a red "Unbind?" for
@@ -6830,6 +6854,8 @@ document.addEventListener("click", async (ev) => {
     case "ask-reply": toggleReplyFold(d.id); return render();
     case "tw-tab": return openTaskAt(ui.drawer, d.session);
     case "tw-view": ui.twView = d.v; if (d.v === "conv") ui.convSeen = null; render(); if (ui.conv) drawPeek(true, ui.conv); return;
+    case "home-sheet": case "home-find": case "home-review": case "home-task": return homeAction(d);   // home.js
+    case "note-send": return captureSubmit();
     case "tw-sheet":
       if (d.v && document.activeElement && document.activeElement.closest("#tw-foot")) document.activeElement.blur();   // its keyboard and quick phrases would cover the sheet
       ui.twSheet = d.v ? `${d.v}|${ui.drawer}` : ""; ui.launchMenu = ui.resumeMenu = ui.dateMenu = ui.parkDay = null; return render();
@@ -7376,17 +7402,17 @@ document.addEventListener("click", async (ev) => {
       // The Projects tab, clicked again on a project's page, goes back to the list.
       if (d.m === "projects" && ui.mode === "projects" && ui.proj) return goToProject("");
       ui.mode = d.m; savePref("hq-mode", d.m);
+      if (isPhone()) { ui.finding = false; scrollTo(0, 0); }   // its tabs are in reach from anywhere down the page
       return ["jobs", "projects", "review"].includes(d.m) ? refresh(true) : render();
     case "focus-toggle": {
       const on = focusIds().includes(d.task);
       return on ? act("focus", { action: "remove", tasks: [d.task] }, T(`${d.task} off Focus`, `${d.task} 已移出「今天」`)) : focusAdd(d.task);
     }
     case "today-add": {
-      const v = (ui.drafts["todaypick"] || "").trim();
-      const id = (v.match(/T-\d+/i) || [])[0];
-      if (!id || !taskById(id.toUpperCase())) return toast(T("Pick a task from the list (type its id or title)", "从列表里选一个任务（输入编号或标题）"), true);
+      const id = pickedTask();
+      if (!id) return toast(T("Pick a task from the list (type its id or title)", "从列表里选一个任务（输入编号或标题）"), true);
       delete ui.drafts["todaypick"];
-      return focusAdd(id.toUpperCase());
+      return focusAdd(id);
     }
     case "launch": return launchTask(d.task, d.look === "1");
     case "attach": {
@@ -7638,7 +7664,7 @@ function tidyInserted(ev) {
 document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.tagName === "TEXTAREA" && bulkInsert) tidyInserted(ev);
-  if (el.id === "search") { ui.filter = el.value; return render(); }
+  if (el.id === "search") { ui.filter = el.value; if (isPhone()) ui.finding = true; return render(); }   // (emptied, a phone's box stays)
   if (el.dataset.key) { ui.drafts[el.dataset.key] = el.value; saveDrafts(); }
   if (ui.modal && ui.modal.type === "prompt" && el.closest("#modal")) syncPromptButtons(el);
   if (el.closest(".qform")) qaSync(el);
@@ -8015,6 +8041,7 @@ document.addEventListener("keydown", async (ev) => {
   if (ev.key === "Escape" && ui.wtAsk) { ev.preventDefault(); return answerWtAsk(false); }
   if (ev.key === "Escape" && ui.resumeMenu) { ev.preventDefault(); ui.resumeMenu = null; return render(); }
   if (ev.key === "Escape" && ui.unreadPop) { ev.preventDefault(); ui.unreadPop = false; return render(); }
+  if (ev.key === "Escape" && ui.homeSheet) { ev.preventDefault(); return homeShut(); }
   if (ev.key === "Escape" && ui.twSheet) { ev.preventDefault(); ui.twSheet = ""; return render(); }
   // Reading a document (last clicked in the reading area): Esc leaves the window beside it open.
   if (ev.key === "Escape" && rdFocused()) return;

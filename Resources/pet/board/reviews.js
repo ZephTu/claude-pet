@@ -117,8 +117,8 @@ function renderReviews() {
   const { rows, elsewhere } = reviewItems(), q = reviews(), shown = rows.filter((r) => rq.show === "all" || r.kind === rq.show);
   const part = (k, title, none) => { const xs = shown.filter((r) => r.group === k); return xs.length || none ? `<div class="td-h"><b>${title}</b><span class="meta">${xs.length || ""}</span></div>${xs.length ? `<div class="td-box">${xs.map((r) => r.html).join("")}</div>` : `<div class="td-none">${none}</div>`}` : ""; };
   const left = shown.filter((r) => r.group === "left"), n = (k) => rows.filter((r) => r.group !== "left" && (k === "all" || r.kind === k)).length;
-  return `<div class="vhead"><h1>${T("To review", "待审")}</h1><span class="meta">${T("What others ask you to look at: none of it is in Focus", "别人请你看的都在这里，不进「今天」")}</span><span class="spacer"></span>
-      <button class="btn small ${rq.adding ? "on" : ""}" data-action="rv-adding" aria-expanded="${rq.adding}">${T("＋ Add one", "＋ 加一个")}</button></div>
+  return `${isPhone() && !rq.adding ? "" : `<div class="vhead"><h1>${T("To review", "待审")}</h1><span class="meta">${T("What others ask you to look at: none of it is in Focus", "别人请你看的都在这里，不进「今天」")}</span><span class="spacer"></span>
+      <button class="btn small ${rq.adding ? "on" : ""}" data-action="rv-adding" aria-expanded="${rq.adding}">${T("＋ Add one", "＋ 加一个")}</button></div>`}
     <div class="td-body">${rq.adding ? `<div class="row nowrap rv-add"><input class="note" data-key="rvadd" data-enter="review" value="${esc(draft("rvadd"))}" placeholder="${T("A PR or document link, a few words, or a task's id", "贴 PR 或文档链接，写一句话，或填任务编号")}"><button class="btn small primary" data-action="rv-add" ${rq.busy.has("add") ? "disabled" : ""}>${rq.busy.has("add") ? T("Adding…", "正在加…") : T("Add", "添加")}</button></div>` : ""}
     <div class="rv-chips">${[["all", T("All", "全部")], ...Object.entries(RV_KIND)].map(([k, name]) => `<button class="qchip ${rq.show === k ? "on" : ""}" aria-pressed="${rq.show === k}" data-action="rv-show" data-k="${k}">${name} ${n(k) || ""}</button>`).join("")}</div>
     ${part("yours", T("Your move", "该你看"), T("Nothing for you to look at.", "没有要你看的。"))}

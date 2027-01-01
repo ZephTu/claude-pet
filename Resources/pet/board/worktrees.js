@@ -259,7 +259,7 @@ async function answerWtAsk(go) {
   ui.wt = wtNew();
   const done = await wtRemove(a.items), ok = done.filter((x) => x.ok), left = done.filter((x) => !x.ok);
   toast(T(`Removed ${ok.length}, freeing ${wtSize(wtSum(ok.map((x) => x.it)))}`, `删了 ${ok.length} 个目录，释放 ${wtSize(wtSum(ok.map((x) => x.it)))}`) +
-    (left.length ? T(`; ${left.length} left as they are (click the status bar for why)`, `；${left.length} 个没有删，点状态栏看原因`) : ""), left.length > 0);
+    (left.length ? (isPhone() ? T(`; ${left.length} left as they are (see ⋯ for why)`, `；${left.length} 个没有删，原因在 ⋯ 里`) : T(`; ${left.length} left as they are (click the status bar for why)`, `；${left.length} 个没有删，点状态栏看原因`)) : ""), left.length > 0);
   renderCounts();
   if (ui.modal && ui.modal.type === "worktrees") drawWorktrees();
 }
