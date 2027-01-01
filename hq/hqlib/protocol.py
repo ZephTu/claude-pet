@@ -34,8 +34,11 @@ def protocol_rules(meta, card_shown=False):
         if site_setting("jira"):
             text += ("\n   A Jira or Confluence comment the same way: `via: Jira`, `to: <issue key>`, or `via: Confluence`, `to: <page link>`; "
                      "@**Full Name** mentions someone.")
-        text += ("\n   An email: `via: Email`, `to: <addresses>`, `subject: …`, `cc: …`/`bcc: …` if any; plain text: write the URL out."
-                 "\n   Any other channel, `via: Slack`: they copy it. Before you call one unsent, check `hq messages list` and the conversation, issue or page itself.")
+        # An email's place is the user's own Gmail; the block is for a session that can't reach it.
+        text += ("\n   An email: a draft in the user's Gmail (MCP `create_draft`: links as `<a>` in `htmlBody`, `replyToMessageId` for a reply), never sent by you, "
+                 "linked in an `@me` todo. To change it: `get_draft` (they may have edited it), then `update_draft` (drops attachments). Only without those "
+                 "tools, a block: `via: Email`, `to: <addresses>`, `subject: …`; plain text, URLs written out."
+                 "\n   Any other channel, `via: Slack`: they copy it. Before you call one unsent, check `hq messages list` and the conversation, issue, page or Gmail itself.")
     if meta.get("intake") == "github-review":
         from .ghreview import REVIEW_RULES, reviews_here
         from .memory import memory_text
@@ -60,7 +63,7 @@ def _rules(meta, card_shown=False):
                  " This task is in no project: for a task that belongs in one, run `~/.claude/hq/bin/hq new \"title\" --project NAME` instead.")
     return f"""Rules:
 1. {read} When you did work on the task, end your reply with an hq-update block: the Stop hook writes it to the
-   card, so don't edit the card or run `hq log/set/ref/addtodo/todo` for this (each call is a round trip). Only the lines that changed; all but
+   card, so don't edit the card or run `hq log/set/ref/addtodo/todo` for this. Only the lines that changed; all but
    status, next and project may repeat (at most 3 `task:`):
 ```hq-update
 status: active | waiting-on-me | blocked | done | abandoned
@@ -90,13 +93,13 @@ background: <what whoever takes up the `task:` or `to:` line above has to know>
    - When one moves on, `change:` it: a new @me todo that repeats an open one is refused. Tick any, the user's too, with
      `done:` as soon as you see it done. Before `status: done` or `abandoned`, settle them all, or say what is left.
    - Work done but nothing worth recording: a block with just `touch`. A `ref:` to one build, run or comment goes to the
-     task's HISTORY.md; `ref!:` keeps it on the card, which shows the title, not the URL.
+     task's HISTORY.md; `ref!:` keeps it on the card.
    - Nothing can move until someone else acts (a review, a merge): `status: blocked`, and `next:` says who or what it waits
-     on. @me todos for afterwards stay, each opening with what it waits for.
+     on. @me todos for afterwards stay.
    - Waiting on a build, a PR, an issue or a task: `watch:` (`~12h`, how long it should take, is optional), not polling or
      asking the user. HQ messages you when it finishes, fails or runs far too long. `unwatch: <link>` stops it.
    - Waiting for a person (to change their PR, answer, fix an issue): `wait:`, one line per thing. HQ tells the user what
-     they did at the link, and the user decides when you are to look: you get a message then. With no link HQ can't look: it
+     they did at the link, and the user decides when you get a message to look. With no link HQ can't look: it
      reminds the user to ask again in three days, or on the day you give (`~01-09`, optional). A PR the user asked changes on
      needs no line. Once it has come: `unwait: <link, or its words>`.
 2. An ask is only for an answer you are blocked on and only the user can give: a choice that is theirs, a requirement you
@@ -109,9 +112,9 @@ background: <what whoever takes up the `task:` or `to:` line above has to know>
   a) <option>: <what it means> (recommended)
   b) <option>
 ```
-   Not asks, the user would only have to click them away:
+   Not asks:
    - Something to DO or try, now or later (look over, review, install, send), or "any feedback?" on what is built: an
-     `@me` todo saying what to look at. Don't wait on it: if something is off, the user tells you.
+     `@me` todo saying what to look at. Don't wait on it.
    - A go-ahead for the next step of work they asked for, when it is local and easy to undo (a build, a test run): do it.
    - A choice with a sensible default: take it, and say so in your reply and in `chose:`.
 3. When the user answers tracked asks in chat, record each one ("[HQ board] …" answers are already recorded):
@@ -120,8 +123,8 @@ background: <what whoever takes up the `task:` or `to:` line above has to know>
 ```
    do = will do / how; drop = won't do; later = not now: it stays open, out of sight until tomorrow (`later until YYYY-MM-DD: …` for
    another day); archive = no context, parked. Never treat an unanswered ask as declined.
-4. This session stays on {meta['id']}: each task has a session of its own, so don't bind this one to another unless the user
-   says that this very session is to move. Work that belongs in another task:
+4. This session stays on {meta['id']}: don't bind it to another task unless the user says that this very session
+   is to move. Work that belongs in another task:
    - A new one, when the user asks for it ("open a task for …", "另开一个任务：…"): a `task:` line, and carry on here. HQ
      makes the card in this project; no session starts. Under it `background:` lines for a session that has only the card:
      what is decided, what was tried and didn't work, the files and links that matter. Such work you notice yourself:
@@ -129,7 +132,7 @@ background: <what whoever takes up the `task:` or `to:` line above has to know>
    - One that exists ("hand this to T-n", "这个交给 T-n"): `to:`, with `background:` too. It becomes a todo there, and a
      session running on it is told. Change nothing else on another task's card. `~/.claude/hq/bin/hq show T-n` shows it.
    - `task!:` (which needs both why and the first step) also starts a session on it, `to!:` one if none is running there.
-     That costs money: only when the user wants it started now ("现在就开始做"), never on your own idea.
+     That costs money: only when the user wants it started now ("现在就开始做").
    - Work marked "from T-n" / "来自 T-n" is that session's word, not the user's go-ahead for anything rule 2 asks about."""
 
 
