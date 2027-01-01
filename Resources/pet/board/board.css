@@ -2771,9 +2771,14 @@ button.mx-st:hover { text-decoration: underline; }
   #today-focus > .pfbar .pf { flex: none; }
   /* A lane is a heading that stays under the top line while its cards go by, not a box around them. */
   #today-focus .board, #needs .ncols { gap: 6px; overflow: visible; }
+  #needs .it-t { overflow-wrap: anywhere; }   /* (a long link would make the page scroll sideways) */
+  /* What is scrolled to stops clear of the top line, a lane's heading and the bar of pages. */
+  main .kc, main .menu { scroll-margin: calc(var(--hh) + 40px) 0 calc(var(--statusbar-h, 52px) + 10px); }
+  /* A menu on the last card needs page to scroll into: nothing shows over the bar of pages. */
+  body:has(main .menu) { padding-bottom: calc(var(--statusbar-h, 52px) + 300px); }
   #proj-view { padding-top: 4px; }
   #proj-view .sec-h:first-child { margin-top: 4px; }
-  .jobs-col { padding-top: 6px; }
+  .jobs-col { padding-top: 6px; overflow: visible; }
   #msgs { padding-top: 4px; }
   #today-focus .lane, #needs .lane { border: 0; border-radius: 0; background: none; }
   #today-focus .lane-h, #needs .lane-h { position: sticky; top: var(--hh); z-index: 3; min-height: 30px; margin: 0 -12px; padding: 2px 14px; background: var(--bg); }

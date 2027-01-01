@@ -46,7 +46,7 @@ function homeAdd() {
   const page = ui.mode === "today" ? `<h3>${T("A task you have, into Focus", "把已有任务加进「今天」")}</h3><div class="hs-pick">${focusPicker()}</div>`
     : ui.mode === "review" ? homeRow(HOME_ICON.review, T("Something to review", "加一个待审"), `data-action="home-review"`)
     : ui.mode === "projects" ? homeRow(`<i class="ki goal">◆</i>`, T("New project", "新项目"), `data-action="p-create" data-k="goal"`) + homeRow(`<i class="ki duty">↻</i>`, T("New duty", "新职责"), `data-action="p-create" data-k="duty"`) : "";
-  return `<div class="hs-go"><button class="btn" data-action="home-task">${T("New task…", "新建任务…")}</button><button class="btn primary" data-action="note-send" data-session="capture">${T("Jot it down", "记一笔")}</button></div>${page}`;
+  return `<div class="hs-go"><button class="btn" data-action="home-task"${ui.noteWait ? " disabled" : ""}>${T("New task…", "新建任务…")}</button><button class="btn primary" data-action="note-send"${ui.noteWait ? " disabled" : ""}>${ui.noteWait ? T("Adding the picture…", "正在放图片…") : T("Jot it down", "记一笔")}</button></div>${page}`;
 }
 function homeMore() {
   const quota = usageChips();
@@ -63,7 +63,7 @@ function homeCapture(on) {
   for (const a of box.attributes) if (a.name !== "type") el.setAttribute(a.name, a.value);
   if (on) label.dataset.mac = box.placeholder;
   el.placeholder = on ? T("A line, a link, a screenshot…", "一句话、链接或截图…") : label.dataset.mac;
-  el.value = box.value;
+  el.value = on ? box.value : noteText(box);
   box.replaceWith(el);
   label.querySelector(".pick-photo")?.remove();
   if (on) { $("#hs-note").append(label); el.enterKeyHint = "send"; label.insertAdjacentHTML("beforeend", photoButton("capture")); }
@@ -92,6 +92,7 @@ function homeAction(d) {
       if (d.v === "add") $("#capture").focus();
       return;
     case "home-find":
+      ui.unreadPop = false;
       if (homeFinding()) { ui.finding = false; ui.filter = $("#search").value = ""; return render(); }
       ui.finding = true;
       render();
@@ -105,6 +106,7 @@ function homeAction(d) {
       // What is in the note box becomes the title, unless a new task is half written already.
       const box = $("#capture"), text = noteText(box);
       if (text && !draft("nt:title").trim()) { ui.drafts["nt:title"] = text; box.value = ""; saveDrafts(); }
+      if ((ui.atts.capture || []).length) toast(T("The picture stays in the note: a new task can't take one", "照片留在笔记里：新建任务带不了图片"));
       return openCreate("task");
     }
   }

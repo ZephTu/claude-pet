@@ -1786,7 +1786,9 @@ function render() {
   if (ui.mode === "jobs" && typeof renderJobsView === "function") { renderHelpers(); renderJobsView(); }   // see helpers.js, jobs.js
   // Only the page on show holds cards: a hidden page's leftovers would double ids like kc-<id>,
   // and a lookup would find the invisible copy.
+  const chipsAt = $("#today-focus > .pfbar")?.scrollLeft;   // a phone's project chips are one line that scrolls
   $("#today-focus").innerHTML = ui.mode === "today" ? renderToday() : "";
+  if (chipsAt && $("#today-focus > .pfbar")) $("#today-focus > .pfbar").scrollLeft = chipsAt;
   $("#proj-view").innerHTML = "";
   if (ui.mode === "projects" && typeof renderProjectsView === "function") renderProjectsView();   // see projects.js
   // Needs you as well: drawn only while it shows (its count on the tab comes from the data).
@@ -2896,6 +2898,16 @@ async function noteMove(id, dest, quiet) {
 const noteText = (box) => box.value.replace(/\s*\n\s*/g, " ").trim();   // (a phone's box has lines; a note is one)
 // `start`: with ⌘Enter, a note filed as a new task has its session started at once.
 async function captureSubmit(start) {
+  // A picture still being saved goes with its note, by the button or by Enter.
+  if (ui.noteWait) return;
+  if (ui.attBusy.has("capture")) {
+    ui.noteWait = true;
+    homeSync();
+    if (!isPhone()) toast(T("Adding the picture…", "正在放图片…"));   // (a phone's button says so)
+    while (ui.attBusy.has("capture")) await ui.attBusy.get("capture");
+    ui.noteWait = false;
+    homeSync();
+  }
   const box = $("#capture");
   const text = noteText(box);
   const atts = ui.atts.capture || [];
@@ -6163,7 +6175,7 @@ function readAsDataURL(file) {
 // ui.attBusy: images still being saved (a large screenshot takes a moment). A Send clicked right
 // after the paste waits for them (SENDS): with no words in the box there was nothing to send yet,
 // and the click did nothing.
-const SENDS = new Set(["note-send", "send", "tw-send", "card-send", "resolve", "resolve-all"]);
+const SENDS = new Set(["send", "tw-send", "card-send", "resolve", "resolve-all"]);
 function addImages(sid, files) {
   const p = Promise.resolve(ui.attBusy.get(sid)).then(() => addImages0(sid, files)).finally(() => { if (ui.attBusy.get(sid) === p) ui.attBusy.delete(sid); footSync(); });
   ui.attBusy.set(sid, p);
@@ -6669,7 +6681,8 @@ document.addEventListener("mousedown", (ev) => { pressedIn = Boolean(ev.target.c
 // The list of new replies closes on a press anywhere outside it (its chip toggles it). A press,
 // not a click: iOS sends no click for a tap on plain text or an empty part of the page.
 document.addEventListener("pointerdown", (ev) => {
-  if (ui.unreadPop && !ev.target.closest("#unread-pop, .unread-chip, .chg-chip")) { ui.unreadPop = false; render(); }
+  // (Not for a button of a phone's top line: redrawn under the finger, it would get no click. They close it.)
+  if (ui.unreadPop && !ev.target.closest("#unread-pop, .unread-chip, .chg-chip, #hh button")) { ui.unreadPop = false; render(); }
 });
 document.addEventListener("click", async (ev) => {
   // The "New session ▾" menu closes on any click outside it. (Not redrawn yet under a button of a
@@ -6717,7 +6730,7 @@ document.addEventListener("click", async (ev) => {
   if (SENDS.has(d.action) && ui.attBusy.size) {
     // Its own pictures: the box's session's, and those of the answers going out.
     const sid = d.action === "tw-send" ? (ui.conv || {}).sid : d.session;
-    const own = [...ui.attBusy].filter(([k]) => k === sid || (!["send", "note-send"].includes(d.action) && k.startsWith("ask:"))).map(([, p]) => p);
+    const own = [...ui.attBusy].filter(([k]) => k === sid || (d.action !== "send" && k.startsWith("ask:"))).map(([, p]) => p);
     if (own.length) {
       el.disabled = true;
       el.textContent = T("Adding the picture…", "正在放图片…");
@@ -7651,7 +7664,7 @@ function tidyInserted(ev) {
 document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.tagName === "TEXTAREA" && bulkInsert) tidyInserted(ev);
-  if (el.id === "search") { ui.filter = el.value; return render(); }
+  if (el.id === "search") { ui.filter = el.value; if (isPhone()) ui.finding = true; return render(); }   // (emptied, a phone's box stays)
   if (el.dataset.key) { ui.drafts[el.dataset.key] = el.value; saveDrafts(); }
   if (ui.modal && ui.modal.type === "prompt" && el.closest("#modal")) syncPromptButtons(el);
   if (el.closest(".qform")) qaSync(el);

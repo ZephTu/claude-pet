@@ -92,6 +92,7 @@ function goToProject(name) {
   if (ui.modal) closePeek();
   closeRecur();
   pui.edit = null; pui.removing = null;
+  if (isPhone()) { ui.finding = false; scrollTo(0, 0); }   // a page opens at its top, as in the "mode" case
   refresh(true);
 }
 window.hqShowProject = goToProject;
