@@ -1357,9 +1357,12 @@ page (switching GitHub on does it too).
 waiting-on-me; any owner) whose PR, Jira issue or Jenkins build is finished, reading only what the
 todo's text names:
 
-- a GitHub PR link, or `#123`: a Jenkins build of that number among the card's refs and
-  `HISTORY.md` links (when the todo waits for a build and has no PR verb), else the PR of that number among its refs,
-  else in the one repository its refs' PRs are in (with none, its workdirs' GitHub `origin`);
+- a GitHub PR link, or `#123`. Right next to "PR" or a PR verb (`PR #7`, `合并 #5、#7`, `#7 合并后`) it is a PR;
+  else a Jenkins build of that number among the card's refs and `HISTORY.md` links (when the todo waits for a
+  build and has no PR verb, or no PR among its refs has that number); else the PR of that number among its refs;
+  else one in the one repository its refs' PRs are in (with none, its workdirs' GitHub `origin`) — unless it
+  reads as a build: a job's name, "Jenkins" or "build" right before it (`release_test #32405`), or a number far
+  past every PR of that repository on the cards. Such a number is not watched, and `hq autoclose` leaves its todo open;
 - a Jira key (`ABC-123`) or `/browse/` link on the Jira site; a build link on the Jenkins site.
 
 A link counts only when the todo is about finishing it — merge / review / approve / 合并 / 合入 /

@@ -3058,6 +3058,34 @@ tail -1 "$AC/out" | grep -q "pr: gh can't reach GitHub" && ok "autoclose: gh log
 "$HQ" site jenkins jenkins.example.com | grep -q "^jenkins: https://jenkins.example.com$" && grep -q '"jenkins": "https://jenkins.example.com"' "$HOME/.claude/hq/config.json" \
   && "$HQ" site jenkins - | grep -q "^jenkins: -$" && grep -q '"root"' "$HOME/.claude/hq/config.json" && ok "hq site keeps a site in this machine's config.json (root kept), and forgets it" || fail "hq site"
 "$HQ" set "$A1" status=done >/dev/null
+# #n in a todo that also speaks of merging: a build stays a build.
+A2="$("$HQ" new "Build numbers" --no-focus | head -1)"
+"$HQ" ref add "$A2" "https://github.com/o/r/pull/6" >/dev/null; "$HQ" ref add "$A2" "$AS/job/release_test/32405/" >/dev/null
+HQ_JENKINS_SITE="$AS" HQ_JIRA_SITE= python3 - "$HOME/.claude/hq" "$A2" <<'PY' && ok "#n by a merge verb or PR is a PR; a known build, a job's name before it or a number far past the repository's PRs is not" || fail "build number read as a PR"
+import sys
+sys.path.insert(0, sys.argv[1])
+from hqlib.autoclose import autoclose_links
+from hqlib.cards import find_card, parse_card
+from hqlib.watch import watch_sites
+meta, sites = parse_card(find_card(sys.argv[2])), watch_sites()
+def names(text, after=True):
+    return [x["name"] for x in autoclose_links(text, meta, sites, {}, after=after)]
+for text, want in {
+    "用 #32405 的实测耗时写第二个 bigtest PR（跑前检查、重跑合并）": [],
+    "release_test #32405 跑完后，合并 PR 6": ["release_test #32405"],
+    "release_test #32407 跑完后，合并 #6": ["PR o/r#6"],
+    "merge #6 once Jenkins #12 is green": ["PR o/r#6"],
+    "合并 #6（#32407 已通过）": ["PR o/r#6"],
+    "合并 #5、#7 和 #8": ["PR o/r#5", "PR o/r#7", "PR o/r#8"],
+    "#5 和 #7 都合并后重装": ["PR o/r#5", "PR o/r#7"],
+    "review the fix in #7": ["PR o/r#7"],
+    "merge PR #32405": ["PR o/r#32405"],
+}.items():
+    assert names(text) == want, (text, names(text))
+assert names("merge #6, wait for release_test #32407", after=False) == [], "autoclose would tick it with the build unfinished"
+assert names("merge #6, watch #32405", after=False) == ["PR o/r#6", "release_test #32405"]
+PY
+"$HQ" set "$A2" status=done >/dev/null
 
 # ---- hq watch: a task's builds and PRs, and whom to tell once one has a result
 W1="$("$HQ" new "盯着构建" --no-focus | head -1)"; WCARD="$(ls "$T"/root/tasks/"$W1"-*/TASK.md)"
