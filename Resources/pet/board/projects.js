@@ -202,7 +202,7 @@ function projList() {
   const untyped = all.filter((p) => !p.kind && match(p));
   const loose = listed().filter((t) => isOpen(t) && !t.project);
   const sec = (icon, kind, title, sub, n) => `<div class="sec-h k-${kind}">${icon ? `<i class="ki ${kind}">${icon}</i>` : ""}${title}<span class="c">${n}</span><span class="sub">${sub}</span></div>`;
-  let html = `<div class="vhead"><h1>${T("Projects & duties", "项目与职责")}</h1>
+  let html = isPhone() ? "" : `<div class="vhead"><h1>${T("Projects & duties", "项目与职责")}</h1>
       <span class="meta">${T(`${goals.length} projects · ${duties.length} duties`, `${goals.length} 个项目 · ${duties.length} 个职责`)}</span><span class="spacer"></span>
       <button class="btn small" data-action="p-create" data-k="goal">${T("＋ New project", "＋ 新项目")}</button>
       <button class="btn small" data-action="p-create" data-k="duty">${T("＋ New duty", "＋ 新职责")}</button></div>`;

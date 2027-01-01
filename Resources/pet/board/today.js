@@ -57,13 +57,22 @@ function parkedRow(t, weekly) {
       <button class="btn small" data-action="td-back" data-task="${esc(t.id)}">${T("Take back", "拿回来")}</button></span></div>`;
 }
 
-function renderToday() {
-  const on = focusTasks(), shown = on.filter((t) => taskMatches(t)), aside = parkedTasks(), pickable = listed().filter((t) => isOpen(t) && !focusIds().includes(t.id));
-  const head = `<div class="vhead"><h1>${T("Focus", "今天")}</h1><span class="meta">${T(`${on.length} task${on.length === 1 ? "" : "s"}`, `${on.length} 个任务`)}</span>
-      <span class="spacer"></span>${showDoneToggle()}
-      <input class="note pick" list="today-pick" data-key="todaypick" placeholder="${T("Add a task to Focus…", "加一个任务…")}" value="${esc(draft("todaypick"))}">
+// The box that adds a task you have: in the page's head, or on a phone in the ＋ sheet (home.js).
+function focusPicker() {
+  const pickable = listed().filter((t) => isOpen(t) && !focusIds().includes(t.id));
+  return `<input class="note pick" list="today-pick" data-key="todaypick" placeholder="${T("Add a task to Focus…", "加一个任务…")}" value="${esc(draft("todaypick"))}">
       <datalist id="today-pick">${pickable.map((t) => `<option value="${esc(t.id + " · " + t.title)}">`).join("")}</datalist>
-      <button class="btn small" data-action="today-add">${T("Add", "添加")}</button></div>`;
+      <button class="btn small" data-action="today-add">${T("Add", "添加")}</button>`;
+}
+function pickedTask() {
+  const id = (draft("todaypick").match(/T-\d+/i) || [""])[0].toUpperCase();
+  return id && taskById(id) ? id : "";
+}
+function renderToday() {
+  const on = focusTasks(), shown = on.filter((t) => taskMatches(t)), aside = parkedTasks();
+  const head = isPhone() ? "" : `<div class="vhead"><h1>${T("Focus", "今天")}</h1><span class="meta">${T(`${on.length} task${on.length === 1 ? "" : "s"}`, `${on.length} 个任务`)}</span>
+      <span class="spacer"></span>${showDoneToggle()}
+      ${focusPicker()}</div>`;
   const by = Object.fromEntries(LANES.concat("done").map((l) => [l, []]));
   for (const t of shown) by[lane(t)].push(t);
   // Active first, over your own order (the sort is stable: ties keep yours); one that came back by itself
@@ -79,7 +88,7 @@ function renderToday() {
   if (ui.showDone) by.done = listed().filter((t) => recentDone(t) && taskMatches(t)).sort((a, b) => doneAt(b).localeCompare(doneAt(a)));
   const cols = LANES.concat(ui.showDone ? ["done"] : []), dim = focusDim(on);
   const fold = cols.some((l) => by[l].length);   // an empty column is a strip, still there to drop a card on
-  const none = on.length || by.done.length ? "" : `<div class="td-none">${aside.length ? T("Nothing in Focus. Take one back from below, or rest a while.", "「今天」里没有任务。从下面拿一个回来，或者歇一会儿。") : T("Nothing here yet. Add a task with the box above, or star ☆ one on its project's page. New tasks join by themselves.", "这里还没有任务。用上面的输入框加一个，或者在项目页点任务上的 ☆。新建的任务会自动加入。")}</div>`;
+  const none = on.length || by.done.length ? "" : `<div class="td-none">${aside.length ? T("Nothing in Focus. Take one back from below, or rest a while.", "「今天」里没有任务。从下面拿一个回来，或者歇一会儿。") : T(`Nothing here yet. Add a task with ${isPhone() ? "＋" : "the box"} above, or star ☆ one on its project's page. New tasks join by themselves.`, `这里还没有任务。用上面的${isPhone() ? " ＋ " : "输入框"}加一个，或者在项目页点任务上的 ☆。新建的任务会自动加入。`)}</div>`;
   const lanes = `<div class="board c${cols.length} fit" style="--cols:${cols.map((l) => (fold && !by[l].length ? "46px" : `minmax(0, ${{ you: 1.25, done: .7 }[l] || 1}fr)`)).join(" ")}">${cols.map((l) => laneCol(l, by[l], { okey: "focus:" + l, focus: true, dim, fold, owed: owedIn(by.run) })).join("")}</div>`;
   return head + focusProjBar(on) + filterNote(shown.length, on.length) + (none || lanes) + asideBox(aside);
 }
