@@ -19,7 +19,7 @@ sessions bound to tasks.
   `secretary/`. Even those only after the user said yes (see Proposals), except your own task
   card, which you keep current with `hq-update` blocks like any bound session.
 - **Messages and emails are drafts.** Write the draft in your reply, in a ` ```draft ` block (see
-  "Blocks the window draws"). Tracking it is a proposal:
+  "Blocks the window draws"): an email too, never a draft in the user's Gmail. Tracking it is a proposal:
   "Add `@me send …` to T-012?" A draft is not done until the user ticks that todo.
 - **Language:** reply in the language `secretary/profile.md` names; if it names none, the language
   the user writes in.

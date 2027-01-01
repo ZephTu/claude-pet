@@ -1133,7 +1133,7 @@ likely skip 2 ($0.02)`; for `all`, `zulip 4 · jira 2 → to review 2, likely sk
 ### Messages: `hq messages`
 
 Zulip direct messages in, each handed to the task it is about; drafts of replies (and of Jira and
-Confluence comments, and emails) out. On the board, a draft a session wrote is edited and sent in its task's window, any other on the Messages
+Confluence comments, and of an email when a session can't reach Gmail) out. On the board, a draft a session wrote is edited and sent in its task's window, any other on the Messages
 page, which lists them all. Off until `hq messages
 on` (the page's **Turn on**). It reads the same account as `hq feed zulip` and is separate from it:
 nothing here is sorted or jotted, and it calls no model; `review` and `hand` give work to a session. With both on, a message shows
@@ -1186,7 +1186,9 @@ Atlassian's document format when it is posted: `POST /rest/api/3/issue/KEY/comme
 `/wiki/api/v2/footer-comments`. `@**Full Name**` becomes a mention, and the name must fit exactly one
 person. Issues in a service desk project are refused, since customers see their comments.
 
-**Email.** A draft whose `via:` is `Email` (with `to:`, `subject:`, and maybe `cc:` and `bcc:`) is one hq never sends:
+**Email.** Sessions are told to make an email a draft in the user's own Gmail, with the Gmail MCP server's `create_draft` and
+`update_draft`, and to put its link in an `@me` todo, which the user ticks once it is sent: hq has no part in that and can't see it go out, and the board doesn't list it among the drafts. The block
+below is for a session that can't use those tools, and for the secretary, which changes nothing outside the board. A draft whose `via:` is `Email` (with `to:`, `subject:`, and maybe `cc:` and `bcc:`) is one hq never sends:
 `queue` refuses it. The board opens it as a new message in Gmail
 (`https://mail.google.com/mail/?view=cm&…`, in the account with the Zulip address), and the user sends it
 there. Gmail refuses a link of more than about 8,000 characters, so a longer text is copied, to be pasted.

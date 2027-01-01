@@ -1513,6 +1513,13 @@ assert 1 <= len(l) < 10 and sum(len(x) for x in l) <= 2000 + 2 * len(l) and l[-1
 assert f"- … {10 - len(l)} older ones not shown" in c, c' && ok "and stays within about 2000 characters" || fail "character cap"
 "$HQ" unbind --session sess-todo >/dev/null
 
+# Two emails to send, each a draft in Gmail: the words are nearly the same, the drafts are not.
+PYTHONPATH="$SRC" python3 - <<'PY' && ok "todos for two Gmail drafts are two todos; one for the same draft repeats" || fail "Gmail draft todos"
+from hqlib.update import todo_repeats as r
+t = "Check and send the email to %s （https://mail.google.com/mail/#drafts?compose=%s）"
+assert r(t % ("Bob", "r-222"), t % ("Ann", "r-111")) is None
+assert r(t % ("Ann", "r-111") + " today", t % ("Ann", "r-111"))
+PY
 # The user's todos: a new @me todo that repeats an open one is refused with the open one's text,
 # `change:` rewrites one in place (same spot, owner and creation time), `todo!:` adds one anyway.
 MT="$("$HQ" new "me todos" | head -1)"; MC="$(ls "$T"/root/tasks/$MT-*/TASK.md)"
@@ -4274,8 +4281,9 @@ for ch, text, want in [("jira", "qa-1", "QA-1"), ("jira", S + "/browse/QA-1?focu
 PY
 # An email: nothing here sends it. The board opens it in Gmail, and the user says when it is sent.
 mdraft() { printf '```draft\nto: %s\nvia: %s\nsubject: %s\n%s\n%b\n```\n' "$1" "$2" "$3" "$4" "$5" | say sess-m1 >/dev/null; }
-"$HQ" bind "$ITA" --session sess-m1 | grep -q "via: Email" && ok "messages on: bound sessions are told how to hand over an email" || fail "email protocol"
-LK="$("$HQ" bind "$ITA" --session sess-m1)"; grep -qF 'is a link, `[PR 3345](https://' <<<"$LK" && grep -q "write the URL out" <<<"$LK" && ok "messages on: bound sessions are told to link what a message names" || fail "links protocol"
+LK="$("$HQ" bind "$ITA" --session sess-m1)"; grep -q "An email: a draft in the user's Gmail.*create_draft.*replyToMessageId.*never sent by you, linked in an .@me. todo.*get_draft.*update_draft.*Only without those tools, a block: .via: Email" <<<"$LK" \
+  && ok "messages on: an email is to be a Gmail draft, a block only without the Gmail tools" || fail "email protocol"
+grep -qF 'is a link, `[PR 3345](https://' <<<"$LK" && grep -q "URLs written out" <<<"$LK" && ok "messages on: bound sessions are told to link what a message names" || fail "links protocol"
 PYTHONPATH="$SRC" python3 - <<'PY' && ok "comments: a link stays one in a list, a table, bold and code; the review prompts ask for them" || fail "comment links"
 import json
 from hqlib import comments as C, messages as M

@@ -28,6 +28,7 @@ from .asks import CLOSED_STATUSES, hold_close, open_ask_count, open_me_todos, se
 DUP_TEXT_MIN = 0.8
 DUP_INSTALL_RE = re.compile(r"(?<![A-Za-z])(?:re)?install(?:s|ed|ing)?(?![A-Za-z])|安装|重装", re.I)
 DUP_MAIN_RE = re.compile(r"(?<![A-Za-z])main(?![A-Za-z])|install\.sh", re.I)
+DUP_MAIL_RE = re.compile(r"mail\.google\.com/(?:(?![)>\]])[!-~])+", re.I)      # a draft in Gmail
 DUP_PULL_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/pull/([0-9]+)", re.I)
 
 
@@ -58,6 +59,9 @@ def todo_repeats(new, old):
     pr = AUTOCLOSE_VERBS["pr"]
     if shared and not inst(new) and not inst(old) and pr.search(new) and pr.search(old):
         return f"both are about reviewing or merging {', '.join(sorted(shared))}"
+    a, b = (set(DUP_MAIL_RE.findall(t)) for t in (new, old))
+    if a and b and a != b:      # two emails to send, however alike the words
+        return None
     if todo_names(new) == todo_names(old) and text_likeness(new, old) >= DUP_TEXT_MIN:
         return "nearly the same words"
     return None
