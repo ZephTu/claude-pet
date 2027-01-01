@@ -3061,6 +3061,7 @@ tail -1 "$AC/out" | grep -q "pr: gh can't reach GitHub" && ok "autoclose: gh log
 # #n in a todo that also speaks of merging: a build stays a build.
 A2="$("$HQ" new "Build numbers" --no-focus | head -1)"
 "$HQ" ref add "$A2" "https://github.com/o/r/pull/6" >/dev/null; "$HQ" ref add "$A2" "$AS/job/release_test/32405/" >/dev/null
+"$HQ" ref add "$A2" "$AS/job/nightly-test/12/" >/dev/null
 HQ_JENKINS_SITE="$AS" HQ_JIRA_SITE= python3 - "$HOME/.claude/hq" "$A2" <<'PY' && ok "#n by a merge verb or PR is a PR; a known build, a job's name before it or a number far past the repository's PRs is not" || fail "build number read as a PR"
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -3080,10 +3081,38 @@ for text, want in {
     "#5 和 #7 都合并后重装": ["PR o/r#5", "PR o/r#7"],
     "review the fix in #7": ["PR o/r#7"],
     "merge PR #32405": ["PR o/r#32405"],
+    "merge r #32406": ["PR o/r#32406"],
+    "合并 fix_login #7": ["PR o/r#7"],
+    "合并 Bob 的 #1500": ["PR o/r#1500"],
+    "merge #6, wait for nightly-test #200": ["PR o/r#6"],
+    "合并 #6，构建号：#200 跑完": ["PR o/r#6"],
+    "合并 #6，#32405 跑完": ["PR o/r#6", "release_test #32405"],
+    "合并 https://github.com/o/r/pull/6 #32405 跑完": ["PR o/r#6", "release_test #32405"],
+    "等 PR #6 和 #32405 跑完": ["release_test #32405"],
+    "merge #6, watch #32405": ["PR o/r#6", "release_test #32405"],
+    "merge #11, #12": ["PR o/r#11", "PR o/r#12"],
+    "#12 和 #5 都合并": ["PR o/r#12", "PR o/r#5"],
+    "merge 'Fix the build (#7)'": ["PR o/r#7"],
+    "merge r #12": ["PR o/r#12"],
+    "wait for #12 to merge": ["PR o/r#12"],
+    "#12 可以合并了": ["PR o/r#12"],
+    "merge #6, wait for nightly-build #200": ["PR o/r#6"],
+    "等 release_test #32405 合并 #6": ["PR o/r#6"],
+    "盯 #12，等 PR #6、#32405 跑完": ["nightly-test #12", "release_test #32405"],
 }.items():
     assert names(text) == want, (text, names(text))
-assert names("merge #6, wait for release_test #32407", after=False) == [], "autoclose would tick it with the build unfinished"
-assert names("merge #6, watch #32405", after=False) == ["PR o/r#6", "release_test #32405"]
+# What autoclose goes by: nothing, when work would be left once the links it can read are finished.
+for text in ("merge #6, wait for release_test #32407", "merge PR 3387 once release_test #32405 finishes", "release_test #32405 跑完就合并 PR 3387",
+             "review the results of #32405 when it finishes", "合并 #6，重跑 #32405", "review the report of #32405 and verify #6",
+             "合并 #6，#32405 跑完就合并 PR 3387", "merge #6, review the results of #32405 when it finishes", "合并 PR 3387 和 #6",
+             "watch #32405, fix PR #6", "盯 #32405，修 #6 的评论", "等 PR #6 和 #32405 跑完", "merge #6, watch #32405"):
+    assert names(text, after=False) == [], (text, names(text, after=False))
+assert names("合并 PR 7 https://github.com/o/r/pull/7", after=False) == ["PR o/r#7"]
+assert names("watch #32405", after=False) == ["release_test #32405"] and names("合并 #6", after=False) == ["PR o/r#6"]
+two = dict(meta, refs=meta["refs"] + ["https://github.com/o/s/pull/9"])
+assert autoclose_links("merge #6, wait for release_test #32407", two, sites, {}) == [], "two repositories"
+import time
+t0 = time.time(); names("merge " + "#1 " * 60 + "then"); assert time.time() - t0 < 2, "slow on a long list"
 PY
 "$HQ" set "$A2" status=done >/dev/null
 

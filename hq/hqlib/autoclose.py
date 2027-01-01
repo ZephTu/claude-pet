@@ -11,7 +11,7 @@ import sys
 import time
 
 from .core import (
-    atomic_write, card_lock, clip, die, hq_root, load_json, local_dt, LOCK_DIR, OPEN_STATUSES, SITE_SERVICES,
+    atomic_write, card_lock, clip, die, hq_root, load_json, local_dt, LOCK_DIR, OPEN_STATUSES, read_text, SITE_SERVICES,
 )
 from .cards import _mark_todo, append_log, card_paths, card_todos, parse_card, todo_owner
 from .refs import canonical_url, JENKINS_BUILD_RE, JIRA_BROWSE_RE, REF_URL_RE, URL_SPLIT_RE
@@ -55,13 +55,16 @@ def pr_states(urls, timeout=20, extra=""):
 # after it ("merge #101, then reinstall", "#101 合并后：重装"; AUTOCLOSE_AFTER): "comment the result on PR #9" or
 # "delete the cluster of #9's runs" are not done because #9 merged.
 #
-# What a todo names: a GitHub PR link, or `#123`. That is a PR right next to "PR" or a merge verb
-# ("PR #7", "合并 #5、#7", "#7 合并后"); else a Jenkins build of that number among the card's links
-# (refs and HISTORY.md, where build links go), when the todo waits for builds and says nothing of
-# merging or no PR among its refs has the number; else that PR of its refs. A number that is none of
-# these is taken for a PR of the one repository its refs' PRs (or, with none, its workdirs' GitHub
-# remotes) are in, unless it reads as a build's (build_like): "release_test #32405 跑完后，合并 PR
-# 3387" has a merge verb, and no PR 32405.
+# What a todo names: a GitHub PR link, or `#123`, each read on its own (read_hash): "release_test
+# #32405 跑完后，合并 PR 3387" has a merge verb, and no PR 32405. It is a PR right next to "PR" or a
+# merge verb ("PR #7", "#7 合并后"), or after the repository's name; else a Jenkins build of that
+# number among the card's links (refs and HISTORY.md, where build links go), when the todo waits for
+# builds and says nothing of merging or no PR among its refs has the number; else that PR of its
+# refs; else a PR of the one repository its refs' PRs (or, with none, its workdirs' GitHub remotes)
+# are in, unless it reads as a build's (build_like). A linked job's name right before it makes it a
+# build whatever follows. Not every number in a todo can be read, so one is never ticked that has a
+# number that is none of these or that it has no verb for, a PR without its # or a link ("PR 3387"), or a
+# build's #n next to a merge verb: it may have work left that the links say nothing of.
 # a Jira key (ABC-123) or browse link, on the Jira site; a build link on the Jenkins site.
 # Sites: `hq site`. Credentials stay in the keychain: "hq-jira" (account: the Jira email),
 # "hq-jenkins" (account: the Jenkins user name); PRs go through `gh`.
@@ -70,11 +73,14 @@ def pr_states(urls, timeout=20, extra=""):
 AUTOCLOSE_GH_PR_RE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", re.I)
 AUTOCLOSE_REMOTE_RE = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", re.I)
 _pr_word = _ascii_word("PRs?|pull requests?|merg(?:e[sd]?|ing)|review|approve|land") + "|合并|合入|审阅|审核|审查|评审"
-_hash_list = r"(?:#[0-9]+\s*(?:[,，、/&+和与]|and|or)?\s*)*"
-AUTOCLOSE_PR_BEFORE = re.compile(rf"(?:{_pr_word})\s*[:：]?\s*{_hash_list}$", re.I)
-AUTOCLOSE_PR_AFTER = re.compile(rf"^\s*(?:(?:[,，、/&+和与]|and|or)\s*#[0-9]+\s*)*(?:(?:is|are|was|gets?|都|已|已经)\s*)*(?:{_pr_word})", re.I)
-# What names a build rather than a PR right before "#n": "Jenkins #5", "build #5", "release_test #5".
-AUTOCLOSE_BUILD_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?:jenkins|builds?|jobs?)|构建|(?<![A-Za-z0-9_.-])([a-z0-9-]+_[a-z0-9_-]+))\s*$", re.I)
+_hash_sep = r"(?:[,，、/&+和与]|and|or)"
+AUTOCLOSE_PR_BEFORE = re.compile(rf"(?:{_pr_word})\s*[:：]?\s*((?:#[0-9]+\s*(?:{_hash_sep}\s*)?)*)$", re.I)
+AUTOCLOSE_PR_AFTER = re.compile(rf"^\s*((?:{_hash_sep}\s*#[0-9]+\s*)*)(?:(?:is|are|was|gets?|to|be|been|can|has|都|已经?|被|可以|能|待|需要?)\s*)*(?:{_pr_word})", re.I)
+AUTOCLOSE_PR_BARE = re.compile(rf"(?<![A-Za-z])PRs?\s*[:：]?\s*([0-9]+(?:\s*{_hash_sep}\s*[0-9]+)*)", re.I)
+# The word right before "#n": a build's when it is a job a card links to a build of ("release_test
+# (#5"), or says so itself ("Jenkins #5", "nightly-build #5", "构建号：#5").
+AUTOCLOSE_JOB_BEFORE = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)\s*[:：(（]?\s*$")
+AUTOCLOSE_BUILD_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?:jenkins|builds?|jobs?)|构建号?)\s*[:：]?\s*$", re.I)
 AUTOCLOSE_KEEP_DAYS = 90        # how long a close is remembered once its todo is gone or closed
 AUTOCLOSE_CLOSED_GRACE = 3600   # seconds a PR must have been closed unmerged before its todo is dropped
                                 # (closing and reopening a PR to rerun CI is common)
@@ -176,24 +182,53 @@ def autoclose_repos(meta, remotes, jenkins_site):
 
 
 @functools.lru_cache(maxsize=None)
-def top_prs(root):
-    """{"owner/repo": the highest PR number any card links to}."""
-    top = {}
-    for p in card_paths():
-        with open(p, encoding="utf-8", errors="replace") as f:
-            for repo, n in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)", f.read()):
+def linked_numbers(root):
+    """({"owner/repo": the highest PR number any card links to}, {names of the Jenkins jobs they
+    link to a build of}), lower case."""
+    top, jobs = {}, set()
+    for card in card_paths():
+        for p in (card, history_path(card)):
+            try:
+                text = read_text(p, errors="replace")
+            except FileNotFoundError:
+                continue
+            for repo, n in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)", text):
                 top[repo.lower()] = max(top.get(repo.lower(), 0), int(n))
-    return top
+            jobs.update(j.lower() for j in re.findall(r"/job/([^/\s]+)/[0-9]+(?![\w-])", text))
+    return top, jobs
 
 
-def build_like(n, before, repo):
-    """Whether #n, which the card links to nowhere, reads as a build and not as a PR of `repo`: a job's
-    name or "build" is right before it, or it is far past every PR of the repository on the cards."""
-    m = AUTOCLOSE_BUILD_BEFORE.search(before)
-    if m and (m.group(1) or "").lower() != repo.split("/")[1].lower():
-        return True
-    top = top_prs(hq_root()).get(repo.lower())
-    return bool(top) and n > 3 * top + 1000
+def far_past(n, repo):
+    """Whether #n is far past every PR of `repo` the cards link to (which may be old ones)."""
+    top = linked_numbers(hq_root())[0].get(repo)
+    return bool(top) and n > 3 * top + 5000
+
+
+def after_job(before):
+    """Whether the word right before a #n is the name of a job some card links to a build of."""
+    m = AUTOCLOSE_JOB_BEFORE.search(before)
+    return bool(m) and m.group(1).lower() in linked_numbers(hq_root())[1]
+
+
+def read_hash(n, before, rest, prs, builds, repos, verb):
+    """What #n is, between the text `before` it and the `rest`: ("pr" | "jenkins", url), or None.
+    `verb`: the kinds the todo has a verb for."""
+    build = ("jenkins", builds[n][0]) if len(builds.get(n, [])) == 1 else None
+    repo = repos[0] if len(repos) == 1 else None
+    b, a = AUTOCLOSE_PR_BEFORE.search(before), AUTOCLOSE_PR_AFTER.search(rest)
+    beside = (b and not b.group(1) or a and not a.group(1) or
+              repo and re.search(rf"(?<![\w.-]){re.escape(repo.split('/')[1])}\s*$", before, re.I))
+    if not (b and not b.group(1)) and after_job(before) and not (repo and before.rstrip().lower().endswith(repo.split("/")[1])):
+        return build
+    if not beside and build:
+        # In a list with a PR ("合并 #6，#32405 跑完") it is the build only if the todo waits for one.
+        if verb["jenkins"] and not verb["pr"] or n not in prs and (verb["jenkins"] or not (b or a)):
+            return build
+    if n in prs:
+        return ("pr", prs[n][0]) if len(prs[n]) == 1 else None
+    if repo and (beside or not far_past(n, repo) and (b or a or not AUTOCLOSE_BUILD_BEFORE.search(before))):
+        return "pr", f"https://github.com/{repo}/pull/{n}"
+    return None
 
 
 def autoclose_links(text, meta, sites, remotes, after=False):
@@ -203,7 +238,7 @@ def autoclose_links(text, meta, sites, remotes, after=False):
     out, seen = [], set()
     if not after and autoclose_has_after(text):
         return out
-    bare = REF_URL_RE.sub(" ", text)
+    bare = REF_URL_RE.sub(AUTOCLOSE_LINK_MARK, text)      # a mark: what is before a link is not beside a #n after it
     verb = {k: bool(r.search(bare)) for k, r in AUTOCLOSE_VERBS.items()}
 
     def add(kind, key, url, name):
@@ -228,23 +263,21 @@ def autoclose_links(text, meta, sites, remotes, after=False):
     hashes = list(AUTOCLOSE_HASH_RE.finditer(bare))
     if hashes:
         prs, builds, repos = autoclose_repos(meta, remotes, sites["jenkins"])
-        waits_build = verb["jenkins"] and not verb["pr"]
         for h in hashes:
-            n, before = int(h.group(1)), bare[:h.start()]
-            is_pr = bool(AUTOCLOSE_PR_BEFORE.search(before) or AUTOCLOSE_PR_AFTER.search(bare[h.end():]))
-            if not is_pr and len(builds.get(n, [])) == 1 and (waits_build or n not in prs):
-                add("jenkins", builds[n][0], builds[n][0], jenkins_name(URL_SPLIT_RE.match(builds[n][0]).group(3)))
-                continue
-            urls = prs.get(n) or []
-            if not urls and len(repos) == 1:
-                if not is_pr and build_like(n, before, repos[0]):
-                    if not after:
-                        return []       # it may wait for that build, which can't be looked up: left open
-                    continue
-                urls = [f"https://github.com/{repos[0]}/pull/{n}"]
-            if len(urls) == 1:
-                m = AUTOCLOSE_GH_PR_RE.match(urls[0])
-                add("pr", urls[0].lower(), urls[0], f"PR {m.group(1)}#{n}")
+            n = int(h.group(1))
+            kind, url = read_hash(n, bare[:h.start()], bare[h.end():], prs, builds, repos, verb) or (None, None)
+            if not after and (not kind or not verb[kind] or kind == "jenkins" and verb["pr"]):
+                return []
+            if kind == "jenkins":
+                add(kind, url, url, jenkins_name(URL_SPLIT_RE.match(url).group(3)))
+            elif kind:
+                add(kind, url.lower(), url, f"PR {AUTOCLOSE_GH_PR_RE.match(url).group(1)}#{n}")
+    kinds = {x["kind"] for x in out}
+    read = {x["url"].rsplit("/", 1)[1] for x in out if x["kind"] == "pr"}
+    if not after and any(n not in read for x in AUTOCLOSE_PR_BARE.findall(bare) for n in re.findall("[0-9]+", x)):
+        return []
+    if not after and verb["pr"] and "jenkins" in kinds and "pr" not in kinds:
+        return []       # "merge it once <build link> finishes": the merge is work left
     if sites["jira"]:
         for key in AUTOCLOSE_KEY_RE.findall(bare):
             add("jira", key, f"{sites['jira']}/browse/{key}", key)
