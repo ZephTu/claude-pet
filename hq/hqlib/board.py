@@ -19,8 +19,10 @@ from .focus import focus_state, review_kind
 from .inbox import inbox_view
 from .reports import closed_time, todo_closed_times
 from .status import stale_days
+from .house import next_owner
 from .look import look_view
 from .watch import watch_view
+from .wishes import wishes_view
 from .worktrees import worktrees_view
 
 
@@ -86,13 +88,14 @@ def cmd_board(args):
                     x["closed"] = closed_time(closed, x["text"])
             d["historyInfo"] = history_info(m["path"])
             d["lastActive"] = last_active(m, h)
+            d["next_on"] = next_owner(m) if m.get("status") in OPEN_STATUSES else ""     # the card's three lines: whose move it is
             d["watch"] = watching.get(m.get("id")) or []
             out.append(d)
         cfg = load_json(root_config_path(), {})
         links = cfg.get("links", []) if isinstance(cfg, dict) else []
         projects = [dict(project_info(pr, icon=True), stats=project_stats(pr["name"], metas)) for pr in load_projects()]
         print(json.dumps({"root": hq_root(), "focus": focus_state(), "projects": projects,
-                          "links": links, "secretary": secretary_task_id(), "inbox": inbox_view(), "look": look_view(metas), "reviews": review_view(metas, watching), "worktrees": worktrees_view(), "tasks": out},
+                          "links": links, "secretary": secretary_task_id(), "inbox": inbox_view(), "look": look_view(metas), "reviews": review_view(metas, watching), "worktrees": worktrees_view(), "prefs": wishes_view(), "tasks": out},
                          ensure_ascii=False, separators=(",", ":")))
         return
     open_asks = [(m, a) for m in metas for a in m["asks"] if a["state"] == "open" and not snoozed(a)]

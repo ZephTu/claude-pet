@@ -380,6 +380,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             pet["phrases"] = BoardPhrases.current
             pet["seenCards"] = BoardSeen.current
             pet["secretary"] = SecretaryController.shared.glance
+            pet["revive"] = ReviveController.shared.glance
             let data = (try? JSONSerialization.data(withJSONObject: pet, options: [.sortedKeys])) ?? Data("{}".utf8)
             return (String(decoding: data, as: UTF8.self), nil)
         case "board-prefs":
@@ -387,7 +388,21 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // does to its sessions: one choice for the Mac's board and every phone's — see BoardPrefs.
             BoardPrefs.save(body["prefs"] as? [String: Any] ?? [:])
             if WatchController.parts.contains(where: { (body["prefs"] as? [String: Any])?[$0.1] as? String == "1" }) { WatchController.shared.checkSoon() }
+            if (body["prefs"] as? [String: Any])?["hq-revive"] as? String == "1" { ReviveController.shared.checkSoon() }
             return (["ok": true], nil)
+        // Every session a network failure stopped, told to go on now (ReviveController).
+        case "revive": return await ReviveController.shared.startAll()
+        // The PRs the user's todos ask them to merge, and merging one they clicked twice for.
+        case "merges": return await hq(["merge", "--json"], timeout: 60)
+        case "merge":
+            let r = await hq(["merge", "--json", "--head=\(str("head"))", "--base=\(str("base"))", "--", "do", str("url")], timeout: 120)
+            if r.1 == nil { WatchController.shared.checkSoon() }        // its todo is ticked, and its session told
+            return r
+        case "prefs-do":
+            // What the user said they want from now on: kept for every task or a project, for this once, or taken back.
+            let act = str("action")
+            guard ["keep", "project", "once", "undo"].contains(act), !str("id").isEmpty else { return (nil, "unknown prefs action") }
+            return await hq(["prefs", "--json", "--", act, str("id")] + (str("text").isEmpty || act == "undo" || act == "once" ? [] : [str("text")]))
         case "card-seen":
             // Cards just read in their task's window (or new to the board): what they
             // look like now — see BoardSeen.
@@ -1802,7 +1817,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// Sends a watched result to a live session (WatchController). False: not now, try again —
     /// a prompt is up in it, it is a background session in a turn, or you are typing in its terminal's
     /// app, where the words would land in the middle of yours. Nil: it is in nothing the pet can type into.
-    func tell(session: String, text: String) async -> Bool? {
+    /// `unless` is asked last, right before the text goes in: true, and nothing is sent.
+    func tell(session: String, text: String, unless: () -> Bool = { false }) async -> Bool? {
         let state = Self.currentState(session)
         if BoardSend.refuses(state: state) { return false }
         var bg = ""
@@ -1817,6 +1833,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         } else if Self.typingInTerminal() {
             return false
         }
+        if unless() { return false }
         let r = await send(session: session, text: text, queue: state == .busy, bg: bg, outbox: true)
         // `unsure` counts as sent: the text is in its terminal, and sending again could double it.
         return r.1 == nil
@@ -1856,7 +1873,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     /// The pet's record of the session, as pet-emit last wrote it.
-    private static func sessionDoc(_ session: String) -> SessionState? {
+    static func sessionDoc(_ session: String) -> SessionState? {
         guard !session.isEmpty, !session.contains("/"),
               let data = try? Data(contentsOf: FileManager.default.homeDirectoryForCurrentUser
                   .appending(path: ".claude/pet/sessions/\(session).json")) else { return nil }

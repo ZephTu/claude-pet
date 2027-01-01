@@ -79,13 +79,16 @@ if [ "$COMMANDS" = 1 ]; then cat <<EOF
 EOF
 fi
 if [ "$HOOKS" = 1 ]; then cat <<EOF
-  4. $CLAUDE_DIR/settings.json — appends 3 hooks, backed up first, existing hooks untouched:
+  4. $CLAUDE_DIR/settings.json — appends 4 hooks, backed up first, existing hooks untouched:
        SessionStart, UserPromptSubmit
            in a session bound to a task: add the task's rules and its open questions to the
            context. In any other session: read one small file, add nothing.
        Stop
            in a bound session: record the questions Claude put to you, and once per long turn
            remind it to update the task card.
+       PreToolUse, on a mail connector's create_draft and update_draft only
+           in a bound session: hold an email draft back once when it names a PR, an issue or a
+           build without a link.
 EOF
 else cat <<EOF
   4. settings.json is NOT touched (--no-hooks). Questions are not captured automatically and
@@ -184,15 +187,16 @@ python3 - "$CLAUDE_DIR/settings.json" <<'PY'
 import json, os, shutil, sys, time
 path = sys.argv[1]
 CMD = "$HOME/.claude/hq/bin/hq hook"
-EVENTS = ["SessionStart", "UserPromptSubmit", "Stop"]
+# PreToolUse: only before an email draft is made or changed (a Gmail connector's tools), to check its links.
+EVENTS = {"SessionStart": None, "UserPromptSubmit": None, "Stop": None, "PreToolUse": "mcp__.*__(create|update)_draft"}
 s = json.load(open(path)) if os.path.exists(path) else {}
 hooks = s.setdefault("hooks", {})
 changed = False
-for ev in EVENTS:
+for ev, matcher in EVENTS.items():
     groups = hooks.setdefault(ev, [])
     if any(".claude/hq/bin/hq hook" in h.get("command", "") for g in groups for h in g.get("hooks", [])):
         continue
-    groups.append({"hooks": [{"type": "command", "command": CMD, "timeout": 10}]})
+    groups.append({**({"matcher": matcher} if matcher else {}), "hooks": [{"type": "command", "command": CMD, "timeout": 10}]})
     changed = True
 if not changed:
     print("    already wired")

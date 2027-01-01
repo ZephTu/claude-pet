@@ -480,6 +480,8 @@ public enum RemoteAccess {
         "house", "house-do",
         // The secretary's proposals: answering them.
         "look-do", "secretary-look", "secretary-look-now",
+        // Sessions a network failure stopped; PRs to merge; what the user wants from now on.
+        "revive", "merges", "merge", "prefs-do",
         // Quick notes.
         "note-add", "note-sort", "note-move", "note-drop", "note-restore",
         // The Messages page: reading it, and replying from it.
