@@ -51,7 +51,7 @@ def pr(n, checks="SUCCESS", **more):
 REPO = {"viewerPermission": "ADMIN", "viewerDefaultMergeMethod": "SQUASH", "defaultBranchRef": {"name": "main"}}
 
 
-def gh(args, data=None):
+def gh(args, data=None, partial=False):
     import re
     CALLS.append((args, data))
     if "graphql" in args:
@@ -105,7 +105,16 @@ def _():
     for text, want in (("review 并合并 PR #7", [7]), ("合并 PR 7、8（都已批准）", [7, 8]), ("Review and merge PR #7, then reinstall", [7]),
                        ("CI 通过后合并 PR #7", [7]), ("PR #7 的 CI 通过后合并", [7]), ("PR #7 合并后，把消息发给 Ann", []), ("once PR #7 merges, tell Ann", []),
                        ("once PR #7 merges, merge #8", [8]), ("确认 PR #7 已合并", []), ("合并后从 main 安装", []), ("review PR #7", []),
-                       (f"看完并合并 {URL}9", [9]), ("合并 #7 后告诉 Claude 从 main 安装", [7])):
+                       (f"看完并合并 {URL}9", [9]), ("合并 #7 后告诉 Claude 从 main 安装", [7]),
+                       ("看一下 PR #7，没问题就合并", [7]), ("review PR #7, then merge it", [7]), ("把 PR #7 合并了", [7]), ("Squash and merge PR #7 and #8", [7, 8]), (f"review 并合并 [PR #7]({URL}7)（12 个文件）", [7]),
+                       ("请 review 并合并 PR #7", [7]), ("合入 PR #7", [7]), ("land PR #7", [7]), ("审查合并 PR #7", [7]), ("合并 PR #7（修复，CI 已过）和 #8（等 CI）", [7, 8]), ("review + merge r#7", [7]), ("merge o/r#7", [7]), ("review 并合并 PR #7（#8 合并后由我先更新到最新的 main）", [7]), ("验收后合并 PR：#7", [7]), ("PR #7 没有冲突就合并", [7]),
+                       # Not to be merged, not by you, only waited for, or about a merge: no button.
+                       *((x, []) for x in ("不要合并 PR #7，等 Ann 回来", "do not merge PR #7", "Don't merge PR #7 until Ann signs off", "review PR #7，先别合并", "暂不合并 PR #7", "PR #7 不用合并",
+                                           "Close PR #7, don't merge", "PR #7 未合并，问作者", "Ask Ann to merge PR #7", "请 Ann 合并 PR #7", "请 Ann review 并合并 PR #7", "approve PR #7 so Ann can merge it",
+                                           "Review PR #7; Claude will merge it", "等 PR #7 合并", "wait for PR #7 to merge", "PR #7 merge 后安装", "PR #7 land 之后装", "Resolve the merge conflict in PR #7",
+                                           "解决 PR #7 的合并冲突", "回滚 PR #7 的合并", "Revert the merge of PR #7", "决定要不要合并 PR #7", "decide whether to merge PR #7", "等 Claude 合并 PR #7", "PR #7 可以合并吗？",
+                                           "merge main into PR #7", "关掉 PR #7，然后合并")),
+                       ("merge PR #8 and close PR #7", [8]), ("关掉 PR #7，合并 PR #8", [8]), ("合并 PR #7 前先看 PR #8", [7])):
         got = [int(x["url"].rsplit("/", 1)[1]) for x in merge.merge_links(text, m, no, {})]
         assert got == want, (text, got)
 
@@ -124,9 +133,11 @@ def _():
     card(1, ["@me 合并 PR #7", "@me 合并 PR #8", "@Ann 合并 PR #9"], refs(7, 8, 9))
     card(2, ["@me merge PR #8"], refs(8))
     card(3, ["@me merge PR #10"], refs(10), status="done")
-    pr(7, "PENDING"), pr(8, baseRefName="other"), pr(9), pr(10)
+    card(4, ["@me 合并 PR #11 <!--t:2026-01-01T10:00:00 later:2026-01-02-->", "@me 合并 PR #12 <!--t:2026-01-01T10:00:00 later:2999-01-02-->"], refs(11, 12))
+    pr(7, "PENDING"), pr(8, baseRefName="other"), pr(9), pr(10), pr(12)
     out = merge.merge_list()
-    assert [(r["url"][-1], r["why"], [i for i, _ in r["tasks"]], r["aside"]) for r in out["prs"]] == [("8", "", ["T-1", "T-2"], True), ("7", "running", ["T-1"], False)], out
+    assert "PR o/r#11" in out["error"] and "#12" not in out["error"], "put off to a day that has come; one GitHub doesn't show leaves the others"
+    assert [(r["url"][-1], r["why"], [x[0] for x in r["tasks"]], r["aside"]) for r in out["prs"]] == [("8", "", ["T-1", "T-2"], True), ("7", "running", ["T-1"], False)], out
     PRS[8]["state"] = "MERGED"
     assert [r["url"][-1] for r in merge.merge_list()["prs"]] == ["7"]
 
@@ -135,10 +146,10 @@ def _():
 def _():
     p = card(1, ["@me 合并 PR #7"], refs(7))
     pr(7)
-    out = merge.merge_do(URL + "7", "sha7")
+    out = merge.merge_do(URL + "7", "sha7", "main")
     assert (out["base"], out["how"], CALLS[-1][1]) == ("main", "squash", {"sha": "sha7", "merge_method": "squash"}), (out, CALLS[-1])
     assert "merged into main by the user on the board" in open(p, encoding="utf-8").read()
-    assert "already" in dies(merge.merge_do, URL + "7", "sha7")
+    assert "already" in dies(merge.merge_do, URL + "7", "sha7", "main")
 
 
 @case("merge: refused for a session, a PR no todo asks for, a new commit, and what GitHub won't take")
@@ -148,26 +159,45 @@ def _():
     puts = lambda: [c for c in CALLS if "PUT" in c[0]]
     os.environ["CLAUDECODE"] = "1"
     try:
-        assert "session" in dies(merge.merge_do, URL + "7", "sha7")
+        assert "session" in dies(merge.merge_do, URL + "7", "sha7", "main")
     finally:
         del os.environ["CLAUDECODE"]
-    assert "no open @me todo" in dies(merge.merge_do, URL + "8", "sha8")
-    assert "new commits" in dies(merge.merge_do, URL + "7", "sha6") and "new commits" in dies(merge.merge_do, URL + "7", "")
+    assert "no open @me todo" in dies(merge.merge_do, URL + "8", "sha8", "main")
+    assert "new commits" in dies(merge.merge_do, URL + "7", "sha6", "main") and "new commits" in dies(merge.merge_do, URL + "7", "", "main")
+    assert "goes into main now, not 4.2" in dies(merge.merge_do, URL + "7", "sha7", "4.2") and "another look" in dies(merge.merge_do, URL + "7", "sha7", "")
     pr(7, "FAILURE")
-    assert "CI failed" in dies(merge.merge_do, URL + "7", "sha7") and not puts()
+    assert "CI failed" in dies(merge.merge_do, URL + "7", "sha7", "main") and not puts()
     pr(7, fails=FeedError("Head branch was modified", code=409))
-    assert "Head branch was modified" in dies(merge.merge_do, URL + "7", "sha7")
+    assert "Head branch was modified" in dies(merge.merge_do, URL + "7", "sha7", "main")
+
+
+@case("gh: a GraphQL answer with only some of what was asked for counts where that will do")
+def _():
+    from hqlib import ghreview
+    run, which = ghreview.subprocess.run, ghreview.shutil.which
+    ghreview.shutil.which = lambda _: "gh"
+    try:
+        for out, ok in (('{"data": {"p0": {"a": 1}, "p1": null}, "errors": [{"message": "no p1"}]}', True), ('{"data": {"p0": null}, "errors": [{"message": "no p0"}]}', False)):
+            ghreview.subprocess.run = lambda *a, **k: ghreview.subprocess.CompletedProcess(a, 1, out, "gh: no p")
+            for partial in (True, False):
+                try:
+                    got = bool(ghreview._gh(["api"], partial=partial))
+                except FeedError:
+                    got = False
+                assert got == (ok and partial), (out, partial)
+    finally:
+        ghreview.subprocess.run, ghreview.shutil.which = run, which
 
 
 @case("merge: no answer from GitHub: it is asked whether the PR went in")
 def _():
     card(1, ["@me 合并 PR #7"], refs(7))
     pr(7, fails=Unsure("no answer"))
-    assert "didn't say whether" in dies(merge.merge_do, URL + "7", "sha7")
+    assert "didn't say whether" in dies(merge.merge_do, URL + "7", "sha7", "main")
     ask = merge._ask
     merge._ask = lambda urls: (lambda d: (PRS[7].update(state="MERGED"), d)[1])(ask(urls))
     try:
-        assert merge.merge_do(URL + "7", "sha7")["base"] == "main"
+        assert merge.merge_do(URL + "7", "sha7", "main")["base"] == "main"
     finally:
         merge._ask = ask
 
@@ -180,10 +210,11 @@ def profile(body="- short answers\n", head="Preferences"):
 
 @case("prefs: what says 'from now on', and what only sounds like it")
 def _():
-    for t in ("以后都用中文回复我", "我希望所有的 PR 和 Jira 单都是超链接。", "先修这个。从现在开始，每次都先跑测试", "From now on, link every ticket", "Please always use tabs here", "记住，PR 由我来合并"):
+    for t in ("以后都用中文回复我", "我希望所有的 PR 和 Jira 单都是超链接。", "先修这个。从现在开始，每次都先跑测试", "From now on, link every ticket", "Please always use tabs here", "记住，PR 由我来合并", "PR 描述以后都用英文", "凡是发邮件请先给我看", "每次改完请跑一遍测试", "In the future, please link tickets", "我希望每个 PR 都带截图"):
         assert wishes.standing_wish(t), t
     for t in ("等你研究以后再统一发邮件", "每次打开都要等很久", "the test always fails on CI", "以后都这样吗？", "never mind", "[HQ board] 以后都用中文", "/task 以后都用中文",
-              "<task-notification>from now on x</task-notification>", "以后跑新的性能测试要和基线比", "以后都用中文" + "。" * 1500, ""):
+              "<task-notification>from now on x</task-notification>", "以后跑新的性能测试要和基线比", "以后都用中文" + "。" * 1500, "", "每次请求 API 都返回 500", "凡是请求失败的都要重试", "重启以后都正常了", "升级以后所有测试都挂了", "升级以后，以后都好了", "希望所有测试通过",
+              "希望所有测试都能通过", "The build passes locally but always fails on CI", "It is flaky, always fails at night", "The job starts and never finishes", "This might break in the future", "I want all tests to pass"):
         assert not wishes.standing_wish(t), t
     assert wishes.standing_wish("先修这个。以后都用中文回复。然后继续") == "以后都用中文回复。"
 
@@ -223,6 +254,10 @@ def _():
     assert load_project("web")["brief"] == "- use make\n- 以后都先跑测试再提交" and "## Log" in open(project_file("web"), encoding="utf-8").read()
     wishes.wish_do("undo", "P-1")
     assert load_project("web")["brief"] == "- use make"
+    full = open(project_file("web"), encoding="utf-8").read()
+    with open(project_file("web"), "w", encoding="utf-8") as f:
+        f.write(full.replace("- use make", "- " + "x" * 1990))
+    assert "is full" in dies(wishes.wish_do, "project", "P-1") and "P-1" in [w["id"] for w in wishes.wishes_view()], "no session would see it"
     wishes.wish_do("keep", "P-2")
     assert open(wishes.profile_path(), encoding="utf-8").read().endswith("## 偏好\n- from now on, link every ticket\n")
     profile("- " + "x" * 1490 + "\n")
@@ -262,6 +297,8 @@ def _():
     assert not ask("<p>QA-123</p>") and ask("<p>QA-123, QA-124</p>")["permissionDecisionReason"].count("QA-12") == 2, "QA-124 is new (and the example names one)"
     assert not ask("<p>QA-500</p>", name="Bash") and not ask("<p>QA-500</p>", sid="nobody")
     assert not ask("<p><a href='https://x/browse/QA-500'>QA-500</a></p>") and load_state()["s-1"]["bare_told"] == ["QA-123", "QA-124"]
+    long = " ".join(f"QA-{n}" for n in range(1000, 1250))
+    assert ask(long) and not ask(long) and ask(long + " QA-77") and not ask(long + " QA-77"), "more names than are kept: still once"
 
 
 # ---- a card's next step, and one with nothing left

@@ -1711,17 +1711,17 @@ function tidyTodos(taskId) {
 // A card with nothing on it yet (no next step, todos or log) gets a different opening: the
 // title alone is not a brief, and a session left to guess raised several asks about what it
 // imagined the task to be. It asks one thing — what to work on — and waits.
-const emptyCard = (t) => !t.next && !goalOf(t) && !t.todos.length && !logEntries(t).length && !pendingAsks(t).length;
+const emptyCard = (t) => !hasNext(t) && !goalOf(t) && !t.todos.length && !logEntries(t).length && !pendingAsks(t).length;
 const LAUNCH_PROMPT = (t, look) => emptyCard(t)
   ? `This session works on HQ task ${t.id}: ${t.title}. The task card is new and empty. Don't guess what the task is from its title and don't plan anything yet. Reply in one short line, ending with an hq-asks block holding exactly one ask — what should we work on first in ${t.id}? (in the language the task card is written in) — and wait for my answer.`
-  : startsNow(t) && !look && !t.next
+  : startsNow(t) && !look && !hasNext(t)
   ? `This session works on HQ task ${t.id}: ${t.title}. The task card has a goal and no next step yet. Read it, say in one line what you are starting on, then work out the first step towards the goal and do it, without waiting for my go-ahead; put the steps after it on the card. If the goal can be read in ways that lead to different work, don't guess: ask the one question that settles it in an hq-asks block, and wait. If that step is outward-facing or hard to undo, say so and wait for my instructions.`
   : startsNow(t) && !look
   ? `This session works on HQ task ${t.id}: ${t.title}. Read the task card, say in one line what you are starting on, then do its next step without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions.`
   : `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then reply in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions before doing the work.`;
 // Whether a new session has a next step (or, on a new card, a goal) to start on, not one that waits on someone else (of 102 opened on the board in a month, 42 were
 // only ever told "go ahead").
-const startsNow = (t) => isOpen(t) && t.status !== "blocked" && lane(t) !== "blocked" && Boolean(t.next || (goalOf(t) && !list(t.sessions).length));
+const startsNow = (t) => isOpen(t) && t.status !== "blocked" && lane(t) !== "blocked" && Boolean(hasNext(t) || (goalOf(t) && !list(t.sessions).length));
 const launchWord = (t) => (ui.launching.has(t.id) ? T("Starting…", "正在开…") : startsNow(t) ? T("▶ Start", "▶ 开始") : T("New session", "新 session"));
 const launchLook = (t) => (startsNow(t) ? `<button class="mitem" role="menuitem" data-action="launch" data-look="1" data-task="${esc(t.id)}" title="${T("It reads the card, tells you where things stand and waits", "它读任务卡、汇报情况，然后等你发话")}"><span class="tick"></span>${T("Look first, wait for me", "先看看再说")}</button>` : "");
 
@@ -2560,7 +2560,7 @@ function renderMyTodos() {
   const items = [];
   let total = 0;
   for (const t of todoTasks())
-    for (const x of myTodos(t).concat(waitTodos(t), laterTodos(t))) { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
+    for (const x of myTodos(t).concat(waitTodos(t), laterTodos(t))) { if (asMerge(t, x)) continue; total++; if (taskMatches(t, x.text)) items.push([t, x]); }      // (one with a Merge button is that row)
   // A card may still carry the old free-text "waiting on you" field (written before it was
   // folded into @me todos). Show it here as a todo rather than lose it; ticking clears it.
   const waiting = todoTasks().filter((t) => t.waiting_on_me);
@@ -2598,7 +2598,7 @@ function renderMyTodos() {
   const wraps = freshWraps().filter(([t, w]) => taskMatches(t, w.name));
   const ends = wraps.length ? `<div class="inbox-list">${grp(T("Ready to close", "可以收尾了"), wraps.length)}${wraps.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
   const note = filterNote(items.length + legacy.length, total) + wishBox() + mergeBox() + news + ends;
-  const others = strayTasks().flatMap((t) => myTodos(t).filter((x) => taskMatches(t, x.text)).map((x) => [t, x]));
+  const others = strayTasks().flatMap((t) => myTodos(t).filter((x) => taskMatches(t, x.text) && !asMerge(t, x)).map((x) => [t, x]));
   const loose = strayTasks().filter((t) => t.waiting_on_me && taskMatches(t, t.waiting_on_me)), stray = others.length + loose.length;
   const legacyRow = (t) => `
     <div class="todo it">
@@ -2911,7 +2911,7 @@ async function captureSubmit(start) {
     const made = r.state === "sorted" && r.dest.kind === "task" && r.task;
     if (made && start) {
       await refresh();
-      return launchTask(made, false);
+      return launchMade(made);
     }
     if (made) filedToast(r, made);
     else if (r.state === "sorted") toast(`${T("Filed", "已放到")}: ${destLabel(r.dest)}`, false, () => noteMove(r.id, { kind: "unsorted" }, true));
@@ -3230,6 +3230,7 @@ function kcard(t, opt = {}) {
   ];
   const send = asks.length && sendable ? cardSend(t, asks) : "";
   const you = rows.length ? `<div class="kc-you">${rows.slice(0, max).join("")}${send}${rows.length > max ? `<span class="more" data-action="ask-answer" data-task="${esc(t.id)}">${T(`${rows.length - max} more →`, `还有 ${rows.length - max} 件 →`)}</span>` : ""}</div>` : "";
+  const mail = typeof mxOnCard === "function" ? mxOnCard(t) : "";
   const flags = list(ui.flags[t.id]);
   const chg = ui.drawer === t.id ? "" : chgTag(t);
   // Its project: the icon by its id (the name in its tooltip) and the project's color down its left
@@ -3248,7 +3249,7 @@ function kcard(t, opt = {}) {
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<span class="kc-acts">${t.id === secId() ? "" : parkMenu(t, "card|")}<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button></span>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>${back}
-    ${ln === "done" ? you : cardLines(t, you + (typeof mxOnCard === "function" ? mxOnCard(t) : ""), opt.compact ? 1 : 3, opt.compact)}${opt.compact ? "" : relOnCard(t)}
+    ${ln === "done" ? you + mail : cardLines(t, you + mail, opt.compact ? 1 : 3, opt.compact)}${opt.compact ? "" : relOnCard(t)}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
@@ -3258,7 +3259,7 @@ function kcard(t, opt = {}) {
 function cardLaunch(t) {
   const off = ui.launching.has(t.id) ? "disabled" : "", where = PLACES[launchPlace()], key = `card|${t.id}`, open = ui.launchMenu === key;
   if (!startsNow(t)) return `<button class="go" data-action="launch" data-task="${esc(t.id)}" ${off} title="${T(`Start a session on this task (${where})`, `为这个任务新开 session（${where}）`)}">${off ? launchWord(t) : T("New", "新开")}</button>`;
-  return `<span class="rsplit launch"><button class="go start" data-action="launch" data-task="${esc(t.id)}" ${off} title="${esc(t.next ? T(`Start a session (${where}) that does the next step: ${t.next}`, `新开 session（${where}），直接做下一步：${t.next}`) : T(`Start a session (${where}) that works from the goal: ${goalOf(t)}`, `新开 session（${where}），从目标做起：${goalOf(t)}`))}">${launchWord(t)}</button><button class="go start caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(key)}" title="${T("Another way to start", "换个开始方式")}" aria-haspopup="menu" aria-expanded="${open}" ${off}>▾</button>
+  return `<span class="rsplit launch"><button class="go start" data-action="launch" data-task="${esc(t.id)}" ${off} title="${esc(hasNext(t) ? T(`Start a session (${where}) that does the next step: ${t.next}`, `新开 session（${where}），直接做下一步：${t.next}`) : T(`Start a session (${where}) that works from the goal: ${goalOf(t)}`, `新开 session（${where}），从目标做起：${goalOf(t)}`))}">${launchWord(t)}</button><button class="go start caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(key)}" title="${T("Another way to start", "换个开始方式")}" aria-haspopup="menu" aria-expanded="${open}" ${off}>▾</button>
     ${open ? `<div class="menu" role="menu">${launchLook(t)}</div>` : ""}</span>`;
 }
 function kcardSessions(t, opt) {

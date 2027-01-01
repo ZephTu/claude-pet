@@ -1,4 +1,4 @@
-"""The Claude Code hooks: SessionStart, UserPromptSubmit and Stop."""
+"""The Claude Code hooks: SessionStart, UserPromptSubmit, Stop, and PreToolUse for email drafts."""
 import contextlib
 import io
 import json
@@ -243,7 +243,8 @@ def _hook_main():
         from .draftlinks import check_draft
         why, names = check_draft(payload, s.get("bare_told") or [])
         if why:
-            update_session(sid, lambda e: e.update(bare_told=((e.get("bare_told") or []) + names)[-200:]))
+            # (All of this draft's stay: one cut off would hold it back again.)
+            update_session(sid, lambda e: e.update(bare_told=([n for n in e.get("bare_told") or [] if n not in names] + names)[-max(200, len(names)):]))
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny", "permissionDecisionReason": why}}, ensure_ascii=False))
         return
     # Only a bound session's hook loads the rest of hq.

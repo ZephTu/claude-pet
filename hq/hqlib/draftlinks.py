@@ -1,6 +1,7 @@
 """PreToolUse, before an email draft is made or changed: the Jira issues, PRs and builds it names without a link."""
 import re
 
+DRAFT_MAX = 100_000             # characters of a draft looked through
 DRAFT_TOOL_RE = re.compile(r"^mcp__.*__(?:create|update)_draft$")
 # An issue's key; not a standard, a character set or a release line that looks like one.
 _KEY_RE = re.compile(r"(?<![A-Za-z0-9_/.#-])([A-Z][A-Z0-9]{1,9}-[0-9]{2,6})(?![A-Za-z0-9_-]|\.[0-9])")
@@ -14,6 +15,7 @@ _URL_RE = re.compile(r"https?://[^\s\"'<>()]+")
 
 def bare_names(body, html):
     """What a draft names and links nowhere in it, in order: ["QA-123", "PR 456", …]."""
+    body = body[:DRAFT_MAX]
     urls = [u.rstrip(".,;:，。；") for u in _URL_RE.findall(body.replace("&amp;", "&"))]
     text = body
     if html:
@@ -36,7 +38,7 @@ def bare_names(body, html):
 
 
 def check_draft(payload, told):
-    """(why to hold the draft back or "", the names it holds it back for). `told`: those this session was told of: each holds
+    """(why to hold the draft back or "", all the names in it without a link). `told`: those this session was told of: each holds
     a draft back once, so one with no page to link to still goes out."""
     if not DRAFT_TOOL_RE.match(str(payload.get("tool_name") or "")):
         return "", []
@@ -44,9 +46,10 @@ def check_draft(payload, told):
     said = said if isinstance(said, dict) else {}
     html = said.get("htmlBody")
     body = html or said.get("body") or ""
-    new = [n for n in bare_names(body, bool(html)) if n not in told] if isinstance(body, str) else []
+    bare = bare_names(body, bool(html)) if isinstance(body, str) else []
+    new = [n for n in bare if n not in told]
     if not new:
         return "", []
     return (f"HQ held this email draft back: {', '.join(new[:12])}{' …' if len(new) > 12 else ''} in it without a link. The user wants every PR, Jira issue and "
             "build an email names to be a link the first time: `<a href=\"…\">QA-123</a>` in `htmlBody`. Look the URLs up, never guess one. "
-            "Where there is no page to link to, call the tool again with the text as it is: it goes through."), new
+            "Where there is no page to link to, call the tool again with the text as it is: it goes through."), bare

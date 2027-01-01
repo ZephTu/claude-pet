@@ -20,13 +20,15 @@ WISH_ALIKE = 0.8
 _CLAUSE = r"(?:^|[，,：:、\s])"
 # Words that say "every time from here on". Not 以后 or 每次 alone: most of those tell of a plan or a bug.
 WISH_RE = re.compile("|".join((
-    r"以后(?:请|你|我们|我)?(?:都|每次|每个|所有|凡是|一律|统一|不要|别|不用|务必|记得)",
+    r"(?:^|[，,：:、]|希望|麻烦|请|但是?|所以)\s*以后(?:请|你|我们|我)?(?:都|每次|每个|所有|凡是|一律|统一|不要|别|不用|务必|记得)(?!.*了[。！!]?$)",      # not "重启以后都好了"
+    r"以后(?:请|你)?都(?:用|写成?|按|改成)(?!.*了[。！!]?$)",
     r"(?:从(?:现在|今天)(?:开始|起)|今后|往后)[，,]?\s*(?:请|你|我们)?(?:都|每次|每个|所有|凡是|一律|不要|别|要)",
-    r"(?:希望|要求|想要)(?:你|以后|今后)?(?:所有|每次|每个|凡是|一律)",
-    r"(?:每次|凡是).{0,24}?(?:请|必须|务必|记得)", r"一律(?:要|用|不|写|给|按)", r"永远(?:都)?(?:要|不要|别|用|不许)",
+    r"(?:希望|要求|想要)你?(?:以后|今后|每次|凡是|一律)", r"(?:希望|要求|想要)你?(?:所有|每个).{0,24}?都(?:要|用|带|写|是|有|按|加|不|能)(?!.*(?:通过|成功|跑完))",
+    r"(?:每次|凡是).{0,24}?(?:请(?!求)|必须|务必|记得)", r"一律(?:要|用|不|写|给|按)", r"永远(?:都)?(?:要|不要|别|用|不许)",
     r"(?:请|要)记住[：:，,]?", _CLAUSE + r"记住[：:，,]",
-    r"\bfrom now on\b", r"\bgoing forward\b", r"\b(?:for|in) (?:all |the )?future\b", r"\bi(?:'d)? (?:want|like|prefer) (?:all|every)\b",
-    r"(?:^|[,;:]\s*|\b(?:please|you (?:should|must)|and|but)\s+)(?:always|never)\s+(?!mind\b)[a-z]",
+    r"\bfrom now on\b", r"\bgoing forward\b", r"\b(?:for|in) all future\b", r"\bfor (?:the )?future\b", r"\bin (?:the )?future,? (?:please|always|never|do not|don['’]t|use|make|ask)\b",
+    r"\bi(?:'d)? (?:want|like|prefer) (?:all|every)\b(?!.*\bto (?:pass|succeed|work|run|finish|complete|be (?:green|fixed|done))\b)",
+    r"(?:^|[,;:]\s*|\b(?:please|you (?:should|must))\s+)(?:always|never)\s+(?!mind\b|[a-z]*[^s\s]s\b)[a-z]",      # not "…, always fails"
     r"\bevery time you\b", r"\b(?:please )?remember (?:to always|that i)\b")), re.I)
 WISH_HEAD = {"zh": "偏好", "en": "Preferences"}
 
@@ -131,10 +133,15 @@ def _keep(line):
 def _in_brief(name, change):
     """Changes the brief of a project: what every session on its tasks is told."""
     from .core import card_lock
-    from .projects import load_project, project_file, write_project_section
+    from .projects import BRIEF_CHARS, load_project, project_file, write_project_section
     with card_lock(project_file(name)):
         pr = load_project(name) or die(f"no project {name}")
-        write_project_section(pr["file"], "brief", change(pr["raw"].get("brief", "")), pr["kind"])
+        was = pr["raw"].get("brief", "")
+        now = change(was)
+        said = len(re.sub(r"<!--.*?-->", "", now, flags=re.S).strip())
+        if len(now) > len(was) and said > BRIEF_CHARS:
+            die(f"the brief of {name} is full ({BRIEF_CHARS} characters are all a session is given): shorten it in {pr['file']} first")
+        write_project_section(pr["file"], "brief", now, pr["kind"])
 
 
 def _drop(line, where):

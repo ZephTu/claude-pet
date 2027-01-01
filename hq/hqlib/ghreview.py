@@ -46,8 +46,8 @@ def review_target(text):
     return m and {"type": "github", "repo": m[1], "number": int(m[2]), "key": f"{m[1]}#{m[2]}", "url": f"https://github.com/{m[1]}/pull/{m[2]}"}
 
 
-def _gh(args, data=None):
-    """`gh <args>` → its JSON. Raises FeedError, or Unsure when a POST (`data`) may have worked."""
+def _gh(args, data=None, partial=False):
+    """`gh <args>` → its JSON; `partial`: a GraphQL answer too that has only some of what was asked for. Raises FeedError, or Unsure when a POST (`data`) may have worked."""
     if not shutil.which("gh"):
         raise FeedError("gh is not installed (https://cli.github.com)")
     try:
@@ -60,7 +60,7 @@ def _gh(args, data=None):
         d = json.loads(r.stdout or "null")
     except ValueError:
         d = None
-    if r.returncode == 0 and isinstance(d, dict):
+    if isinstance(d, dict) and (r.returncode == 0 or partial and isinstance(d.get("data"), dict) and any(d["data"].values())):
         return d
     said = (r.stderr.strip().splitlines() or ["failed"])[0].removeprefix("gh: ")
     # {"message": "Unprocessable Entity", "errors": ["Can not approve your own pull request"]}

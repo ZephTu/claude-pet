@@ -767,7 +767,7 @@ async function perform(body, win) {
     // The PRs the user's todos ask them to merge, and what they want from now on (as BoardWindow.swift).
     case "merges": return hq(["merge", "--json"], 60000);
     case "merge": {
-      const r = await hq(["merge", "--json", `--head=${str(body, "head")}`, "--", "do", str(body, "url")], 120000);
+      const r = await hq(["merge", "--json", `--head=${str(body, "head")}`, `--base=${str(body, "base")}`, "--", "do", str(body, "url")], 120000);
       if (!r.error) { lookAt = 0; checkWatch(1000); }
       return r;
     }

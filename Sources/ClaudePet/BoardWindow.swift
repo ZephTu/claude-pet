@@ -395,7 +395,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         // The PRs the user's todos ask them to merge, and merging one they clicked twice for.
         case "merges": return await hq(["merge", "--json"], timeout: 60)
         case "merge":
-            let r = await hq(["merge", "--json", "--head=\(str("head"))", "--", "do", str("url")], timeout: 120)
+            let r = await hq(["merge", "--json", "--head=\(str("head"))", "--base=\(str("base"))", "--", "do", str("url")], timeout: 120)
             if r.1 == nil { WatchController.shared.checkSoon() }        // its todo is ticked, and its session told
             return r
         case "prefs-do":
@@ -1817,7 +1817,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// Sends a watched result to a live session (WatchController). False: not now, try again —
     /// a prompt is up in it, it is a background session in a turn, or you are typing in its terminal's
     /// app, where the words would land in the middle of yours. Nil: it is in nothing the pet can type into.
-    func tell(session: String, text: String) async -> Bool? {
+    /// `unless` is asked last, right before the text goes in: true, and nothing is sent.
+    func tell(session: String, text: String, unless: () -> Bool = { false }) async -> Bool? {
         let state = Self.currentState(session)
         if BoardSend.refuses(state: state) { return false }
         var bg = ""
@@ -1832,6 +1833,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         } else if Self.typingInTerminal() {
             return false
         }
+        if unless() { return false }
         let r = await send(session: session, text: text, queue: state == .busy, bg: bg, outbox: true)
         // `unsure` counts as sent: the text is in its terminal, and sending again could double it.
         return r.1 == nil
@@ -1871,7 +1873,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     /// The pet's record of the session, as pet-emit last wrote it.
-    private static func sessionDoc(_ session: String) -> SessionState? {
+    static func sessionDoc(_ session: String) -> SessionState? {
         guard !session.isEmpty, !session.contains("/"),
               let data = try? Data(contentsOf: FileManager.default.homeDirectoryForCurrentUser
                   .appending(path: ".claude/pet/sessions/\(session).json")) else { return nil }

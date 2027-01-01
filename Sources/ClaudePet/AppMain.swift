@@ -477,7 +477,9 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         bridge?.setPhase(StateAggregator.phase(state.sessions))
         refreshTitlesIfPinned(for: state.sessions, now: now)
         noticeTransients(settled, previous: lastState)
-        ReviveController.shared.update(state.sessions)
+        // Muted sessions too: that only keeps them out of the pet's list. While paused they are listed, and wait.
+        ReviveController.shared.paused = paused
+        ReviveController.shared.update(hiddenMarks.isEmpty && !paused ? state.sessions : StateAggregator.aggregate(latest, now: now, approved: isSettled).sessions)
         backgroundShells = findBackgroundShells(state.sessions)
         transcriptStats = transcripts.stats(for: state.sessions)
         contextReadings = readContext(for: state.sessions, now: now)

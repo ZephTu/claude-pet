@@ -2648,8 +2648,6 @@ button.mx-st:hover { text-decoration: underline; }
 .l3-n { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .l3-c, .l3 small { color: var(--faint); font-size: 11.5px; }
 .kc.compact .l3-n { -webkit-line-clamp: 1; }
-.l3-done { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; background: var(--wash-teal); color: var(--teal); font-size: 12px; }
-.l3-done span { flex: 1; min-width: 0; }
 
 .now.lines { align-items: flex-start; flex-wrap: wrap; }
 .now.lines .now-t { flex: 1 1 100%; }

@@ -697,7 +697,7 @@ can't be read is treated as missing, and a hook never fails a turn: an error goe
 ("以后都…", "from now on …": fixed words, no model), UserPromptSubmit keeps it in `<root>/secretary/wishes.json` as `P-1`, `P-2` …
 unless it was offered before or the Preferences say as much; not when it is a question, pasted, in a prompt over 1500 characters, or there is no
 `profile.md`. The board shows the newest 5 for 14 days (`prefs` in `hq board --json`) and nothing is written until the user picks:
-`hq prefs keep P-1 [TEXT]` adds the line to the Preferences (refused when they would pass 1500 characters), `project` to the project's brief,
+`hq prefs keep P-1 [TEXT]` adds the line to the Preferences (refused when they would pass 1500 characters), `project` to the project's brief (refused past the 2000 characters a session is given),
 `once` writes nothing, `undo P-1` takes the line back out (refused when it was edited since). `hq prefs [list]` shows the offers. All but `list` is refused in a session.
 
 ```
@@ -1442,11 +1442,13 @@ a **Resume and tell it** button.
 
 `hq merge [list] [--json]` lists the open GitHub PRs that an open `@me` todo on an open task asks to merge ("merge PR #12", not "once
 PR #12 merges, …"; at most 20), asked in one GraphQL call through `gh`: `{"prs": [{url, name, title, head, base, why, ci, approved, aside,
-files, plus, minus, tasks}], "error"}`. `why` is empty when it can be merged, else `draft`, `conflict`, `failed`, `running`,
+files, plus, minus, tasks}], "error"}` (`tasks`: `[[T-n, title, the todo], …]`; `error`: why GitHub could not be asked, or which PRs it does not show). `why` is empty when it can be merged, else `draft`, `conflict`, `failed`, `running`,
 `changes`, `review`, `rights`, `behind`, `blocked` or `checking`; `aside`: it goes into a branch that is not the default one.
-`hq merge do URL --head SHA` merges one as the `gh` user with the repository's default method and logs it on the cards. It
-refuses inside a session (merging is the user's, two clicks on the board), for a PR no todo asks to merge, one with a `why`, and one whose head is not `SHA`, the commit
-the user was shown. When GitHub's answer is lost, it looks whether the PR was merged before saying so.
+A todo counts when merging the PR is what it has the user do: a merge verb with the PR as its object, or `review PR #7, then merge it`. A negation, a question, somebody
+else asked to, a wait for the merge or a merge conflict doesn't, and neither does what can't be told (`merge_links`; the cases are in `tests/test_habits.py`).
+`hq merge do URL --head SHA --base BRANCH` merges one as the `gh` user with the repository's default method and logs it on the cards. It
+refuses inside a session (merging is the user's, two clicks on the board), for a PR no todo asks to merge, one with a `why`, and one whose head is not `SHA` or whose base is not `BRANCH`, the commit
+and the branch the user was shown. When GitHub's answer is lost, it looks whether the PR was merged before saying so.
 
 ### Waiting for people: `waits`
 
