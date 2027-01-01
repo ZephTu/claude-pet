@@ -77,7 +77,7 @@ const watchLen = (sec) => {
 function watchWords(w) {
   if (w.kind === "wait") return waitWords(w);
   if (w.kind === "day") return ["late", daysTo(w.day) ? T(`Was for ${dayWord(w.day)}`, `定在${dayWord(w.day)}，已经过了`) : T("For today", "定在今天")];
-  if (w.kind === "wrap") return ["ok", T("its PRs are done and nothing is left on the card", "PR 都结束了，卡上也没有剩下的事")];
+  if (w.kind === "wrap") return ["ok", w.prs === 0 ? T("quiet for a day, with nothing left on the card", "一天没有动静，卡上也没有剩下的事") : T("its PRs are done and nothing is left on the card", "PR 都结束了，卡上也没有剩下的事")];
   if (w.kind === "next") return ["late", T("“Next” waits on you, but nothing here is yours to do", "“下一步”说等你，但没有要你做的事")];
   const ran = w.started ? ((w.finished ? Date.parse(w.finished) : Date.now()) - Date.parse(w.started)) / 1000 : 0;
   const took = ran > 0 ? T(` after ${watchLen(ran)}`, `，跑了 ${watchLen(ran)}`) : "";
@@ -205,10 +205,11 @@ function paintWatches() {
 // with the others that its todo names.)
 const watchEnded = (w) => w.kind !== "wait" && Boolean(w.event) && !untold(w) && ["done", "failed", "drop", "none"].includes(w.state);
 // On a card: what is still going or has news; the rest is only in the window.
-function watchOnCard(t, max) {
+// `line`: only those of one of the card's three lines (watchLine, habits.js).
+function watchOnCard(t, max, line) {
   if (!isOpen(t)) return "";
   const rank = { bad: 0, ok: 1, late: 2, run: 3 };
-  const xs = watched(t).filter((w) => untold(w) || !(["done", "failed", "drop"].includes(w.state) || watchEnded(w)))
+  const xs = watched(t).filter((w) => (!line || watchLine(w) === line) && (untold(w) || !(["done", "failed", "drop"].includes(w.state) || watchEnded(w))))
     .sort((a, b) => calls(b) - calls(a) || rank[watchWords(a)[0]] - rank[watchWords(b)[0]]);
   return xs.slice(0, max).map((w) => watchRow(t, w)).join("") + (xs.length > max ? `<div class="w-more">${T(`${xs.length - max} more waited for`, `还在等 ${xs.length - max} 件`)}</div>` : "");
 }

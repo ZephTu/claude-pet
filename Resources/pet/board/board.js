@@ -100,7 +100,7 @@ const sendExtra = (s) => (s && s.background && !SENDABLE[s.terminal && s.termina
 // How sessions start (skip permissions, where they open) and what finishing a task does to its
 // live sessions are one choice for the Mac's board and every phone's: the app keeps it
 // (BoardPrefs), and the "pet" read brings it with every refresh.
-const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-waits", "hq-wake", "hq-stale", "hq-tidy", "hq-worktrees"];
+const SHARED_PREFS = ["hq-skip-perms", "hq-launch", "hq-finish-stop", "hq-watch", "hq-waits", "hq-wake", "hq-stale", "hq-tidy", "hq-worktrees", "hq-revive"];
 let sharedPrefs = null;   // null until the first read
 // A choice just made, until a read started after its save brings it back (one sent before has the
 // old value): key → { value, after: the last read started when the save landed }.
@@ -503,8 +503,8 @@ document.addEventListener("copy", (ev) => {
 // reloads when the language changes).
 if (LANG === "zh") {
   $("#search").placeholder = "筛选任务";
-  $("#capture").placeholder = "记一笔…（回车）";
-  $(".capture").title = "记一句话、一个链接或粘贴一张截图；回车后自动分拣（新任务、某个任务的待办或记录、更新某个任务、你的待办），去向在「等你」里看";
+  $("#capture").placeholder = REMOTE ? "记一笔…（回车）" : `记一笔…（${ON_PC ? "Ctrl+" : "⌘"}回车建卡就开工）`;
+  $(".capture").title = "记一句话、一个链接或粘贴一张截图；回车后自动分拣（新任务、某个任务的待办或记录、更新某个任务、你的待办），去向在「等你」里看。按 ⌘ 回车（Windows 上是 Ctrl+回车）：建成新任务后马上开 session";
   $("#search").title = "每个页面都筛选：任务按编号、标题、关联、项目；问题和待办也按自己的文字。在项目与职责页，匹配的任务（包括已结束的）列在最上面";
   $("#new-task").textContent = "＋ 新建";
   $('[data-action="open-settings"]').title = "设置：session 怎么开";
@@ -1180,6 +1180,7 @@ async function readBoard(force) {
     ui.clickTarget = pet.clickTarget || "";   // empty: no pet behind this board (--render-board)
     ui.skin = pet.skin || ui.skin || "cat";    // the secretary wears the pet's face
     ui.secGlance = pet.secretary || null;
+    ui.revive = pet.revive || null;            // sessions the network cut off (habits.js)
     if (pet.prefs) takeSharedPrefs(pet.prefs, readNo);
     takePhrases(pet.phrases, readNo);   // not when the read failed: it said nothing about them
     takeSeen(pet.seenCards, readNo);
@@ -1710,15 +1711,17 @@ function tidyTodos(taskId) {
 // A card with nothing on it yet (no next step, todos or log) gets a different opening: the
 // title alone is not a brief, and a session left to guess raised several asks about what it
 // imagined the task to be. It asks one thing — what to work on — and waits.
-const emptyCard = (t) => !t.next && !t.todos.length && !logEntries(t).length && !pendingAsks(t).length;
+const emptyCard = (t) => !hasNext(t) && !goalOf(t) && !t.todos.length && !logEntries(t).length && !pendingAsks(t).length;
 const LAUNCH_PROMPT = (t, look) => emptyCard(t)
   ? `This session works on HQ task ${t.id}: ${t.title}. The task card is new and empty. Don't guess what the task is from its title and don't plan anything yet. Reply in one short line, ending with an hq-asks block holding exactly one ask — what should we work on first in ${t.id}? (in the language the task card is written in) — and wait for my answer.`
+  : startsNow(t) && !look && !hasNext(t)
+  ? `This session works on HQ task ${t.id}: ${t.title}. The task card has a goal and no next step yet. Read it, say in one line what you are starting on, then work out the first step towards the goal and do it, without waiting for my go-ahead; put the steps after it on the card. If the goal can be read in ways that lead to different work, don't guess: ask the one question that settles it in an hq-asks block, and wait. If that step is outward-facing or hard to undo, say so and wait for my instructions.`
   : startsNow(t) && !look
   ? `This session works on HQ task ${t.id}: ${t.title}. Read the task card, say in one line what you are starting on, then do its next step without waiting for my go-ahead. If that step waits on me or on someone else, is out of date, or is outward-facing or hard to undo, don't do it: say so in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions.`
   : `This session works on HQ task ${t.id}: ${t.title}. Read the task card, then reply in three short lines — where it stands, the next step, and anything waiting on me — and wait for my instructions before doing the work.`;
-// Whether a new session has a next step to start on, not one that waits on someone else (of 102 opened on the board in a month, 42 were
+// Whether a new session has a next step (or, on a new card, a goal) to start on, not one that waits on someone else (of 102 opened on the board in a month, 42 were
 // only ever told "go ahead").
-const startsNow = (t) => isOpen(t) && t.status !== "blocked" && lane(t) !== "blocked" && Boolean(t.next);
+const startsNow = (t) => isOpen(t) && t.status !== "blocked" && lane(t) !== "blocked" && Boolean(hasNext(t) || (goalOf(t) && !list(t.sessions).length));
 const launchWord = (t) => (ui.launching.has(t.id) ? T("Starting…", "正在开…") : startsNow(t) ? T("▶ Start", "▶ 开始") : T("New session", "新 session"));
 const launchLook = (t) => (startsNow(t) ? `<button class="mitem" role="menuitem" data-action="launch" data-look="1" data-task="${esc(t.id)}" title="${T("It reads the card, tells you where things stand and waits", "它读任务卡、汇报情况，然后等你发话")}"><span class="tick"></span>${T("Look first, wait for me", "先看看再说")}</button>` : "");
 
@@ -1755,6 +1758,8 @@ function render() {
   syncConv();         // which session the open task's window shows
   markDrawerSeen();   // before anything is drawn: the tags it clears don't show
   renderCounts();
+  renderRevive();     // see habits.js, as for what follows it
+  loadMerges();
   renderUnreadPop();
   // Five pages: Focus (the tasks you keep in view: today.js), To review (what others ask you to look at:
   // reviews.js), Projects & duties (projects.js: every project,
@@ -2555,7 +2560,7 @@ function renderMyTodos() {
   const items = [];
   let total = 0;
   for (const t of todoTasks())
-    for (const x of myTodos(t).concat(waitTodos(t), laterTodos(t))) { total++; if (taskMatches(t, x.text)) items.push([t, x]); }
+    for (const x of myTodos(t).concat(waitTodos(t), laterTodos(t))) { if (asMerge(t, x)) continue; total++; if (taskMatches(t, x.text)) items.push([t, x]); }      // (one with a Merge button is that row)
   // A card may still carry the old free-text "waiting on you" field (written before it was
   // folded into @me todos). Show it here as a todo rather than lose it; ticking clears it.
   const waiting = todoTasks().filter((t) => t.waiting_on_me);
@@ -2592,8 +2597,8 @@ function renderMyTodos() {
   const news = fresh.length ? `<div class="inbox-list">${grp(T("What you wait for has moved", "等的事有新进展"), fresh.length)}${fresh.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
   const wraps = freshWraps().filter(([t, w]) => taskMatches(t, w.name));
   const ends = wraps.length ? `<div class="inbox-list">${grp(T("Ready to close", "可以收尾了"), wraps.length)}${wraps.map(([t, w]) => `<div class="it-w">${watchRow(t, w)}${src(t)}</div>`).join("")}</div>` : "";
-  const note = filterNote(items.length + legacy.length, total) + news + ends;
-  const others = strayTasks().flatMap((t) => myTodos(t).filter((x) => taskMatches(t, x.text)).map((x) => [t, x]));
+  const note = filterNote(items.length + legacy.length, total) + wishBox() + mergeBox() + news + ends;
+  const others = strayTasks().flatMap((t) => myTodos(t).filter((x) => taskMatches(t, x.text) && !asMerge(t, x)).map((x) => [t, x]));
   const loose = strayTasks().filter((t) => t.waiting_on_me && taskMatches(t, t.waiting_on_me)), stray = others.length + loose.length;
   const legacyRow = (t) => `
     <div class="todo it">
@@ -2827,7 +2832,7 @@ function renderNotes() {
       // Not "not sure": it waits because it came from outside, whatever the confidence.
       if (feed && !x.error) meta = x.skip ? `${T("Likely nothing for you", "看着不用管")}${x.reason ? ` · ${esc(x.reason)}` : ""}` : esc(x.reason || "");
       // Take is the model's own pick, never an alternative standing in for a pick that failed.
-      chips = noteGuesses(x).map((g, i) => feed && i === 0 && g === x.dest && !x.skip && !x.error ? destChip(x, g, "take", `${T("Take", "采纳")} → ${destLabel(g)}`) : destChip(x, g)).join("") +
+      chips = noteGuesses(x).map((g, i) => feed && i === 0 && g === x.dest && !x.skip && !x.error ? destChip(x, g, "take", `${T("Take", "采纳")} → ${destLabel(g)}`) : destChip(x, g)).join("") + startChip(x) +
         `<button class="chip link ghost" data-action="note-change" data-id="${esc(x.id)}">${isOpen ? T("Fewer", "收起") : T("Somewhere else…", "放别处…")}</button>`;
       side = feed ? `<button class="btn small" title="${T("Drop it (you can restore it)", "不要了（可以恢复）")}" data-action="note-drop" data-id="${esc(x.id)}">${T("Drop", "不要")}</button>`
         : `<button class="icon x" title="${T("Delete (you can restore it)", "删掉（可以恢复）")}" data-action="note-drop" data-id="${esc(x.id)}">✕</button>`;
@@ -2843,7 +2848,8 @@ function renderNotes() {
       const others = noteGuesses(x).filter((g) => destKey(g) !== destKey(d) && (g.kind === "update" || !(g.kind === d.kind && (g.task || "") === (d.task || ""))));
       const waiting = others.filter((g) => g.kind === "update" && g.task === d.task);
       chips = (isOpen ? others : waiting).map((g) => destChip(x, g)).join("");
-      side = `<button class="btn small ${isOpen ? "" : "ghost"}" data-action="note-change" data-id="${esc(x.id)}" title="${T("Put it somewhere else", "放到别处")}">${T("Move", "改")}</button>`;
+      const fresh = noteFresh(x);
+      side = (fresh ? `<button class="btn small primary" data-action="launch" data-task="${esc(fresh.id)}" ${ui.launching.has(fresh.id) ? "disabled" : ""} title="${T("Start a session on it", "给它开一个 session")}">${launchWord(fresh)}</button>` : "") + `<button class="btn small ${isOpen ? "" : "ghost"}" data-action="note-change" data-id="${esc(x.id)}" title="${T("Put it somewhere else", "放到别处")}">${T("Move", "改")}</button>`;
     }
     return `<div class="qnote it ${x.state} ${isOpen ? "open" : ""}">
       <div class="it-t">${["zulip", "jira"].includes(x.via) ? feedText(x, isOpen) : `<span class="t" title="${esc(x.text)}">${esc(x.text)}</span>`} ${imgs(x)}
@@ -2869,15 +2875,19 @@ async function noteMove(id, dest, quiet) {
   const back = x && x.state === "sorted" ? x.dest : { kind: "unsorted" };
   if (dest.kind === "task" && !dest.title) toast(T(`${id}: writing a title for the new task…`, `${id}：正在给新任务起标题…`));
   ui.noteMoving.add(id);
+  let got = null;
   try {
     const r = await apiObj("note-move", Object.assign({ id }, dest));
     ui.noteOpen.delete(id);
+    got = r;
     if (!quiet) toast(`${id} → ${destLabel(r.state === "sorted" ? r.dest : null)}${r.left ? ` (${r.left})` : ""}`, false, () => noteMove(id, back, true));
   } catch (e) { toast(String(e.message || e), true); }
   finally { ui.noteMoving.delete(id); }
-  return refresh();
+  await refresh();
+  return got;
 }
-async function captureSubmit() {
+// `start`: with ⌘Enter, a note filed as a new task has its session started at once.
+async function captureSubmit(start) {
   const box = $("#capture");
   const text = box.value.trim();
   const atts = ui.atts.capture || [];
@@ -2898,7 +2908,13 @@ async function captureSubmit() {
   refresh();
   try {
     const r = await apiObj("note-sort", { id: x.id });
-    if (r.state === "sorted") toast(`${T("Filed", "已放到")}: ${destLabel(r.dest)}`, false, () => noteMove(r.id, { kind: "unsorted" }, true));
+    const made = r.state === "sorted" && r.dest.kind === "task" && r.task;
+    if (made && start) {
+      await refresh();
+      return launchMade(made);
+    }
+    if (made) filedToast(r, made);
+    else if (r.state === "sorted") toast(`${T("Filed", "已放到")}: ${destLabel(r.dest)}`, false, () => noteMove(r.id, { kind: "unsorted" }, true));
     else toast(T("Not sure where it goes — it's waiting in Needs you", "没把握放哪——在「等你」里等你挑"));
   } catch (e) { toast(String(e.message || e), true); }
   refresh();
@@ -3214,9 +3230,7 @@ function kcard(t, opt = {}) {
   ];
   const send = asks.length && sendable ? cardSend(t, asks) : "";
   const you = rows.length ? `<div class="kc-you">${rows.slice(0, max).join("")}${send}${rows.length > max ? `<span class="more" data-action="ask-answer" data-task="${esc(t.id)}">${T(`${rows.length - max} more →`, `还有 ${rows.length - max} 件 →`)}</span>` : ""}</div>` : "";
-  const next = t.next && ln !== "done" ? `<div class="kc-next"><b>${ln === "blocked" ? T("Waiting on", "在等") : T("Next", "下一步")}</b>${esc(t.next)}</div>` : "";
-  const held = ln === "done" ? [] : waitTodos(t);
-  const wait = held.length ? `<div class="kc-wait" title="${esc(held.map((x) => x.text).join("\n"))}">${T(`${held.length} todo${held.length === 1 ? "" : "s"} of yours waiting: ${esc(waitsFor(held[0]))}`, `你有 ${held.length} 条待办在等：${esc(waitsFor(held[0]))}`)}</div>` : "";
+  const mail = typeof mxOnCard === "function" ? mxOnCard(t) : "";
   const flags = list(ui.flags[t.id]);
   const chg = ui.drawer === t.id ? "" : chgTag(t);
   // Its project: the icon by its id (the name in its tooltip) and the project's color down its left
@@ -3235,7 +3249,7 @@ function kcard(t, opt = {}) {
       ${flags.length ? `<span class="kflag" title="${esc(flags.map((x) => T(x.text, x.text_zh || x.text)).join("\n"))}">⚠</span>` : ""}
       ${isOpen(t) ? `<span class="kc-acts">${t.id === secId() ? "" : parkMenu(t, "card|")}<button class="star ${star ? "on" : ""}" data-action="focus-toggle" data-task="${esc(t.id)}" title="${star ? T("In Focus — click to take it off", "在「今天」里——点击拿掉") : T("Add to Focus", "加进「今天」")}">${star ? "★" : "☆"}</button></span>` : ""}</div>
     <div class="kc-title">${esc(t.title)}</div>${back}
-    ${you}${typeof mxOnCard === "function" ? mxOnCard(t) : ""}${watchOnCard(t, opt.compact ? 1 : 3)}${wait}${next}${opt.compact ? "" : relOnCard(t)}
+    ${ln === "done" ? you + mail : cardLines(t, you + mail, opt.compact ? 1 : 3, opt.compact)}${opt.compact ? "" : relOnCard(t)}
     ${ln === "done" ? "" : kcardSessions(t, opt)}
   </div>`;
 }
@@ -3245,7 +3259,7 @@ function kcard(t, opt = {}) {
 function cardLaunch(t) {
   const off = ui.launching.has(t.id) ? "disabled" : "", where = PLACES[launchPlace()], key = `card|${t.id}`, open = ui.launchMenu === key;
   if (!startsNow(t)) return `<button class="go" data-action="launch" data-task="${esc(t.id)}" ${off} title="${T(`Start a session on this task (${where})`, `为这个任务新开 session（${where}）`)}">${off ? launchWord(t) : T("New", "新开")}</button>`;
-  return `<span class="rsplit launch"><button class="go start" data-action="launch" data-task="${esc(t.id)}" ${off} title="${esc(T(`Start a session (${where}) that does the next step: ${t.next}`, `新开 session（${where}），直接做下一步：${t.next}`))}">${launchWord(t)}</button><button class="go start caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(key)}" title="${T("Another way to start", "换个开始方式")}" aria-haspopup="menu" aria-expanded="${open}" ${off}>▾</button>
+  return `<span class="rsplit launch"><button class="go start" data-action="launch" data-task="${esc(t.id)}" ${off} title="${esc(hasNext(t) ? T(`Start a session (${where}) that does the next step: ${t.next}`, `新开 session（${where}），直接做下一步：${t.next}`) : T(`Start a session (${where}) that works from the goal: ${goalOf(t)}`, `新开 session（${where}），从目标做起：${goalOf(t)}`))}">${launchWord(t)}</button><button class="go start caret-btn ${open ? "on" : ""}" data-action="launch-menu" data-task="${esc(key)}" title="${T("Another way to start", "换个开始方式")}" aria-haspopup="menu" aria-expanded="${open}" ${off}>▾</button>
     ${open ? `<div class="menu" role="menu">${launchLook(t)}</div>` : ""}</span>`;
 }
 function kcardSessions(t, opt) {
@@ -4095,8 +4109,8 @@ function renderTaskBody(t) {
       </div>
       ${field("next", T("Next", "下一步"), T("the next concrete step", "下一个具体的步骤"))}
     </div>`
-    : `<div class="now${chg.next ? " chg" : ""}"${chg.next ? ` title="${T("Changed since you last opened this task", "你上次打开这个任务之后改过")}"` : ""}>
-      <div class="now-t"><div class="k">${T("Next", "下一步")}</div><div class="v">${t.next ? inline(t.next) : `<span class="faint">${T("No next step yet — Edit to set one", "还没有下一步——点编辑来设置")}</span>`}</div>
+    : `<div class="now lines${chg.next ? " chg" : ""}"${chg.next ? ` title="${T("Changed since you last opened this task", "你上次打开这个任务之后改过")}"` : ""}>
+      <div class="now-t">${taskLines(t)}
         ${t.closing && isOpen(t) ? `<div class="meta">${t.closing === "abandoned"
           ? T("Its session abandoned it: it closes once the open questions are answered and the session has acted on them", "session 已经说要放弃：等没答的问题答完、session 处理完再关")
           : T("Its session finished it: it closes as done once the open questions are answered and the session has acted on them", "session 已经说做完了：等没答的问题答完、session 处理完再标为完成")}</div>` : ""}</div>
@@ -4104,6 +4118,7 @@ function renderTaskBody(t) {
     </div>`;
   return `<div class="task-body">
     ${head}
+    ${wishOf(t)}
     ${laterLine(t)}
     ${stillRunning(t)}
     ${leftOpen(t)}
@@ -7502,6 +7517,7 @@ document.addEventListener("click", async (ev) => {
     default:
       if (d.action.startsWith("mx-") && typeof messagesAction === "function") return messagesAction(d, el);
       if (d.action.startsWith("hp-")) return helpersAction(d);
+      if (d.action.startsWith("hb-")) return habitsAction(d);
       if (d.action.startsWith("rv-")) return reviewAction(d);
       if (d.action.startsWith("td-")) return todayAction(d);
       if (d.action.startsWith("lk-")) return lookAction(d);
@@ -8012,7 +8028,7 @@ document.addEventListener("keydown", async (ev) => {
   if ((ev.key === "Enter" || ev.key === " ") && el.classList && el.classList.contains("ss-h")) { ev.preventDefault(); return el.click(); }   // a fold in the secretary's side column
   if (el.id === "capture" && ev.key === "Escape") { el.blur(); return; }
   if (ev.key !== "Enter" || ev.isComposing) return;  // isComposing: IME (e.g. Pinyin) candidate selection
-  if (el.id === "capture") { ev.preventDefault(); return captureSubmit(); }   // focus stays: jot the next one
+  if (el.id === "capture") { ev.preventDefault(); return captureSubmit(ev.metaKey || ev.ctrlKey); }   // focus stays: jot the next one
   // ⌘Enter (or Ctrl+Enter) presses the box's own button: Send under a message box (a session's,
   // Peek's, the secretary's), Keep planning under a plan, Save note under the log, Send (or Send
   // answers, with several) under an ask — where ⌥Enter does too. Enter alone stays a new line.

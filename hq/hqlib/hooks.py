@@ -1,4 +1,4 @@
-"""The Claude Code hooks: SessionStart, UserPromptSubmit and Stop."""
+"""The Claude Code hooks: SessionStart, UserPromptSubmit, Stop, and PreToolUse for email drafts."""
 import contextlib
 import io
 import json
@@ -222,6 +222,10 @@ def hook_main():
         print(f"hq hook: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+# A word every WISH_RE needs (wishes.py).
+WISH_HINT = re.compile("以后|从现在|从今天|今后|往后|希望|要求|想要|每次|凡是|一律|永远|记住|from now on|going forward|future|i want|i like|i prefer|i'd|always|never|every time|remember", re.I)
+
+
 def _hook_main():
     try:
         payload = json.load(sys.stdin)
@@ -235,6 +239,14 @@ def _hook_main():
     s = state.get(sid)
     if not s:
         return  # unbound sessions cost one small JSON read and nothing else
+    if event == "PreToolUse":     # only the email-draft tools are wired to it
+        from .draftlinks import check_draft
+        why, names = check_draft(payload, s.get("bare_told") or [])
+        if why:
+            # (All of this draft's stay: one cut off would hold it back again.)
+            update_session(sid, lambda e: e.update(bare_told=([n for n in e.get("bare_told") or [] if n not in names] + names)[-max(200, len(names)):]))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny", "permissionDecisionReason": why}}, ensure_ascii=False))
+        return
     # Only a bound session's hook loads the rest of hq.
     from .cards import find_card, parse_card
     from .core import card_lock
@@ -284,6 +296,12 @@ def _hook_main():
             if intake_goes_on(card):
                 meta = parse_card(card)
         turn_start = work_start = time.time()
+        try:
+            if WISH_HINT.search(str(payload.get("prompt") or "")[:2000]):       # most prompts: one regex, no module
+                from .wishes import note_wish
+                note_wish(payload.get("prompt"), meta, sid)
+        except (Exception, SystemExit) as e:  # noqa: BLE001 — an offer on the board must not cost the prompt its context
+            print(f"hq hook: wishes: {type(e).__name__}: {e}", file=sys.stderr)
         lines = []
         cut = False
         if s.get("turn_open") and s.get("turn_start"):

@@ -10,7 +10,7 @@
 <header id="top">
   <div class="brand"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2l4 4h6l4-4v9a7 7 0 0 1-14 0z"/></svg>HQ</div>
   <nav class="tabs mode" id="mode"></nav>
-  <label class="capture" title="Jot down a line, a link or a pasted screenshot; Enter files it (new task, a todo, a log line, an update to a task, or your todo). Where it went shows in Needs you."><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l1-3.5L11 2.5a1.4 1.4 0 0 1 2 2L6 11.5z"/></svg><input id="capture" data-att="capture" type="text" placeholder="Quick note…  (Enter)" autocomplete="off"><span id="capture-atts"></span></label>
+  <label class="capture" title="Jot down a line, a link or a pasted screenshot; Enter files it (new task, a todo, a log line, an update to a task, or your todo). Where it went shows in Needs you. ⌘Enter (Ctrl+Enter on a PC) also starts a session when it becomes a new task."><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l1-3.5L11 2.5a1.4 1.4 0 0 1 2 2L6 11.5z"/></svg><input id="capture" data-att="capture" type="text" placeholder="Quick note…  (Enter)" autocomplete="off"><span id="capture-atts"></span></label>
   <div class="spacer"></div>
   <label class="searchbox"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input id="search" type="search" placeholder="Filter tasks" title="Filters every page: tasks by id, title, refs or project; asks and todos by their own text too. On Projects &amp; duties the matching tasks, closed ones included, are listed at the top" autocomplete="off"></label>
   <button id="new-task" class="btn primary">＋ New</button>
@@ -18,6 +18,7 @@
   <a id="guide" class="icon top-icon" href="guide.html" title="Guide: how to use HQ"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4M8 11.6v.1"/></svg></a>
 </header>
 <div id="error" hidden></div>
+<div id="revive" hidden></div>
 <main id="today" class="kanban" hidden>
   <section id="today-focus"></section>
 </main>
@@ -64,6 +65,7 @@
 <script src="icons.js"></script>
 <script src="reader.js"></script>
 <script src="settle.js"></script>
+<script src="habits.js"></script>
 <script src="today.js"></script>
 <script src="worktrees.js"></script>
 <script src="look.js"></script>

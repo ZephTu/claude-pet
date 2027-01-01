@@ -100,6 +100,8 @@ public struct SessionState: Sendable, Equatable, Decodable {
     /// When a tool call last came back interrupted, if one has. Watched for
     /// changes, so it fires a warning once rather than continuously.
     public let troubleAt: Date?
+    /// When an API error ended its turn, while it has done nothing since — see Revive.
+    public let stopFailedAt: Date?
     /// Background agents and workflows this session is waiting on, by their
     /// structural names. Non-empty only on a turn that ended while one was still
     /// running — which is the turn the pet must NOT call finished.
@@ -157,6 +159,7 @@ public struct SessionState: Sendable, Equatable, Decodable {
         promptId: String = "",
         phase: String = "",
         troubleAt: Date? = nil,
+        stopFailedAt: Date? = nil,
         backgroundAgents: [String] = [],
         askId: String = "",
         waitingOnFull: String = "",
@@ -188,6 +191,7 @@ public struct SessionState: Sendable, Equatable, Decodable {
         self.promptId = promptId
         self.phase = phase
         self.troubleAt = troubleAt
+        self.stopFailedAt = stopFailedAt
         self.backgroundAgents = backgroundAgents
         self.askId = askId
         self.waitingOnFull = waitingOnFull
@@ -206,7 +210,7 @@ public struct SessionState: Sendable, Equatable, Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case sessionId, project, cwd, state, tool, detail, since, updatedAt
-        case terminal, pid, lastPromptAt, waitingOn, running, promptId, phase, troubleAt
+        case terminal, pid, lastPromptAt, waitingOn, running, promptId, phase, troubleAt, stopFailedAt
         case backgroundAgents, askId, failStreak, failTarget, transcript
         case waitingOnFull, askKind, askHeldBy, askHeldUntil, askCommand, askLead, askLeadMore, asker, askerType
     }
@@ -237,6 +241,7 @@ public struct SessionState: Sendable, Equatable, Decodable {
         promptId = (try? c.decodeIfPresent(String.self, forKey: .promptId)) as? String ?? ""
         phase = (try? c.decodeIfPresent(String.self, forKey: .phase)) as? String ?? ""
         troubleAt = try? c.decodeIfPresent(Date.self, forKey: .troubleAt)
+        stopFailedAt = try? c.decodeIfPresent(Date.self, forKey: .stopFailedAt)
         backgroundAgents =
             (try? c.decodeIfPresent([String].self, forKey: .backgroundAgents)) as? [String] ?? []
         askId = (try? c.decodeIfPresent(String.self, forKey: .askId)) as? String ?? ""

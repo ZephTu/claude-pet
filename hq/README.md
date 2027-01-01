@@ -40,7 +40,7 @@ The installer first prints every change it is about to make and asks before doin
 | `~/.claude/hq/` | the `hq` CLI, templates, config, session bindings | — |
 | your task root | `tasks/`, `templates/`, `hq.json`, a `CLAUDE.md` for that folder — only missing files | — |
 | `~/.claude/commands/` | `/task` and `/board` (not if you already have commands by those names) | `--no-commands` |
-| `~/.claude/settings.json` | three hooks (SessionStart, UserPromptSubmit, Stop), appended after a backup | `--no-hooks` |
+| `~/.claude/settings.json` | four hooks (SessionStart, UserPromptSubmit, Stop, and PreToolUse for a mail connector's `create_draft` / `update_draft` only), appended after a backup | `--no-hooks` |
 
 It never edits a global CLAUDE.md. The hooks are user-level because your sessions live in many
 directories, but they only act in sessions bound to a task; anywhere else they read one small
@@ -690,8 +690,15 @@ With the brief comes the user's **Preferences**: the `## Preferences` (or `## �
 `<root>/secretary/profile.md`, HTML comments left out, capped at 1500 characters. It is told the
 same way and in the same text, so editing it is announced once to every bound session at its next
 prompt. The secretary's own session isn't told it (it reads the whole profile). The secretary
-proposes the rules from the user's answers (Reports, below). A PROJECT.md that
+proposes the rules from the user's answers (Reports, below), and the board offers those said in a chat (`hq prefs`, next). A PROJECT.md that
 can't be read is treated as missing, and a hook never fails a turn: an error goes to stderr.
+
+**"From now on, too?"**: when a prompt in a bound session holds a sentence that sounds meant for good
+("以后都…", "from now on …": fixed words, no model), UserPromptSubmit keeps it in `<root>/secretary/wishes.json` as `P-1`, `P-2` …
+unless it was offered before or the Preferences say as much; not when it is a question, pasted, in a prompt over 1500 characters, or there is no
+`profile.md`. The board shows the newest 5 for 14 days (`prefs` in `hq board --json`) and nothing is written until the user picks:
+`hq prefs keep P-1 [TEXT]` adds the line to the Preferences (refused when they would pass 1500 characters), `project` to the project's brief (refused past the 2000 characters a session is given),
+`once` writes nothing, `undo P-1` takes the line back out (refused when it was edited since). `hq prefs [list]` shows the offers. All but `list` is refused in a session.
 
 ```
 hq project list [--json]                    # open / done / on-you counts, kind, status, due;
@@ -1063,7 +1070,8 @@ deletes an unsorted note or brings it back. `hq inbox [--all] [--json]` lists th
 those sorted in the last 48 hours; `hq board --json` carries the same list as `inbox`.
 
 The board's **Quick note** box and Claude Pet's ⌃⌥⌘N panel both run `add` then `sort`; Needs you
-shows the list.
+shows the list. With ⌘Enter the board also starts a session on the task the note became; a card with a goal and no `next:`
+is started from its goal.
 
 ### Feeds: Zulip, Jira
 
@@ -1194,6 +1202,8 @@ below is for a session that can't use those tools, and for the secretary, which 
 there. Gmail refuses a link of more than about 8,000 characters, so a longer text is copied, to be pasted.
 `opened D-3 [--text …] [--to …] [--subject …]` records that it was opened, as it was then, and
 `mailed D-3` that the user says it is sent.
+Before a bound session makes or changes such a draft, PreToolUse (wired to `mcp__.*__(create|update)_draft` only) looks for Jira keys,
+PR and build numbers in it that no link there names, and denies the call once with the list; the same names go through the next time.
 
 **Sent by yourself.** `mailed D-3` (**Already sent** on the card) works for any draft but a review: it counts as sent, with
 `said` (and `hand`, unless it was opened in Gmail from here), its conversation as answered up to what the draft was written on, the card's log says it was you, and the session is told. `restore D-3` takes it back, log line included, until a fetch finds it on Zulip.
@@ -1428,6 +1438,18 @@ types each text into the task's live session; one put off (a prompt is up in it,
 a terminal) is tried again a minute later, from `pending`. A session that has ended is left alone: the card gets
 a **Resume and tell it** button.
 
+### PRs the user is to merge: `hq merge`
+
+`hq merge [list] [--json]` lists the open GitHub PRs that an open `@me` todo on an open task asks to merge ("merge PR #12", not "once
+PR #12 merges, …"; at most 20), asked in one GraphQL call through `gh`: `{"prs": [{url, name, title, head, base, why, ci, approved, aside,
+files, plus, minus, tasks}], "error"}` (`tasks`: `[[T-n, title, the todo], …]`; `error`: why GitHub could not be asked, or which PRs it does not show). `why` is empty when it can be merged, else `draft`, `conflict`, `failed`, `running`,
+`changes`, `review`, `rights`, `behind`, `blocked` or `checking`; `aside`: it goes into a branch that is not the default one.
+A todo counts when merging the PR is what it has the user do: a merge verb with the PR as its object, or `review PR #7, then merge it`. A negation, a question, somebody
+else asked to, a wait for the merge or a merge conflict doesn't, and neither does what can't be told (`merge_links`; the cases are in `tests/test_habits.py`).
+`hq merge do URL --head SHA --base BRANCH` merges one as the `gh` user with the repository's default method and logs it on the cards. It
+refuses inside a session (merging is the user's, two clicks on the board), for a PR no todo asks to merge, one with a `why`, and one whose head is not `SHA` or whose base is not `BRANCH`, the commit
+and the branch the user was shown. When GitHub's answer is lost, it looks whether the PR was merged before saying so.
+
 ### Waiting for people: `waits`
 
 What a task waits for from somebody: the card's `waits:` list, `"@Name what they are to do <link> [~2026-12-28] [=> what
@@ -1476,7 +1498,8 @@ the pet passes the ones switched off on the board's Helpers page.
   text, or not after the day the todo was written, doesn't count. Told once; more than 7 days past, only listed.
 - **stale**: `next:` waits on the user, and for a day the card has had no ask, `@me` todo or watched link.
 - **wrap** (left out with `waits`): an open card links PRs, all merged or closed for 2 hours (looked up with `gh`, an open one once an
-  hour; one that is another open card's to follow doesn't count), was not written to for as long, and has no open todo, ask, unsent message draft, watched link or anything waited for. The board offers to
+  hour; one that is another open card's to follow doesn't count), was not written to for as long, and has no open todo, ask, unsent message draft, watched link or anything waited for.
+  One that links no PR counts when a session has worked on it, its `next:` is empty and it was not written to for a day (not a card `hq intake` made). The board offers to
   close it, or to have the session check first; HQ never closes it. Brought up once for the same PRs.
 - **tidy**: once a day, `hq doctor --fix` with two limits: only sessions whose card is there and finished, quiet for 7
   days, are unbound, and no ask is touched. No folder is ever deleted.
@@ -1498,7 +1521,7 @@ site in `hq.json`'s `"feed"` section, where `--site` used to write it, is still 
 
 | Area | Checks | `--fix` |
 |---|---|---|
-| Hooks | `settings.json` (in `$CLAUDE_CONFIG_DIR` when set — the installers only wire `~/.claude`, so it says so) has `hq hook` once on SessionStart, UserPromptSubmit and Stop, and `~/.claude/hq/bin/hq` is there and executable, with its `hqlib/` beside it; the pet's `pet-emit` on its 11 events, when the pet is installed; which Python hq runs with (3.9+) | nothing: settings.json is never edited; it names the installer to rerun. No hq hook at all is a warning (maybe `--no-hooks`), one wired in part an error |
+| Hooks | `settings.json` (in `$CLAUDE_CONFIG_DIR` when set — the installers only wire `~/.claude`, so it says so) has `hq hook` once on SessionStart, UserPromptSubmit, Stop and PreToolUse, and `~/.claude/hq/bin/hq` is there and executable, with its `hqlib/` beside it; the pet's `pet-emit` on its 11 events, when the pet is installed; which Python hq runs with (3.9+) | nothing: settings.json is never edited; it names the installer to rerun. No hq hook at all is a warning (maybe `--no-hooks`), one wired in part an error |
 | Session bindings | `state/sessions.json` entries whose task is gone (looked up by folder, as the hook does), done or abandoned, or whose session has been quiet for `--days` (30; from `bound_at` when no transcript is found). Kept: a session still running (the pet's record and its pid; without the pet, a transcript or binding from the last day) and one holding a close (`held`, while the card still has `closing`) | unbinds them, judged outside the state lock and removed under it only if unchanged; an unbound session's older `delivered` list — which can name asks of earlier tasks — goes onto each ask as a `delivered` event, so no answer is told twice |
 | State files | `state/todo-seen.json` entries for todos no longer open; lock files in `state/locks/` of no card, project or HQ-wide lock (real folder names, compared without case) | drops the entries; removes a lock file only when it can take the lock without waiting, checked against the cards as they are right then |
 | Asks | asks on open tasks answered `later` when that closed them for good (before it meant "put off") | reopens each one still closed that way (`via: doctor`); active tasks go back to waiting-on-me |
@@ -1524,6 +1547,7 @@ bindings, todo-seen.json and lock files — shared by every root — are neither
 │   ├── reports/              its reports; .drafts/, .reports.json and .pending.json track edits and windows
 │   ├── feed/                 state.json (scan cursors and last results); zulip/ and jira/<date>.jsonl raw (30 days)
 │   ├── messages/             the Messages page: state.json, view.json (what the board reads), img/
+│   ├── wishes.json           `hq prefs`: what was offered (`asked`) and what became of it (`settled`, with the line written)
 │   ├── house.json            the housekeeper: what was brought up, and the record of what it did
 │   ├── watch.json            what `hq watch` saw last, and which results were told
 │   └── intake/               state.json: what `hq intake` has made a task for, and its last scan
@@ -1585,6 +1609,9 @@ and reaches a later one with an import inside the function that needs it.
 | `messages` | `hq messages`: Zulip conversations, drafts, sending |
 | `drafttold` | what became of a task's drafts: the card's log, and what its sessions are told |
 | `comments` | Jira and Confluence comments for it: links, titles, mentions, Markdown to Atlassian's format |
+| `merge` | `hq merge`: the PRs the user's todos ask to merge, whether each can go in, merging one |
+| `wishes` | `hq prefs`: what the user said that sounds meant for good, and keeping it |
+| `draftlinks` | the names in an email draft that have no link (PreToolUse) |
 | `ghreview` | a PR review as a draft on its card, and posting it |
 | `finish` | `hq finish` |
 | `worktrees` | `hq worktrees`: sorting, removing and restoring what finished work left behind |

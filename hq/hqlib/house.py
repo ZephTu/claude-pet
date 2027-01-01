@@ -23,6 +23,7 @@ WAKE_DAYS = 7               # a day longer past than this isn't brought up any m
 WAKE_KEEP_DAYS = 60         # how long what was told is remembered once its todo is gone
 NEXT_SECONDS = 86400        # how long a next step may wait on the user with nothing open on them
 TIDY_QUIET_DAYS = 7         # a finished task's session is unbound once it has been quiet this long
+WRAP_QUIET_BARE = 86400     # the same for a task that links no PR: only its silence says it is over
 WRAP_QUIET = 7200           # after the last PR was merged and the card last written, before it is called finished
 WRAP_LOOKS_AGAIN = 3600     # an open PR of a card with nothing left to do is looked up again after
 HOUSE_LOG = 100
@@ -135,6 +136,19 @@ def next_on_user(text):
     return first if re.match(r"(?:先?等待?|待|需要|请|wait(?:ing|s)? (?:for|on)|once|after|needs?)?\s*(?:" + _user_words() + ")", first, re.I) else ""
 
 
+def next_owner(meta):
+    """Whose move a card's next step is: "me" (the user's), "wait" (somebody's or something's), "claude", or ""."""
+    from .cards import waits_for
+    text = " ".join(str(meta.get("next") or "").split())
+    if not _says(text):
+        return ""
+    if next_on_user(text):
+        return "me"
+    if re.match(r"(?:先?等(?!级|于|价|效|同|分|宽|高)|等待|wait(?:ing|s)?\b|blocked\b)", text, re.I) or waits_for({"text": text}) or meta.get("status") == "blocked":
+        return "wait"
+    return "claude"
+
+
 def _next_hash(text):
     return hashlib.sha1(text.encode()).hexdigest()[:8]
 
@@ -159,8 +173,14 @@ def next_waits(cards):
 
 
 # ---------------------------------------------------------------- a card with nothing left on it
+def _says(text):
+    """Whether a next step says there is one: not empty, nor "none" in so many words."""
+    return not re.fullmatch(r"(?:无|没有了?|暂无|none|nothing(?: left)?|n/a|-|—)?[。.]?", str(text or "").strip(), re.I)
+
+
 def bare_cards(cards):
-    """{T-n: [its PRs]}: open tasks that link PRs, with no todo, ask, date or anything waited for left."""
+    """{T-n: [its PRs]}: open tasks with no todo, ask, date or anything waited for left. One that links no PR
+    counts only when a session has worked on it and no next step is written: nothing else says it is over."""
     from .asks import read_asks
     from .refs import REF_URL_RE, canonical_url
     from .autoclose import AUTOCLOSE_GH_PR_RE
@@ -178,7 +198,9 @@ def bare_cards(cards):
             continue
         urls = [canonical_url(u) for r in (m.get("refs") if isinstance(m.get("refs"), list) else []) for u in REF_URL_RE.findall(str(r))]
         prs = sorted({u.lower(): u for u in urls if AUTOCLOSE_GH_PR_RE.match(u)}.values())
-        if prs and not str(m.get("waiting_on_me") or "").strip() and not any(a.get("state") == "open" for a in read_asks(m["dir"])):
+        if not prs and (m.get("intake") or not m.get("sessions") or _says(m.get("next"))):
+            continue
+        if not str(m.get("waiting_on_me") or "").strip() and not any(a.get("state") == "open" for a in read_asks(m["dir"])):
             out[tid] = prs
     return out
 
@@ -203,7 +225,7 @@ def finished_cards(cards, st, now=None):
             wrote = os.path.getmtime(cards[tid]["path"])
         except (OSError, KeyError):
             continue
-        if ends and all(ends) and t - max([wrote] + [e.timestamp() for e in ends]) >= WRAP_QUIET:
+        if all(ends) and (ends or not left) and t - max([wrote] + [e.timestamp() for e in ends]) >= (WRAP_QUIET if ends else WRAP_QUIET_BARE):
             out[tid] = {"id": i, "prs": prs, "left": left, "text": " ".join(str(cards[tid].get("next") or "").split())}
     return out
 
@@ -345,9 +367,11 @@ def house_text(e, lang="en"):
     if e["kind"] == "wrap":
         n = len(e["prs"])
         left = [(f"PR {u.rsplit('/', 1)[1]} 由 {h} 跟。" if zh else f" {h} is on PR {u.rsplit('/', 1)[1]}.") for u, h in e["left"].items()]
-        return (f"[HQ 可以收尾了] {e['task']} 的 {n} 个 PR 都已合并或关闭，{''.join(left)}卡上没有待办、提问和在等的事。" + (f"“下一步”写着：{e['text']}。" if e["text"] else "") +
+        done = (f"{e['task']} 的 {n} 个 PR 都已合并或关闭，" if zh else f"{e['task']}'s {n} PR{'s are' if n > 1 else ' is'} merged or closed, and the card has") if n else \
+            (f"{e['task']} 一天没有动静，" if zh else f"{e['task']} has been quiet for a day, and its card has")
+        return (f"[HQ 可以收尾了] {done}{''.join(left)}卡上没有待办、提问和在等的事。" + (f"“下一步”写着：{e['text']}。" if e["text"] else "") +
                 "核对一下还有没有没记下来的事（要发的消息、要跟进的单子）：有就补成待办；没有就告诉用户这张卡可以关了，由用户决定，不要自己关。" if zh else
-                f"[HQ ready to close?] {e['task']}'s {n} PR{'s are' if n > 1 else ' is'} merged or closed, and the card has no todo, question or anything waited for left.{''.join(left)}" + (f" Its next step says: {e['text']}." if e["text"] else "") +
+                f"[HQ ready to close?] {done} no todo, question or anything waited for left.{''.join(left)}" + (f" Its next step says: {e['text']}." if e["text"] else "") +
                 " Check for anything not written down (a message to send, an issue to follow): add it as a todo. If there is nothing, tell the user the card can be closed; closing it is theirs to decide.")
     if e["kind"] == "day":
         late = e["day"] < dt.date.today().isoformat()

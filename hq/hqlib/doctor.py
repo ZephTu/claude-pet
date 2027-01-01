@@ -24,7 +24,7 @@ from .inbox import tilde
 # grow; asks closed with `later` back when that closed them for good. `hq doctor` reports; `--fix`
 # clears what is HQ's own state. settings.json is only ever read: a missing hook may be an install
 # with --no-hooks, and wiring is the installers' job.
-HQ_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+HQ_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreToolUse")     # the last for email drafts only
 # The pet's hook events — keep in step with SettingsPatch.events (Sources/PetEmit/SettingsPatch.swift);
 # hq/tests/test_hq.sh checks they match.
 PET_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification",
@@ -37,7 +37,7 @@ DOCTOR_LIVE_SECONDS = 86400  # without the pet to say, a transcript written this
 # Lock files HQ takes besides one per card (its folder's name) and one per project (its name).
 FIXED_LOCKS = {"new-card", "focus", "inbox", "feed-state", "intake", "autoclose", "autoclose-state", "watch", "watch-state", "worktrees",
                "messages", "messages-fetch", "messages-hand", "starts", "house-state", "waits", "waits-state", "look", "look-state",
-               "duty-memory", "review-checks"}
+               "duty-memory", "review-checks", "wishes"}
 
 
 def counted(n, one, many=None):
@@ -49,7 +49,7 @@ def doctor_check(area, level, text, fix=None, items=None):
 
 
 def doctor_hooks():
-    """settings.json: HQ's hook on its three events and the pet's on its own, each pointing at a
+    """settings.json: HQ's hook on its events and the pet's on its own, each pointing at a
     program that is there, and the Python hq runs with."""
     out = []
     path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")

@@ -266,6 +266,14 @@ enum HookEmit {
             let trouble = troubleAt(event: event, hook: hook, old: old, now: now)
             if !trouble.isEmpty { document["troubleAt"] = trouble }
 
+            // When an API error ended the turn, until the session goes on: the app starts one the
+            // network cut off again (Revive). A reminder that it sits there changes nothing.
+            if event == "StopFailure" {
+                document["stopFailedAt"] = now
+            } else if event == "Notification", let at = old?["stopFailedAt"] as? String {
+                document["stopFailedAt"] = at
+            }
+
             // How many tool calls in a row have failed, and on what. A session that
             // keeps failing the same command is working on paper and going nowhere;
             // this is what lets the pet say so. Only the call's short target is
