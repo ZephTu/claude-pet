@@ -3449,6 +3449,7 @@ function renderDrawer() {
     ui.convDrawn = null;
     $("#tw-conv").innerHTML = `<div class="empty tw-none">${ui.historyLoading.has(t.id) ? T("Loading…", "加载中…")
       : T(`No session on this task yet — start one with ${launchWord(t)} above.`, `这个任务还没有 session——点上面的「${launchWord(t)}」开一个。`)}</div>`;
+    if (phone && !ui.historyLoading.has(t.id)) $("#tw-conv").innerHTML = `<div class="empty tw-none">${T("No session on this task yet.", "这个任务还没有 session。")}<div class="tp-go">${launchSplit(t)}</div></div>`;
     drawTaskFoot();
   } else if (ui.convDrawn !== ui.conv) { ui.convDrawn = ui.conv; drawPeek(true, ui.conv); }   // (draws the foot too)
   else drawTaskFoot();
@@ -3539,7 +3540,9 @@ function phoneHead(t) {
   const m = ui.conv, live = liveFor(t.id), conv = ui.twView === "conv";
   const sids = [...live.map((s) => s.sessionId), ...(m && !live.some((s) => s.sessionId === m.sid) ? [m.sid] : [])];
   const many = sids.length > 1, at = m ? sids.indexOf(m.sid) + 1 : 0;
-  const news = sids.some((sid) => !(m && sid === m.sid) && ui.unread && ui.unread[sid]);
+  // Another of them wants you: a result not looked at, a prompt it is held on, a message that didn't go.
+  const news = sids.some((sid) => !(m && sid === m.sid)
+    && ((ui.unread && ui.unread[sid]) || obTrouble(sid) || liveState(live.find((s) => s.sessionId === sid)) === "waiting"));
   return `<div class="tp-h"><button class="icon" data-action="drawer-close" title="${T("Close", "关闭")}" aria-label="${T("Close", "关闭")}">${ICON.back}</button>
       <button class="tp-t" data-action="tw-sheet" data-v="${many ? "ses" : "more"}" aria-haspopup="dialog"><span class="tp-n">${esc(t.title)}</span>
         <span class="tp-l"><span class="tp-s">${phoneStatus(t)}</span>${many ? `<span class="tp-c">${T(`session ${at}/${sids.length}`, `session ${at}/${sids.length}`)} ▾${news ? `<i class="tp-dot"></i>` : ""}</span>` : ""}</span></button>
@@ -3585,8 +3588,7 @@ function phoneSheet(t, ln) {
     const bg = s && s.background ? s.bgId || s.sessionId : "", stop = s && (bg || s.sessionId), armed = Boolean(s) && ui.stopArmed === stop;
     sess = `<h3>${T("This session", "这个 session")}${st && st.bits.length ? `<small>${st.bits.join(" · ")}</small>` : ""}</h3>
       ${r ? `<div class="tp-res">${resumeSplit(t, r, "row")}</div>` : ""}
-      <div class="tp-g">${tile(ICON.files, T("Files", "文件"), "rd-files", { session: m.sid, task: t.id, title: m.title || "" })}${tile(ICON.copy, T("Copy all", "复制对话"), "copy-all", {})}
-      ${s && !REMOTE ? (bg ? tile(ICON.attach, "Attach", "attach", { session: bg }) : tile(ICON.jump, T("Jump", "跳到终端"), "jump", { session: s.sessionId })) : ""}
+      <div class="tp-g">${canInterrupt(s) ? tile(ICON.halt, T("Interrupt", "打断"), "interrupt", { session: s.sessionId }) : ""}${tile(ICON.files, T("Files", "文件"), "rd-files", { session: m.sid, task: t.id, title: m.title || "" })}${tile(ICON.copy, T("Copy all", "复制对话"), "copy-all", {})}
       ${s ? tile(ICON.unbind, T("Unbind", "解绑"), "unbind", { session: s.sessionId, confirm: T("Unbind?", "解绑？") })
         + tile(ICON.stop, armed ? T("Stop?", "停止？") : T("Stop", "停止"), bg ? "stop" : "stop-session", { session: stop }, armed ? "armed" : "bad") : ""}</div>`;
   }
@@ -3596,11 +3598,12 @@ function phoneSheet(t, ln) {
 }
 // What takes you away from the sheet closes it; a switch on it (a status, ☆, a menu) leaves it open,
 // and so does the first press of one that asks twice.
-const SHEET_LEAVES = new Set(["tw-tab", "rd-files", "copy-all", "launch", "resume", "jump", "attach", "project-panel", "unbind", "stop", "stop-session", "td-park", "td-unpark", "td-review"]);
+const SHEET_LEAVES = new Set(["tw-tab", "rd-files", "copy-all", "launch", "resume", "interrupt", "project-panel", "unbind", "stop", "stop-session", "td-park", "td-unpark", "td-review"]);
 function sheetLeave(el) {
   const d = el.dataset, box = el.closest(".tw-sheet");
   if (!box || !SHEET_LEAVES.has(d.action)) return;
   if (d.confirm && ui.armed !== confirmKey(d)) return;
+  if (d.action === "td-park" && d.how === "date" && (d.day || draft(`parkday:${d.task}`)) < dayIn(1)) return;   // no day yet: it says so
   if ((d.action === "stop" || d.action === "stop-session") && ui.stopArmed !== d.session) return;
   ui.twSheet = "";
   box.hidden = true;   // (emptied by the next redraw: the action still reads its button)
@@ -3627,16 +3630,20 @@ const recIdx = (a) => (askOpts(a) ? a.opts.options.map((x, i) => (x.rec ? i : -1
 const footBack = (t) => { const m = ui.conv; return m && !m.live && !m.starting ? resumeFor(m.sid, t.id) : null; };
 const footWords = (t) => { const n = footGiven(t).length; return !n && footBack(t) ? T("Resume and send", "恢复并发送") : n ? T(`Send ${n} answer${n === 1 ? "" : "s"}`, `发送 ${n} 个回答`) : T("Send", "发送"); };
 // Send, in its own words. On a phone it is a round arrow beside the box — and, with nothing to send
-// while the session works, the button that interrupts it (Esc). Not in the moment after a send,
-// when a second tap would stop what the first one started.
+// while the session works, the button that interrupts it (Esc). Not while something of yours is on
+// its way to it (a photo being added, answers, a message), nor in the moment after: a second tap on
+// Send would stop what the first one started.
 const FOOT_HOLD_MS = 1500;
+function footHold() { ui.footSent = Date.now(); footSync(); setTimeout(footSync, FOOT_HOLD_MS + 50); }
+const footGoing = (t, sid) => ui.footSending > 0 || [...ui.attBusy.keys()].some((k) => k === sid || k.startsWith("ask:"))
+  || dockAsks(t).some((a) => ui.resolving.has(a.id)) || obList(sid).some((x) => x.state === "wait" || x.state === "sending");
 function footBtn(t) {
   const n = footGiven(t).length, off = footOff(t) ? "disabled" : "", m = ui.conv;
   const btn = (cls, face, tip) => `<button class="btn small primary ${cls}" data-action="tw-send" data-task="${esc(t.id)}" title="${tip}" aria-label="${footWords(t)}" ${off}>${face}</button>`;
   if (!isPhone()) return btn("", footWords(t), T("Send (⌘Enter)", "发送（⌘回车）"));
   const s = m && ui.sessions.find((x) => x.sessionId === m.sid);
   const empty = m && !draft("msg:" + m.sid).trim() && !(ui.atts[m.sid] || []).length;
-  const stop = !n && empty && canInterrupt(s) && Date.now() - (ui.footSent || 0) > FOOT_HOLD_MS;
+  const stop = !n && empty && canInterrupt(s) && !footGoing(t, m.sid) && Date.now() - (ui.footSent || 0) > FOOT_HOLD_MS;
   return `<span class="tw-go">${stop
     ? `<button class="btn small" data-action="interrupt" data-session="${esc(m.sid)}" title="${T("Interrupt this turn (Esc)", "打断这一轮（Esc）")}" aria-label="${T("Interrupt this turn (Esc)", "打断这一轮（Esc）")}">${ICON.halt}</button>`
     : btn("", n ? footWords(t) : ICON.send, footWords(t))}</span>`;
@@ -6133,8 +6140,9 @@ function readAsDataURL(file) {
 // and the click did nothing.
 const SENDS = new Set(["send", "tw-send", "card-send", "resolve", "resolve-all"]);
 function addImages(sid, files) {
-  const p = Promise.resolve(ui.attBusy.get(sid)).then(() => addImages0(sid, files)).finally(() => { if (ui.attBusy.get(sid) === p) ui.attBusy.delete(sid); });
+  const p = Promise.resolve(ui.attBusy.get(sid)).then(() => addImages0(sid, files)).finally(() => { if (ui.attBusy.get(sid) === p) ui.attBusy.delete(sid); footSync(); });
   ui.attBusy.set(sid, p);
+  footSync();
   return p;
 }
 async function addImages0(sid, files) {
@@ -6639,10 +6647,12 @@ document.addEventListener("pointerdown", (ev) => {
   if (ui.unreadPop && !ev.target.closest("#unread-pop, .unread-chip, .chg-chip")) { ui.unreadPop = false; render(); }
 });
 document.addEventListener("click", async (ev) => {
-  // The "New session ▾" menu closes on any click outside it.
-  if (ui.launchMenu && !ev.target.closest(".launch")) { ui.launchMenu = null; render(); }
-  if (ui.resumeMenu && !ev.target.closest(".rsplit")) { ui.resumeMenu = null; render(); }
-  if (ui.dateMenu && !ev.target.closest(".dsplit")) { ui.dateMenu = ui.parkDay = null; render(); }
+  // The "New session ▾" menu closes on any click outside it. (Not redrawn yet under a button of a
+  // phone's sheet: what it does still reads where it is, and redraws or closes the sheet itself.)
+  const shut = () => { if (!ev.target.closest(".tw-sheet [data-action]")) render(); };
+  if (ui.launchMenu && !ev.target.closest(".launch")) { ui.launchMenu = null; shut(); }
+  if (ui.resumeMenu && !ev.target.closest(".rsplit")) { ui.resumeMenu = null; shut(); }
+  if (ui.dateMenu && !ev.target.closest(".dsplit")) { ui.dateMenu = ui.parkDay = null; shut(); }
   const el = ev.target.closest("[data-action]");
   // The task drawer closes on a click anywhere outside it — but not one in a dialog or toast over
   // it, one that ends a text selection, or one on a card or button that opens a drawer itself
@@ -6805,8 +6815,13 @@ document.addEventListener("click", async (ev) => {
     case "ask-reply": toggleReplyFold(d.id); return render();
     case "tw-tab": return openTaskAt(ui.drawer, d.session);
     case "tw-view": ui.twView = d.v; if (d.v === "conv") ui.convSeen = null; render(); if (ui.conv) drawPeek(true, ui.conv); return;
-    case "tw-sheet": ui.twSheet = d.v ? `${d.v}|${ui.drawer}` : ""; ui.launchMenu = ui.resumeMenu = ui.dateMenu = ui.parkDay = null; return render();
-    case "tw-send": ui.footSent = Date.now(); setTimeout(footSync, FOOT_HOLD_MS + 50); return taskSend(d.task);
+    case "tw-sheet":
+      if (d.v && document.activeElement && document.activeElement.closest("#tw-foot")) document.activeElement.blur();   // its keyboard and quick phrases would cover the sheet
+      ui.twSheet = d.v ? `${d.v}|${ui.drawer}` : ""; ui.launchMenu = ui.resumeMenu = ui.dateMenu = ui.parkDay = null; return render();
+    case "tw-send":
+      ui.footSending = (ui.footSending || 0) + 1;
+      footHold();
+      try { return await taskSend(d.task); } finally { ui.footSending--; footHold(); }
     case "try-again": return tryAgain(d.session, d.task);
     case "ask-fold": ui.askFold.has(d.task) ? ui.askFold.delete(d.task) : ui.askFold.add(d.task); return render();
     case "ask-rec": {
@@ -7874,7 +7889,7 @@ function phraseRoom(box) {
 // Where the room goes: a box in a row with its Send button (a reply box) makes the whole row
 // taller from the top, so the button stays beside the box; a box on its own (an answer) moves down.
 function phraseRoomSide(box) {
-  const row = box.parentElement;
+  const row = box.closest(".tp-box") ? box.closest(".send") : box.parentElement;   // (a phone's reply box has a frame in between)
   return row && row.matches(".send, .inrow") ? [row, "paddingTop"] : [box, "marginTop"];
 }
 function phraseKeepPlace(box, change) {
