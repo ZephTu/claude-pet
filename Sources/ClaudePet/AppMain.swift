@@ -311,6 +311,11 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         WatchController.shared.start()
         StartsController.shared.say = { [weak self] text, task in self?.bridge?.notify(text, hold: 25, emphasis: task) }
         StartsController.shared.start()
+        ReviveController.shared.say = { [weak self] text, task in self?.bridge?.notify(text, hold: 25, emphasis: task) }
+        ReviveController.shared.task = { [weak self] sid in
+            let hq = self?.taskIndex.snapshot()
+            return (hq?.taskBySession[sid] ?? "", !["done", "abandoned"].contains(hq?.statusBySession[sid] ?? ""))
+        }
         WorktreesController.shared.start()
         MessagesController.shared.start()
         // Phone access to the board, if it was left on (Settings → Phone access).
@@ -472,6 +477,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         bridge?.setPhase(StateAggregator.phase(state.sessions))
         refreshTitlesIfPinned(for: state.sessions, now: now)
         noticeTransients(settled, previous: lastState)
+        ReviveController.shared.update(state.sessions)
         backgroundShells = findBackgroundShells(state.sessions)
         transcriptStats = transcripts.stats(for: state.sessions)
         contextReadings = readContext(for: state.sessions, now: now)

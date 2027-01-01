@@ -77,7 +77,7 @@ const watchLen = (sec) => {
 function watchWords(w) {
   if (w.kind === "wait") return waitWords(w);
   if (w.kind === "day") return ["late", daysTo(w.day) ? T(`Was for ${dayWord(w.day)}`, `定在${dayWord(w.day)}，已经过了`) : T("For today", "定在今天")];
-  if (w.kind === "wrap") return ["ok", T("its PRs are done and nothing is left on the card", "PR 都结束了，卡上也没有剩下的事")];
+  if (w.kind === "wrap") return ["ok", w.prs === 0 ? T("quiet for a day, with nothing left on the card", "一天没有动静，卡上也没有剩下的事") : T("its PRs are done and nothing is left on the card", "PR 都结束了，卡上也没有剩下的事")];
   if (w.kind === "next") return ["late", T("“Next” waits on you, but nothing here is yours to do", "“下一步”说等你，但没有要你做的事")];
   const ran = w.started ? ((w.finished ? Date.parse(w.finished) : Date.now()) - Date.parse(w.started)) / 1000 : 0;
   const took = ran > 0 ? T(` after ${watchLen(ran)}`, `，跑了 ${watchLen(ran)}`) : "";

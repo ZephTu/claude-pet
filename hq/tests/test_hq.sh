@@ -83,15 +83,18 @@ PY
 }
 
 "$SRC/install.sh" --root "$T/root" --yes >/dev/null
-python3 - "$HOME/.claude/settings.json" <<'PY' && ok "install wires 3 hooks and keeps existing ones"
+python3 - "$HOME/.claude/settings.json" <<'PY' && ok "install wires 4 hooks and keeps existing ones"
 import json, sys
 s = json.load(open(sys.argv[1]))["hooks"]
 assert any(h["command"] == "other-tool" for g in s["Stop"] for h in g["hooks"])
-for ev in ("SessionStart", "UserPromptSubmit", "Stop"):
+for ev in ("SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"):
     assert sum(".claude/hq/bin/hq hook" in h["command"] for g in s[ev] for h in g["hooks"]) == 1, ev
+import re
+g, = s["PreToolUse"]
+assert re.fullmatch(g["matcher"], "mcp__claude_ai_Gmail__create_draft") and not re.fullmatch(g["matcher"], "Bash"), g   # not on every tool call
 PY
 "$SRC/install.sh" --yes >/dev/null
-[ "$(grep -o 'hq/bin/hq hook' "$HOME/.claude/settings.json" | wc -l | tr -d ' ')" = 3 ] && ok "re-install is idempotent"
+[ "$(grep -o 'hq/bin/hq hook' "$HOME/.claude/settings.json" | wc -l | tr -d ' ')" = 4 ] && ok "re-install is idempotent"
 # bin/hq is a thin entry; the code is in hqlib/ next to it, installed compiled.
 L="$HOME/.claude/hq/hqlib"
 # (compiled where this python keeps bytecode: macOS's own python3 keeps it under ~/Library/Caches)
@@ -3252,6 +3255,10 @@ while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - 
 SQ="$T/start-q"; mkdir -p "$SQ/home/.claude/hq" "$SQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$SQ/home/.claude/hq/"
 env HOME="$SQ/home" USERPROFILE="$(wp "$SQ/home")" HQ_ROOT="$SQ/root" python3 "$SRC/tests/test_start.py" "$(dirname "$HQ")/.." > "$SQ/out" 2>&1 || { cat "$SQ/out"; fail "test_start.py"; }
 while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$SQ/out"
+# ---- merging, what the user wants from now on, links in an email draft. test_habits.py, on an HQ of its own.
+HB="$T/habits-q"; mkdir -p "$HB/home/.claude/hq" "$HB/root/tasks"; cp -R "$HOME/.claude/hq/template" "$HB/home/.claude/hq/"
+env HOME="$HB/home" USERPROFILE="$(wp "$HB/home")" HQ_ROOT="$HB/root" python3 "$SRC/tests/test_habits.py" "$(dirname "$HQ")/.." > "$HB/out" 2>&1 || { cat "$HB/out"; fail "test_habits.py"; }
+while IFS= read -r l; do case "$l" in "  ok - "*) ok "$(printf '%s' "${l#  ok - }" | tr -d '\r')";; esac; done < "$HB/out"
 # ---- the review queue. The rules in test_review.py, on an HQ of its own.
 RQ="$T/reviews"; mkdir -p "$RQ/home/.claude/hq" "$RQ/root/tasks"; cp -R "$HOME/.claude/hq/template" "$RQ/home/.claude/hq/"
 env HOME="$RQ/home" USERPROFILE="$(wp "$RQ/home")" HQ_ROOT="$RQ/root" python3 "$SRC/tests/test_review.py" "$(dirname "$HQ")/.." > "$RQ/out" 2>&1 || { cat "$RQ/out"; fail "test_review.py"; }
@@ -4712,7 +4719,7 @@ want = re.findall(r'"([A-Za-z]+)"', re.sub(r"//.*", "", body))
 hq = re.search(r"PET_HOOK_EVENTS = \((.*?)\)", open(sys.argv[2]).read(), re.S).group(1)
 assert sorted(re.findall(r'"([A-Za-z]+)"', hq)) == sorted(want), (hq, want)
 PY
-out="$(DQ doctor)" && echo "$out" | grep -q "✓ hq hook on SessionStart, UserPromptSubmit, Stop" && echo "$out" | grep -q "Claude Pet is not installed" \
+out="$(DQ doctor)" && echo "$out" | grep -q "✓ hq hook on SessionStart, UserPromptSubmit, Stop, PreToolUse" && echo "$out" | grep -q "Claude Pet is not installed" \
   && echo "$out" | grep -q "All good." && ok "doctor: a fresh install is all good" || fail "doctor fresh: $out"
 mkdir -p "$DH/cfg"; echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"$HOME/.claude/hq/bin/hq hook"},{"type":"command","command":"$HOME/.claude/hq/bin/hq hook"}]}]}}' > "$DH/cfg/settings.json"
 out="$(CLAUDE_CONFIG_DIR="$DH/cfg" DQ doctor)" && fail "doctor with hooks missing should exit 1" || true

@@ -644,7 +644,7 @@ def watch_view(metas):
         out.setdefault(it["task"], []).append(x)
     for e in house_events({m["id"]: m for m in metas if m.get("id")}):
         out.setdefault(e["task"], []).append({
-            "key": e["id"], "kind": e["kind"], "name": e["text"], "day": e.get("day"), "state": "done",
+            "key": e["id"], "kind": e["kind"], "name": e["text"], "day": e.get("day"), "prs": len(e.get("prs") or []), "state": "done",
             "event": {"state": "done", "at": e["at"], "status": "new", "id": e["id"]}, "msg": {l: house_text(e, l) for l in ("zh", "en")}})
     for m in metas:
         lines = card_watches(m)

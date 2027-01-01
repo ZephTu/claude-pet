@@ -380,6 +380,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             pet["phrases"] = BoardPhrases.current
             pet["seenCards"] = BoardSeen.current
             pet["secretary"] = SecretaryController.shared.glance
+            pet["revive"] = ReviveController.shared.glance
             let data = (try? JSONSerialization.data(withJSONObject: pet, options: [.sortedKeys])) ?? Data("{}".utf8)
             return (String(decoding: data, as: UTF8.self), nil)
         case "board-prefs":
@@ -387,7 +388,21 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             // does to its sessions: one choice for the Mac's board and every phone's — see BoardPrefs.
             BoardPrefs.save(body["prefs"] as? [String: Any] ?? [:])
             if WatchController.parts.contains(where: { (body["prefs"] as? [String: Any])?[$0.1] as? String == "1" }) { WatchController.shared.checkSoon() }
+            if (body["prefs"] as? [String: Any])?["hq-revive"] as? String == "1" { ReviveController.shared.checkSoon() }
             return (["ok": true], nil)
+        // Every session a network failure stopped, told to go on now (ReviveController).
+        case "revive": return await ReviveController.shared.startAll()
+        // The PRs the user's todos ask them to merge, and merging one they clicked twice for.
+        case "merges": return await hq(["merge", "--json"], timeout: 60)
+        case "merge":
+            let r = await hq(["merge", "--json", "--head=\(str("head"))", "--", "do", str("url")], timeout: 120)
+            if r.1 == nil { WatchController.shared.checkSoon() }        // its todo is ticked, and its session told
+            return r
+        case "prefs-do":
+            // What the user said they want from now on: kept for every task or a project, for this once, or taken back.
+            let act = str("action")
+            guard ["keep", "project", "once", "undo"].contains(act), !str("id").isEmpty else { return (nil, "unknown prefs action") }
+            return await hq(["prefs", "--json", "--", act, str("id")] + (str("text").isEmpty || act == "undo" || act == "once" ? [] : [str("text")]))
         case "card-seen":
             // Cards just read in their task's window (or new to the board): what they
             // look like now — see BoardSeen.

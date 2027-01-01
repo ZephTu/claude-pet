@@ -2785,6 +2785,7 @@ struct Runner {
         OrcaPlaceTests.run(t)
         LanguageTests.run(t)
         JumpLogTests.run(t)
+        ReviveTests.run(t)
         DocReaderTests.run(t)
         RemoteAccessTests.run(t)
         QuickPhraseTests.run(t)

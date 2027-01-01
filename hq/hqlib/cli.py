@@ -248,6 +248,13 @@ def main():
     p.add_argument("--fix", action="store_true"); p.add_argument("--json", action="store_true")
     p.add_argument("--days", type=int, default=30, help="a bound session quiet this long is over (default 30)")
     p.set_defaults(fn="doctor.cmd_doctor")
+    p = sub.add_parser("merge", help="the PRs your open todos ask you to merge, and whether each can go in [list] | do URL --head SHA [--json]")
+    p.add_argument("action", nargs="?", choices=["list", "do"], default="list"); p.add_argument("url", nargs="?", default="")
+    p.add_argument("--head", default="", help="do: the commit you looked at; another one by now is not merged")
+    p.add_argument("--json", action="store_true"); p.set_defaults(fn="merge.cmd_merge")
+    p = sub.add_parser("prefs", help="what you said you want from now on, to keep or not: [list] | keep P-1 [TEXT] | project P-1 [TEXT] | once P-1 | undo P-1 [--json]")
+    p.add_argument("action", nargs="?", choices=["list", "keep", "project", "once", "undo"], default="list"); p.add_argument("id", nargs="?", default="")
+    p.add_argument("text", nargs="*"); p.add_argument("--json", action="store_true"); p.set_defaults(fn="wishes.cmd_prefs")
     p = sub.add_parser("hook", help="(internal) Claude Code hook entry point")
     p.set_defaults(fn="hooks.cmd_hook")
 

@@ -764,6 +764,18 @@ async function perform(body, win) {
       if (str(body, "trust") === "yes" && str(body, "folder")) args.push(`--trust=${str(body, "folder")}`);
       return hq(args.concat(["--", act, key], act === "set" || act === "forget" ? [str(body, "set")] : []), 120000);
     }
+    // The PRs the user's todos ask them to merge, and what they want from now on (as BoardWindow.swift).
+    case "merges": return hq(["merge", "--json"], 60000);
+    case "merge": {
+      const r = await hq(["merge", "--json", `--head=${str(body, "head")}`, "--", "do", str(body, "url")], 120000);
+      if (!r.error) { lookAt = 0; checkWatch(1000); }
+      return r;
+    }
+    case "prefs-do": {
+      const act = str(body, "action"), text = str(body, "text");
+      if (!["keep", "project", "once", "undo"].includes(act) || !str(body, "id")) return { error: "unknown prefs action" };
+      return hq(["prefs", "--json", "--", act, str(body, "id")].concat(text && (act === "keep" || act === "project") ? [text] : []));
+    }
     case "worktrees": return hq(["worktrees", "--json", "--", "list"]);
     case "house": return hq(["house", "--json"]);
     case "house-do":
