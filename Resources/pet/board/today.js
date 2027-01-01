@@ -29,18 +29,23 @@ function cameBack(t) {
   const b = (focusState().back || {})[t.id];
   return b && b.why ? `<div class="td-back">${T("Back: ", "回来了：")}${esc(T(b.why.en, b.why.zh))}</div>` : "";
 }
-// On every card and in the task's window (`place`): a task needn't be in Focus to be put aside.
-function parkMenu(t, place = "") {
-  const aside = parkedOf(t), key = `park|${place}${t.id}`, open = ui.dateMenu === key, day = `parkday:${t.id}`, picking = ui.parkDay === t.id;
+// What Put aside opens: when the task comes back.
+function parkPop(t) {
+  const aside = parkedOf(t), day = `parkday:${t.id}`, picking = ui.parkDay === t.id;
   const item = (word, how, until, tip) => `<button class="mitem" role="menuitem" data-action="td-park" data-task="${esc(t.id)}" data-how="${how}" data-day="${until}"><span>${word}${tip ? `<small>${tip}</small>` : ""}</span></button>`;
-  return `<span class="dsplit td-park ${aside ? "on" : ""}"><button class="btn small ghost" data-action="date-menu" data-key="${esc(key)}" aria-haspopup="menu" aria-expanded="${open}" title="${aside ? `${parkedHow(t, aside)} · ${T("click to change", "点击修改")}` : T("Out of sight until it can go on", "先不看它，能推进了再回来")}">${T("Put aside", "先放着")} ▾</button>${open ? `<div class="menu" role="menu">
+  return `<div class="menu" role="menu">
     ${item(T("Until there is news", "等有动静"), "news", "", T("Its PR, issue or document moves, or a session has a question for you", "PR、工单、文档有更新，或 session 有问题问你"))}
     ${item(T("Tomorrow", "明天"), "date", dayIn(1))}${nextMonday() === dayIn(1) ? "" : item(T("Next Monday", "下周一"), "date", nextMonday())}
     ${picking ? `<div class="td-day"><input type="date" class="note" data-key="${esc(day)}" min="${dayIn(1)}" value="${esc(draft(day))}" aria-label="${T("The day it comes back", "哪天回来")}"><button class="btn small" data-action="td-park" data-task="${esc(t.id)}" data-how="date">${T("OK", "好")}</button></div>`
       : `<button class="mitem" role="menuitem" data-action="td-day" data-task="${esc(t.id)}"><span>${T("Pick a day…", "选一天…")}</span></button>`}
     ${item(T("No time set", "不定时间"), "hand", "", T("Gone through with you every Monday, so it isn't forgotten", "每周一带你过一遍，不会忘掉"))}<hr>
     ${aside ? `<button class="mitem" role="menuitem" data-action="td-unpark" data-task="${esc(t.id)}"><span>${T("No longer put aside", "不放着了")}<small>${t.review ? T("Back to To review; ☆ puts it in Focus", "回到「待审」；要放进「今天」点 ☆") : T("Only on its project's page; ☆ puts it in Focus", "只留在项目页里；要放进「今天」点 ☆")}</small></span></button>` : ""}
-    ${toReview(t) ? "" : `<button class="mitem" role="menuitem" data-action="td-review" data-task="${esc(t.id)}"><span>${T("Move to To review", "移到待审")}<small>${T("You are only asked to look at it: a PR, a document", "别人请你看的：PR、文档")}</small></span></button>`}</div>` : ""}</span>`;
+    ${toReview(t) ? "" : `<button class="mitem" role="menuitem" data-action="td-review" data-task="${esc(t.id)}"><span>${T("Move to To review", "移到待审")}<small>${T("You are only asked to look at it: a PR, a document", "别人请你看的：PR、文档")}</small></span></button>`}</div>`;
+}
+// On every card and in the task's window (`place`): a task needn't be in Focus to be put aside.
+function parkMenu(t, place = "") {
+  const aside = parkedOf(t), key = `park|${place}${t.id}`, open = ui.dateMenu === key;
+  return `<span class="dsplit td-park ${aside ? "on" : ""}"><button class="btn small ghost" data-action="date-menu" data-key="${esc(key)}" aria-haspopup="menu" aria-expanded="${open}" title="${aside ? `${parkedHow(t, aside)} · ${T("click to change", "点击修改")}` : T("Out of sight until it can go on", "先不看它，能推进了再回来")}">${T("Put aside", "先放着")} ▾</button>${open ? parkPop(t) : ""}</span>`;
 }
 const parkedHow = (t, p) => p.how === "date" ? T(`Back ${dayWord(p.until)}`, `${dayWord(p.until)}回来`)
   : p.how === "hand" ? T("You take it back yourself", "你自己拿") : blindWait(t, p) ? T("HQ can't see any news on it: gone through every Monday", "HQ 看不到它的动静，每周一带你过一遍") : T("Back when there is news", "有动静时回来");
