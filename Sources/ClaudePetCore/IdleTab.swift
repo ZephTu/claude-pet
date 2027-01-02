@@ -129,21 +129,24 @@ public enum IdleTab {
         """)
     }
 
-    /// Types `text` into the Terminal.app tab on `tty` and presses Return (a carriage return, as
-    /// the key sends) — for a message to the Claude Code session running there.
+    /// Types `text` into the Terminal.app tab on `tty` and presses Return — for a message to the
+    /// Claude Code session running there. `text` should have been through `BoardSend.typeable`.
     ///
-    /// `do script` delivers everything in one write, and Claude Code takes a burst of text that
-    /// ends in a Return as a paste, the Return becoming a newline in its input. So the text goes
-    /// in as an explicit bracketed paste (`BoardSend.bracketedPaste`) and the carriage return
-    /// after the end marker is read as the Return key. That carriage return is kept although
-    /// `do script` adds a line ending of its own: which character Terminal adds is not
-    /// documented, and a line feed is Ctrl+J — a newline, not a submit — in Claude Code. The
-    /// extra ending lands after the submit, in an empty input: a carriage return there does
-    /// nothing, a line feed at worst leaves an empty line — better than a message left unsent.
-    /// `text` should have been through `BoardSend.typeable`.
+    /// The text goes in as an explicit bracketed paste (`BoardSend.bracketedPaste`), so the Return
+    /// after the end marker is read as a key and not as part of the paste. That Return is the carriage
+    /// return `do script` adds to whatever it types. There must be just the one: while Claude Code is
+    /// still taking in a paste (a long one, or one naming an image file) it holds a Return back and
+    /// submits after, but a second Return in that time leaves the message unsent in its input.
     public static func terminalTypeScript(tty: String, text: String) -> String {
         inTab(tty, """
-                do script (\(BoardSend.bracketedPaste(literal: appleScriptLiteral(text))) & return) in t
+                do script (\(BoardSend.bracketedPaste(literal: appleScriptLiteral(text)))) in t
+        """)
+    }
+
+    /// Presses Return in the Terminal.app tab on `tty`: the carriage return `do script` adds, alone.
+    public static func terminalReturnScript(tty: String) -> String {
+        inTab(tty, """
+                do script "" in t
         """)
     }
 }

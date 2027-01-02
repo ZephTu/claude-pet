@@ -80,8 +80,14 @@ enum IdleTabTests {
         let typed = IdleTab.terminalTypeScript(tty: "/dev/ttys002", text: "say \"hi\"")
         let marked = #"(character id 27) & "[200~" & "say \"hi\"" & (character id 27) & "[201~""#
         t.check("Terminal: the tab is found by tty", typed.contains(#"if tty of t is "/dev/ttys002""#))
-        t.check("Terminal: the text goes in as a bracketed paste, then the Return key",
-                typed.contains("do script (\(marked) & return) in t"))
+        t.check("Terminal: the text goes in as a bracketed paste; the only Return is the one do script adds",
+                typed.contains("do script (\(marked)) in t") && !typed.contains("& return") && !typed.contains("character id 13"))
+        let again = IdleTab.terminalReturnScript(tty: "/dev/ttys002")
+        t.check("Terminal: a lone Return is an empty do script in the same tab",
+                again.contains(#"if tty of t is "/dev/ttys002""#) && again.contains(#"do script "" in t"#))
+        t.check("Return is pressed again only between turns, and not while the user types",
+                BoardSend.mayPressAgain(state: .idle, typing: false) && !BoardSend.mayPressAgain(state: .idle, typing: true)
+                    && !BoardSend.mayPressAgain(state: .waiting, typing: false) && !BoardSend.mayPressAgain(state: .busy, typing: false))
         t.check("Terminal: the paste markers are built outside the quoted literal",
                 !typed.contains("\u{1B}") && typed.components(separatedBy: "character id 27").count == 3)
         let it = TerminalTarget.iTermTypeScript(uuid: "ABCD-1234", text: "say \"hi\" there")

@@ -1631,7 +1631,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard !NSRunningApplication.runningApplications(withBundleIdentifier: TerminalJump.terminalAppBundleID).isEmpty
             else { return (nil, L("Terminal is not running", "Terminal 没有在运行")) }
             // Terminal.app types `do script` text into the tab as if from the keyboard: one line,
-            // with no control characters, as a bracketed paste followed by the Return key
+            // with no control characters, as a bracketed paste, and presses Return itself
             // (IdleTab.terminalTypeScript).
             let typed = BoardSend.typeable(text)
             guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return (nil, L("empty message", "消息是空的")) }
@@ -1644,7 +1644,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             if queue { return (["ok": true, "queued": true], nil) }
             if !BoardSend.startsTurn(typed) { return (["ok": true], nil) }
-            if await Self.turnStarted(session, since: before) { return (["ok": true], nil) }
+            if await turnStarted(session, in: t, since: before) { return (["ok": true], nil) }
             if Self.currentState(session) == .busy { return (["ok": true, "queued": true], nil) }
             return unsure(L("typed into its Terminal tab, but no turn started — check the tab and press Return there", "已经输入到它的 Terminal 标签页，但没有开始新一轮 — 去那个标签页看看，在那里按回车"))
         case "orca":
@@ -1682,7 +1682,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             if queue { return (["ok": true, "queued": true], nil) }
             if !BoardSend.startsTurn(typed) { return (["ok": true], nil) }
-            if await Self.turnStarted(session, since: before) { return (["ok": true], nil) }
+            if await turnStarted(session, in: t, since: before) { return (["ok": true], nil) }
             if Self.currentState(session) == .busy { return (["ok": true, "queued": true], nil) }
             return unsure(L("typed into its iTerm2 session, but no turn started — check it and press Return there", "已经输入到它的 iTerm2 session，但没有开始新一轮 — 去那里看看，在那里按回车"))
         default:
@@ -1803,9 +1803,24 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         return pid
     }
 
-    /// Like Orca's --wait-submit: watches up to 5 s for the session to take a new prompt.
-    private static func turnStarted(_ session: String, since before: String) async -> Bool {
-        for _ in 0..<25 {
+    /// Did the message just typed into `t` start a turn? When none is seen within 2.5 s the Return may not
+    /// have submitted it, so it is pressed once more (`BoardSend.mayPressAgain`).
+    private func turnStarted(_ session: String, in t: Terminal, since before: String) async -> Bool {
+        if await Self.turnStarted(session, since: before, seconds: 2.5) { return true }
+        if BoardSend.mayPressAgain(state: Self.currentState(session), typing: Self.typingInTerminal()),
+           Self.sessionRunning(session) != nil {
+            if t.kind == "terminal" {
+                _ = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalReturnScript(tty: t.handle)])
+            } else {
+                _ = await press(.enter, in: t)
+            }
+        }
+        return await Self.turnStarted(session, since: before, seconds: 5)
+    }
+
+    /// Like Orca's --wait-submit: watches up to `seconds` for the session to take a new prompt.
+    private static func turnStarted(_ session: String, since before: String, seconds: Double) async -> Bool {
+        for _ in 0..<Int(seconds * 5) {
             if lastPromptAt(session) != before { return true }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }

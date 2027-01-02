@@ -133,6 +133,14 @@ public enum BoardSend {
         !(text.hasPrefix("/") || text.hasPrefix("!"))
     }
 
+    /// May the board press Return again for a message that was typed in but started no turn? Only in a
+    /// session between turns: on a prompt the Return would answer it. Not while the user types in a
+    /// terminal: it would send what they have half written. If the message went in after all, the
+    /// Return lands in an empty input and does nothing.
+    public static func mayPressAgain(state: SessionActivity?, typing: Bool) -> Bool {
+        state != .waiting && state != .busy && !typing
+    }
+
     /// How long iTerm2 waits between the text and its Return: long enough for Claude Code to
     /// have taken the whole text in, so the Return is a key of its own. 0.3 s, plus about 1 s
     /// per 20,000 characters, at most 1.5 s.
