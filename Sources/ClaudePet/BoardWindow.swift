@@ -1625,6 +1625,10 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             return (nil, L("it is waiting on a prompt in its terminal — answer it there (Jump) first",
                            "它在终端里等你确认或回答 — 先去那里（跳转）处理"))
         }
+        // The board's "busy" outlives an Esc; a session that is idle by its own account takes the message now.
+        let queue = queue && Self.claudeStatus(session) != "idle"
+        let nth = Self.sends[session, default: 0] + 1
+        Self.sends[session] = nth
         switch t.kind {
         case "terminal":
             guard TerminalTarget.isSafeTTYPath(t.handle) else { return (nil, L("unexpected Terminal tty", "Terminal 的 tty 不对劲")) }
@@ -1644,8 +1648,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             if queue { return (["ok": true, "queued": true], nil) }
             if !BoardSend.startsTurn(typed) { return (["ok": true], nil) }
-            if await turnStarted(session, in: t, since: before) { return (["ok": true], nil) }
-            if Self.currentState(session) == .busy { return (["ok": true, "queued": true], nil) }
+            if await turnStarted(session, in: t, since: before, text: typed, send: nth) { return (["ok": true], nil) }
+            if Self.inTurn(session) { return (["ok": true, "queued": true], nil) }
             return unsure(L("typed into its Terminal tab, but no turn started — check the tab and press Return there", "已经输入到它的 Terminal 标签页，但没有开始新一轮 — 去那个标签页看看，在那里按回车"))
         case "orca":
             guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.orcaBundleID) else {
@@ -1658,7 +1662,7 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
                 // Typed, but Orca saw no turn start within the 5 s: queued behind a turn it is in,
                 // or the Return didn't submit. Only the outbox asks; the others go on as sent.
                 if outbox, !queue, BoardSend.orcaTurnUnproven(r.out) {
-                    if Self.currentState(session) == .busy { return (["ok": true, "queued": true], nil) }
+                    if Self.inTurn(session) { return (["ok": true, "queued": true], nil) }
                     return unsure(L("typed into its Orca terminal, but no turn started — check it and press Return there", "已经输入到它的 Orca 终端，但没有开始新一轮 — 去那里看看，在那里按回车"))
                 }
                 return (["ok": true, "queued": queue, "detail": r.out], nil)
@@ -1682,8 +1686,8 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             if queue { return (["ok": true, "queued": true], nil) }
             if !BoardSend.startsTurn(typed) { return (["ok": true], nil) }
-            if await turnStarted(session, in: t, since: before) { return (["ok": true], nil) }
-            if Self.currentState(session) == .busy { return (["ok": true, "queued": true], nil) }
+            if await turnStarted(session, in: t, since: before, text: typed, send: nth) { return (["ok": true], nil) }
+            if Self.inTurn(session) { return (["ok": true, "queued": true], nil) }
             return unsure(L("typed into its iTerm2 session, but no turn started — check it and press Return there", "已经输入到它的 iTerm2 session，但没有开始新一轮 — 去那里看看，在那里按回车"))
         default:
             return (nil, L("sending to \(t.kind) terminals is not supported yet — use Jump", "还不支持给 \(t.kind) 终端发消息 — 请用跳转"))
@@ -1803,18 +1807,29 @@ final class BoardBridge: NSObject, WKScriptMessageHandlerWithReply {
         return pid
     }
 
-    /// Did the message just typed into `t` start a turn? When none is seen within 2.5 s the Return may not
-    /// have submitted it, so it is pressed once more (`BoardSend.mayPressAgain`).
-    private func turnStarted(_ session: String, in t: Terminal, since before: String) async -> Bool {
-        if await Self.turnStarted(session, since: before, seconds: 2.5) { return true }
-        if BoardSend.mayPressAgain(state: Self.currentState(session), typing: Self.typingInTerminal()),
-           Self.sessionRunning(session) != nil {
-            if t.kind == "terminal" {
-                _ = await Self.run("/usr/bin/osascript", ["-e", IdleTab.terminalReturnScript(tty: t.handle)])
-            } else {
-                _ = await press(.enter, in: t)
-            }
-        }
+    /// How many messages were typed into each session: a second Return is only for the last of them.
+    private static var sends: [String: Int] = [:]
+
+    /// Claude Code's own status for the session ("idle", "busy", …); nil when it can't be read.
+    private static func claudeStatus(_ session: String) -> String? {
+        recordedPid(session).flatMap { ClaudeSessionStatus.read(pid: $0, sessionId: session)?.status }
+    }
+    private static func inTurn(_ session: String) -> Bool {
+        BoardSend.inTurn(state: currentState(session), claudeStatus: claudeStatus(session))
+    }
+
+    /// Did the message just typed into `t` start a turn? When none is seen in `BoardSend.submitWait` the
+    /// Return may not have submitted it, so it is pressed once more (`BoardSend.mayPressAgain`) —
+    /// unless another message (`send` counts them) has been typed in since.
+    private func turnStarted(_ session: String, in t: Terminal, since before: String, text: String, send: Int) async -> Bool {
+        if await Self.turnStarted(session, since: before, seconds: BoardSend.submitWait(text)) { return true }
+        let script = t.kind == "terminal" ? IdleTab.terminalReturnScript(tty: t.handle)
+                                          : TerminalTarget.iTermKeyScript(uuid: TerminalTarget.iTermUUID(from: t.handle), key: .enter)
+        // Checked right before the key; a terminal that doesn't answer isn't left to press it much later.
+        guard Self.sends[session] == send, Self.sessionRunning(session) != nil,
+              BoardSend.mayPressAgain(state: Self.currentState(session), claudeStatus: Self.claudeStatus(session),
+                                      typing: Self.typingInTerminal()) else { return false }
+        _ = await Self.run("/usr/bin/osascript", ["-e", script], timeout: 3)
         return await Self.turnStarted(session, since: before, seconds: 5)
     }
 
