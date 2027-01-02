@@ -133,6 +133,30 @@ public enum BoardSend {
         !(text.hasPrefix("/") || text.hasPrefix("!"))
     }
 
+    /// May the board press Return again for a message that was typed in but started no turn? Only in a
+    /// session between turns: on a prompt the Return would answer it, and mid-turn the message is in
+    /// Claude Code's queue. Claude Code's own status says which; the pet's record can say idle in a turn
+    /// (after a Stop hook sent the reply back) and busy after an Esc, so it decides only when there is
+    /// no status. Not while the user types in a terminal: it would send what they have half written.
+    public static func mayPressAgain(state: SessionActivity?, claudeStatus: String?, typing: Bool) -> Bool {
+        !typing && state != .waiting && (claudeStatus.map { $0 == "idle" } ?? (state != .busy))
+    }
+
+    /// Is the session in a turn, so that a message typed into it waits in its queue? After an Esc the
+    /// pet's record stays busy; Claude Code's own "idle" is believed over it.
+    public static func inTurn(state: SessionActivity?, claudeStatus: String?) -> Bool {
+        claudeStatus != "idle" && (state == .busy || claudeStatus == "busy")
+    }
+
+    /// How long a typed message gets to start its turn before Return is pressed again, in seconds. Well
+    /// past the time Claude Code needs to take the paste in (longer for a long text and for images it
+    /// reads from disk): a second Return before that is what leaves a message unsent.
+    public static func submitWait(_ text: String) -> Double {
+        let low = text.lowercased()
+        let images = [".png", ".jpg", ".jpeg", ".gif", ".webp"].reduce(0) { $0 + low.components(separatedBy: $1).count - 1 }
+        return min(12, 5 + Double(text.count) / 2_000 + Double(images))
+    }
+
     /// How long iTerm2 waits between the text and its Return: long enough for Claude Code to
     /// have taken the whole text in, so the Return is a key of its own. 0.3 s, plus about 1 s
     /// per 20,000 characters, at most 1.5 s.

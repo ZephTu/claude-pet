@@ -80,8 +80,25 @@ enum IdleTabTests {
         let typed = IdleTab.terminalTypeScript(tty: "/dev/ttys002", text: "say \"hi\"")
         let marked = #"(character id 27) & "[200~" & "say \"hi\"" & (character id 27) & "[201~""#
         t.check("Terminal: the tab is found by tty", typed.contains(#"if tty of t is "/dev/ttys002""#))
-        t.check("Terminal: the text goes in as a bracketed paste, then the Return key",
-                typed.contains("do script (\(marked) & return) in t"))
+        t.check("Terminal: the text goes in as a bracketed paste; the only Return is the one do script adds",
+                typed.contains("do script (\(marked)) in t") && !typed.contains("& return") && !typed.contains("character id 13"))
+        let lone = IdleTab.terminalReturnScript(tty: "/dev/ttys002")
+        t.check("Terminal: a lone Return is an empty do script in the same tab",
+                lone.contains(#"if tty of t is "/dev/ttys002""#) && lone.contains(#"do script "" in t"#))
+        func again(_ state: SessionActivity?, _ status: String?, typing: Bool = false) -> Bool {
+            BoardSend.mayPressAgain(state: state, claudeStatus: status, typing: typing)
+        }
+        t.check("Return is pressed again between turns, by Claude Code's own status when there is one",
+                again(.idle, "idle") && again(.busy, "idle") && again(.idle, nil) && again(nil, nil))
+        t.check("Return is not pressed again mid-turn, on a prompt or while the user types",
+                !again(.idle, "busy") && !again(.idle, "waiting") && !again(.idle, "shell") && !again(.busy, nil)
+                    && !again(.waiting, "idle") && !again(.waiting, nil) && !again(.idle, "idle", typing: true))
+        t.check("in a turn: busy, unless Claude Code says idle (after an Esc)",
+                BoardSend.inTurn(state: .busy, claudeStatus: nil) && BoardSend.inTurn(state: .idle, claudeStatus: "busy")
+                    && !BoardSend.inTurn(state: .busy, claudeStatus: "idle") && !BoardSend.inTurn(state: .idle, claudeStatus: nil))
+        t.check("the wait before a second Return: 5 s, more for images and long texts, at most 12 s",
+                BoardSend.submitWait("hi") < 5.01 && BoardSend.submitWait("/a/x.PNG /a/y.jpg") > 7
+                    && BoardSend.submitWait(String(repeating: "x", count: 50_000)) == 12)
         t.check("Terminal: the paste markers are built outside the quoted literal",
                 !typed.contains("\u{1B}") && typed.components(separatedBy: "character id 27").count == 3)
         let it = TerminalTarget.iTermTypeScript(uuid: "ABCD-1234", text: "say \"hi\" there")
